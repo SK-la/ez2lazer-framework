@@ -102,14 +102,14 @@ namespace osu.Framework.Graphics.Containers
         private float animationSpeed = 1;
 
         /// <summary>
-        /// Animation rate (0–10). Zero freezes at the current animation time.
+        /// Finite animation rate. Zero freezes at the current animation time; negative values reverse it.
         /// </summary>
         public float AnimationSpeed
         {
             get => animationSpeed;
             set
             {
-                ValidateRange(value, 0, 10);
+                ValidateFinite(value);
                 animationSpeed = value;
             }
         }
@@ -117,14 +117,15 @@ namespace osu.Framework.Graphics.Containers
         private double? previewTime;
 
         /// <summary>
-        /// Optional fixed time in seconds (0–86400) for reproducible previews. Null resumes animation.
+        /// Optional fixed time in seconds for reproducible previews. The value must be representable as a finite shader float.
+        /// Null resumes animation.
         /// </summary>
         public double? PreviewTime
         {
             get => previewTime;
             set
             {
-                if (value.HasValue && (!double.IsFinite(value.Value) || value.Value < 0 || value.Value > 86400))
+                if (value.HasValue && (!double.IsFinite(value.Value) || !float.IsFinite((float)value.Value)))
                     throw new ArgumentOutOfRangeException(nameof(value));
 
                 previewTime = value;
@@ -139,8 +140,8 @@ namespace osu.Framework.Graphics.Containers
             get => desertHeat;
             set
             {
-                ValidateRange(value.Amplitude, 0, 32);
-                ValidateRange(value.Scale, 0.1f, 8);
+                ValidateFinite(value.Amplitude);
+                ValidateFinite(value.Scale);
                 ValidateRange(value.Tint, 0, 1);
                 desertHeat = value;
                 Invalidate(Invalidation.DrawNode);
@@ -154,8 +155,8 @@ namespace osu.Framework.Graphics.Containers
             get => underwater;
             set
             {
-                ValidateRange(value.Scale, 0.1f, 8);
-                ValidateRange(value.Brightness, 0, 2);
+                ValidateFinite(value.Scale);
+                ValidateFinite(value.Brightness);
                 ValidateRange(value.Tint, 0, 1);
                 underwater = value;
                 Invalidate(Invalidation.DrawNode);
@@ -170,7 +171,7 @@ namespace osu.Framework.Graphics.Containers
             set
             {
                 ValidateRange(value.Density, 0, 1);
-                ValidateRange(value.Wind, -2, 2);
+                ValidateFinite(value.Wind);
                 ValidateRange(value.Cloudiness, 0, 1);
                 overcastRain = value;
                 Invalidate(Invalidation.DrawNode);
@@ -184,9 +185,12 @@ namespace osu.Framework.Graphics.Containers
             get => underwaterLightCurtain;
             set
             {
-                ValidateRange(value.Scale, 0.1f, 8);
-                ValidateRange(value.Brightness, 0, 2);
-                ValidateRange(value.Falloff, 0.1f, 8);
+                ValidateFinite(value.Scale);
+                ValidateFinite(value.Brightness);
+                ValidateFinite(value.Falloff);
+                if (value.Falloff <= 0)
+                    throw new ArgumentOutOfRangeException(nameof(value), value.Falloff, "Falloff must be positive.");
+
                 ValidateRange(value.Sway, 0, 1);
                 underwaterLightCurtain = value;
                 Invalidate(Invalidation.DrawNode);
@@ -235,8 +239,16 @@ namespace osu.Framework.Graphics.Containers
 
         internal static void ValidateRange(float value, float min, float max)
         {
-            if (!float.IsFinite(value) || value < min || value > max)
+            ValidateFinite(value);
+
+            if (value < min || value > max)
                 throw new ArgumentOutOfRangeException(nameof(value), value, $"Expected a finite value between {min} and {max}.");
+        }
+
+        internal static void ValidateFinite(float value)
+        {
+            if (!float.IsFinite(value))
+                throw new ArgumentOutOfRangeException(nameof(value), value, "Expected a finite value.");
         }
 
         protected override DrawNode CreateDrawNode() => new WeatherEffectDrawNode(this, sharedData);

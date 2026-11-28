@@ -20,7 +20,7 @@ namespace osu.Framework.Graphics.Containers
     }
 
     /// <summary>
-    /// Heat distortion in screen pixels (0–32), wave scale (0.1–8), and warm tint (0–1).
+    /// Finite heat distortion in screen pixels and wave scale, with warm tint in the normalized range (0–1).
     /// </summary>
     public readonly record struct DesertHeatSettings(float Amplitude, float Scale, float Tint)
     {
@@ -28,7 +28,7 @@ namespace osu.Framework.Graphics.Containers
     }
 
     /// <summary>
-    /// Caustic scale (0.1–8), light brightness (0–2), and underwater tint (0–1).
+    /// Finite caustic scale and light brightness, with underwater tint in the normalized range (0–1).
     /// </summary>
     public readonly record struct UnderwaterSettings(float Scale, float Brightness, float Tint)
     {
@@ -36,7 +36,7 @@ namespace osu.Framework.Graphics.Containers
     }
 
     /// <summary>
-    /// Rain density (0–1), horizontal wind (−2–2), and overcast darkening (0–1).
+    /// Rain density and overcast darkening in the normalized range (0–1), with finite horizontal wind.
     /// </summary>
     public readonly record struct OvercastRainSettings(float Density, float Wind, float Cloudiness)
     {
@@ -44,7 +44,7 @@ namespace osu.Framework.Graphics.Containers
     }
 
     /// <summary>
-    /// Light curtain fold scale (0.1–8), brightness (0–2), downward falloff (0.1–8), and sway amplitude (0–1).
+    /// Finite light curtain fold scale and brightness, positive downward falloff, and sway amplitude in the normalized range (0–1).
     /// </summary>
     public readonly record struct UnderwaterLightCurtainSettings(float Scale, float Brightness, float Falloff, float Sway)
     {

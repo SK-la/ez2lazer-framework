@@ -65,30 +65,21 @@ namespace osu.Framework.Tests.Ez
             Assert.That(weather.Scope, Is.EqualTo(WeatherEffectScope.Gameplay));
         }
 
-        private static IEnumerable<TestCaseData> parameterRanges()
+        private static IEnumerable<TestCaseData> normalizedParameterRanges()
         {
             yield return range("Intensity", (w, v) => w.Intensity = v, 0, 1);
-            yield return range("AnimationSpeed", (w, v) => w.AnimationSpeed = v, 0, 10);
-            yield return range("HeatAmplitude", (w, v) => w.DesertHeat = w.DesertHeat with { Amplitude = v }, 0, 32);
-            yield return range("HeatScale", (w, v) => w.DesertHeat = w.DesertHeat with { Scale = v }, 0.1f, 8);
             yield return range("HeatTint", (w, v) => w.DesertHeat = w.DesertHeat with { Tint = v }, 0, 1);
-            yield return range("WaterScale", (w, v) => w.Underwater = w.Underwater with { Scale = v }, 0.1f, 8);
-            yield return range("WaterBrightness", (w, v) => w.Underwater = w.Underwater with { Brightness = v }, 0, 2);
             yield return range("WaterTint", (w, v) => w.Underwater = w.Underwater with { Tint = v }, 0, 1);
             yield return range("RainDensity", (w, v) => w.OvercastRain = w.OvercastRain with { Density = v }, 0, 1);
-            yield return range("RainWind", (w, v) => w.OvercastRain = w.OvercastRain with { Wind = v }, -2, 2);
             yield return range("Cloudiness", (w, v) => w.OvercastRain = w.OvercastRain with { Cloudiness = v }, 0, 1);
-            yield return range("CurtainScale", (w, v) => w.UnderwaterLightCurtain = w.UnderwaterLightCurtain with { Scale = v }, 0.1f, 8);
-            yield return range("CurtainBrightness", (w, v) => w.UnderwaterLightCurtain = w.UnderwaterLightCurtain with { Brightness = v }, 0, 2);
-            yield return range("CurtainFalloff", (w, v) => w.UnderwaterLightCurtain = w.UnderwaterLightCurtain with { Falloff = v }, 0.1f, 8);
             yield return range("CurtainSway", (w, v) => w.UnderwaterLightCurtain = w.UnderwaterLightCurtain with { Sway = v }, 0, 1);
         }
 
         private static TestCaseData range(string name, Action<WeatherEffectContainer, float> setter, float min, float max)
             => new TestCaseData(setter, min, max).SetName($"TestParameterRange({name})");
 
-        [TestCaseSource(nameof(parameterRanges))]
-        public void TestParameterRange(Action<WeatherEffectContainer, float> setter, float min, float max)
+        [TestCaseSource(nameof(normalizedParameterRanges))]
+        public void TestNormalizedParameterRange(Action<WeatherEffectContainer, float> setter, float min, float max)
         {
             Assert.That(() => setter(weather, min), Throws.Nothing);
             Assert.That(() => setter(weather, max), Throws.Nothing);
@@ -115,12 +106,92 @@ namespace osu.Framework.Tests.Ez
             });
         }
 
+        [TestCase(-1)]
+        [TestCase(11)]
+        public void TestAnimationSpeedAcceptsFiniteValuesOutsidePreviousRange(float value)
+        {
+            weather.AnimationSpeed = value;
+            Assert.That(weather.AnimationSpeed, Is.EqualTo(value));
+        }
+
+        [TestCase(-1)]
+        [TestCase(33)]
+        public void TestHeatAmplitudeAcceptsFiniteValuesOutsidePreviousRange(float value)
+        {
+            weather.DesertHeat = weather.DesertHeat with { Amplitude = value };
+            Assert.That(weather.DesertHeat.Amplitude, Is.EqualTo(value));
+        }
+
+        [TestCase(0)]
+        [TestCase(9)]
+        public void TestHeatScaleAcceptsFiniteValuesOutsidePreviousRange(float value)
+        {
+            weather.DesertHeat = weather.DesertHeat with { Scale = value };
+            Assert.That(weather.DesertHeat.Scale, Is.EqualTo(value));
+        }
+
+        [TestCase(0)]
+        [TestCase(9)]
+        public void TestWaterScaleAcceptsFiniteValuesOutsidePreviousRange(float value)
+        {
+            weather.Underwater = weather.Underwater with { Scale = value };
+            Assert.That(weather.Underwater.Scale, Is.EqualTo(value));
+        }
+
+        [TestCase(-1)]
+        [TestCase(3)]
+        public void TestWaterBrightnessAcceptsFiniteValuesOutsidePreviousRange(float value)
+        {
+            weather.Underwater = weather.Underwater with { Brightness = value };
+            Assert.That(weather.Underwater.Brightness, Is.EqualTo(value));
+        }
+
+        [TestCase(-10)]
+        [TestCase(10)]
+        public void TestRainWindAcceptsFiniteValuesOutsidePreviousRange(float value)
+        {
+            weather.OvercastRain = weather.OvercastRain with { Wind = value };
+            Assert.That(weather.OvercastRain.Wind, Is.EqualTo(value));
+        }
+
+        [TestCase(0)]
+        [TestCase(9)]
+        public void TestCurtainScaleAcceptsFiniteValuesOutsidePreviousRange(float value)
+        {
+            weather.UnderwaterLightCurtain = weather.UnderwaterLightCurtain with { Scale = value };
+            Assert.That(weather.UnderwaterLightCurtain.Scale, Is.EqualTo(value));
+        }
+
+        [TestCase(-1)]
+        [TestCase(3)]
+        public void TestCurtainBrightnessAcceptsFiniteValuesOutsidePreviousRange(float value)
+        {
+            weather.UnderwaterLightCurtain = weather.UnderwaterLightCurtain with { Brightness = value };
+            Assert.That(weather.UnderwaterLightCurtain.Brightness, Is.EqualTo(value));
+        }
+
+        [TestCase(0.01f)]
+        [TestCase(9)]
+        public void TestCurtainFalloffAcceptsAnyPositiveFiniteValue(float value)
+        {
+            weather.UnderwaterLightCurtain = weather.UnderwaterLightCurtain with { Falloff = value };
+            Assert.That(weather.UnderwaterLightCurtain.Falloff, Is.EqualTo(value));
+        }
+
+        [TestCase(-1)]
+        [TestCase(86401)]
+        public void TestPreviewTimeAcceptsFiniteValuesOutsidePreviousRange(double value)
+        {
+            weather.PreviewTime = value;
+            Assert.That(weather.AnimationTime, Is.EqualTo(value));
+        }
+
         [TestCase(double.NaN)]
         [TestCase(double.PositiveInfinity)]
         [TestCase(double.NegativeInfinity)]
-        [TestCase(-1)]
-        [TestCase(86401)]
-        public void TestInvalidPreviewTime(double value)
+        [TestCase(double.MaxValue)]
+        [TestCase(double.MinValue)]
+        public void TestPreviewTimeMustBeFiniteAndRepresentableAsShaderFloat(double value)
         {
             weather.PreviewTime = 12.5;
             Assert.That(() => weather.PreviewTime = value, Throws.TypeOf<ArgumentOutOfRangeException>());
