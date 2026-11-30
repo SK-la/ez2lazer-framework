@@ -388,25 +388,34 @@ namespace osu.Framework.Graphics.Veldrid.Pipelines
             // Activate the pipeline.
             Commands.SetPipeline(createPipeline());
 
-            // Activate texture resources.
-            foreach (var (unit, texture) in attachedTextures)
+            // A shader cannot be drawn until all its texture layouts have a resource set.
+            for (int unit = 0; currentShader.GetTextureLayout(unit) != null; unit++)
             {
-                var layout = currentShader.GetTextureLayout(unit);
-                if (layout == null)
-                    continue;
-
-                Commands.SetGraphicsResourceSet((uint)layout.Set, texture.GetResourceSet(Factory, layout.Layout));
+                if (!attachedTextures.ContainsKey(unit))
+                    return;
             }
 
-            // Activate uniform buffer resources.
-            foreach (var (name, buffer) in attachedUniformBuffers)
+            // Activate resources in slot order. Some backends require preceding slots to be bound first.
+            for (int set = 0; set < pipelineDesc.ResourceLayouts.Length; set++)
             {
-                var layout = currentShader.GetUniformBufferLayout(name);
-                if (layout == null)
-                    continue;
+                foreach (var (unit, texture) in attachedTextures)
+                {
+                    var layout = currentShader.GetTextureLayout(unit);
+                    if (layout == null || layout.Set != set)
+                        continue;
 
-                uint bufferOffset = uniformBufferOffsets.GetValueOrDefault(buffer);
-                Commands.SetGraphicsResourceSet((uint)layout.Set, buffer.GetResourceSet(layout.Layout), 1, ref bufferOffset);
+                    Commands.SetGraphicsResourceSet((uint)set, texture.GetResourceSet(Factory, layout.Layout));
+                }
+
+                foreach (var (name, buffer) in attachedUniformBuffers)
+                {
+                    var layout = currentShader.GetUniformBufferLayout(name);
+                    if (layout == null || layout.Set != set)
+                        continue;
+
+                    uint bufferOffset = uniformBufferOffsets.GetValueOrDefault(buffer);
+                    Commands.SetGraphicsResourceSet((uint)set, buffer.GetResourceSet(layout.Layout), 1, ref bufferOffset);
+                }
             }
 
             int indexStart = currentIndexBuffer.TranslateToIndex(vertexStart);
