@@ -57,9 +57,11 @@ jobs:
       - name: Resolve package version
         id: version
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            value="${{ inputs.version }}"
+            value="$INPUT_VERSION"
           else
             value="${GITHUB_REF#refs/tags/}"
           fi
