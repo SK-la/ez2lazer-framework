@@ -365,11 +365,7 @@ namespace osu.Framework.IO.Stores
                             if (arrayGlyphCache.TryGetValue(key, out existing))
                                 return existing;
 
-                            GlyphCoverageUpload coverage = null;
-                            if (store is OutlineGlyphStore outlineStore)
-                                coverage = outlineStore.GetCoverage(codepoint);
-                            else if (store is RawCachingGlyphStore rawCachingStore)
-                                coverage = rawCachingStore.GetCoverage(codepoint);
+                            GlyphCoverageUpload coverage = (store as IGlyphCoverageSource)?.GetCoverage(codepoint);
 
                             if (coverage != null)
                             {
@@ -386,7 +382,7 @@ namespace osu.Framework.IO.Stores
 
                             using (upload)
                             {
-                                if (store is not OutlineGlyphStore && !isMonochrome(upload.Data))
+                                if (!isMonochrome(upload.Data))
                                     goto legacy;
 
                                 if (glyphTexturePool!.TryAdd(upload, out var arrayGlyph))

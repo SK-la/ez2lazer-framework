@@ -2,10 +2,16 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System.Threading.Tasks;
+using osu.Framework.Graphics.Textures;
 using osu.Framework.Text;
 
 namespace osu.Framework.IO.Stores
 {
+    internal interface IGlyphCoverageSource
+    {
+        GlyphCoverageUpload? GetCoverage(int codepoint);
+    }
+
     /// <summary>
     /// Interface for a <see cref="IResourceStore{T}"/> of <see cref="CharacterGlyph"/>.
     /// </summary>
