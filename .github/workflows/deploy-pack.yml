@@ -102,7 +102,7 @@ jobs:
 
       # NuGet 可信发布：SK-la/ez2lazer-framework + deploy-pack.yml（无需长期 NUGET_API_KEY）
       - name: NuGet login (Trusted Publishing / OIDC)
-        uses: NuGet/login@v1
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
         id: nuget_login
         with:
           user: SK_LA

@@ -15,7 +15,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - uses: ilammy/setup-nasm@v1
+      - uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1
 
       - name: Build
         run: osu.Framework.NativeLibs/scripts/ffmpeg/build-macOS.sh
@@ -67,7 +67,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - uses: ilammy/setup-nasm@v1
+      - uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1
         if: matrix.arch == 'simulator-x86_64'
 
       - name: Setup gas-preprocessor
@@ -297,7 +297,7 @@ jobs:
           name: android-x86_64
           path: osu.Framework.Android/x86_64
 
-      - uses: peter-evans/create-pull-request@v8
+      - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
         with:
           commit-message: Update FFmpeg binaries
           title: Update FFmpeg binaries

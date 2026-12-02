@@ -63,14 +63,14 @@ jobs:
       OSU_EXECUTION_MODE: ${{matrix.threadingMode}}
       OSU_TESTS_LOCAL_HTTPBIN: 1
     strategy:
-       fail-fast: false
-       matrix:
-          os:
-            - { prettyname: Windows, fullname: windows-latest, configuration: Debug }
-            - { prettyname: macOS, fullname: macos-latest, configuration: Debug }
-            - { prettyname: Linux, fullname: ubuntu-latest, configuration: Debug }
-            - { prettyname: Linux, fullname: ubuntu-latest, configuration: Release }
-          threadingMode: ['SingleThread', 'MultiThreaded']
+      fail-fast: false
+      matrix:
+        os:
+          - { prettyname: Windows, fullname: windows-latest, configuration: Debug }
+          - { prettyname: macOS, fullname: macos-latest, configuration: Debug }
+          - { prettyname: Linux, fullname: ubuntu-latest, configuration: Debug }
+          - { prettyname: Linux, fullname: ubuntu-latest, configuration: Release }
+        threadingMode: [ 'SingleThread', 'MultiThreaded' ]
     timeout-minutes: 60
 
     steps:
@@ -143,7 +143,7 @@ jobs:
           merge-multiple: true
 
       - name: Annotate test results
-        uses: dorny/test-reporter@v2.6.0
+        uses: dorny/test-reporter@3d76b34a4535afbd0600d347b09a6ee5deb3ed7f # v2.6.0
         if: ${{ !cancelled() }}
         continue-on-error: true
         with:
