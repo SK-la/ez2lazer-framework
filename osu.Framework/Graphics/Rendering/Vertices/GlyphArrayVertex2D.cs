@@ -33,17 +33,13 @@ namespace osu.Framework.Graphics.Rendering.Vertices
         [VertexMember(1, VertexAttribPointerType.Float)]
         public float GlyphLayer;
 
-        [VertexMember(1, VertexAttribPointerType.Float)]
-        public float UseLegacyTexture;
-
         public GlyphArrayVertex2D(IRenderer renderer,
                                   Vector2 position,
                                   Vector2 texturePosition,
                                   Vector4 textureRect,
                                   Vector2 blendRange,
                                   Color4 colour,
-                                  float glyphLayer,
-                                  bool useLegacyTexture)
+                                  float glyphLayer)
         {
             Position = position;
             Colour = colour;
@@ -52,7 +48,6 @@ namespace osu.Framework.Graphics.Rendering.Vertices
             BlendRange = blendRange;
             backbufferDrawDepth = renderer.BackbufferDepth;
             GlyphLayer = glyphLayer;
-            UseLegacyTexture = useLegacyTexture ? 1 : 0;
         }
 
         public readonly bool Equals(GlyphArrayVertex2D other) =>
@@ -62,12 +57,11 @@ namespace osu.Framework.Graphics.Rendering.Vertices
             && TextureRect.Equals(other.TextureRect)
             && BlendRange.Equals(other.BlendRange)
             && backbufferDrawDepth == other.backbufferDrawDepth
-            && GlyphLayer == other.GlyphLayer
-            && UseLegacyTexture == other.UseLegacyTexture;
+            && GlyphLayer == other.GlyphLayer;
 
         public override readonly bool Equals(object? obj) => obj is GlyphArrayVertex2D other && Equals(other);
 
         public override readonly int GetHashCode() =>
-            HashCode.Combine(HashCode.Combine(Position, Colour, TexturePosition, TextureRect), BlendRange, GlyphLayer, UseLegacyTexture);
+            HashCode.Combine(HashCode.Combine(Position, Colour, TexturePosition, TextureRect), BlendRange, GlyphLayer);
     }
 }
