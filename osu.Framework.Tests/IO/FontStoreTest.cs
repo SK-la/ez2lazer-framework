@@ -166,6 +166,40 @@ namespace osu.Framework.Tests.IO
         }
 
         [Test]
+        public async Task TestAddingGlyphStoreDuringLookupDoesNotInvalidateEnumeration()
+        {
+            var blockingStore = new BlockingGlyphStore(blockLookup: true);
+            var fontStore = new FontStore(new DummyRenderer(), useAtlas: false, scaleAdjust: 100);
+            fontStore.AddTextureSource(blockingStore);
+
+            Task<ITexturedCharacterGlyph> lookup = Task.Factory.StartNew(
+                getGlyph,
+                new GlyphLookupRequest(fontStore, blockingStore.FontName),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
+
+            try
+            {
+                await blockingStore.LookupStarted.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                fontStore.AddTextureSource(new BlockingGlyphStore(blockLookup: false));
+            }
+            finally
+            {
+                blockingStore.ReleaseLookup();
+
+                try
+                {
+                    await lookup.ConfigureAwait(false);
+                }
+                finally
+                {
+                    fontStore.Dispose();
+                }
+            }
+        }
+
+        [Test]
         public void TestNoCrashOnMissingResources()
         {
             using (var glyphStore = new RawCachingGlyphStore(fontResourceStore, "DoesntExist"))
@@ -263,5 +297,80 @@ namespace osu.Framework.Tests.IO
             {
             }
         }
+
+        private sealed class BlockingGlyphStore : IGlyphStore, IResourceStore<TextureUpload>
+        {
+            private readonly bool blockLookup;
+            private readonly TaskCompletionSource<bool> lookupStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource<bool> lookupReleased = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public Task LookupStarted => lookupStarted.Task;
+
+            public string FontName => "Concurrent";
+
+            public float? Baseline => 0;
+
+            public BlockingGlyphStore(bool blockLookup)
+            {
+                this.blockLookup = blockLookup;
+            }
+
+            public Task LoadFontAsync() => Task.CompletedTask;
+
+            public bool HasGlyph(char c) => HasGlyph((int)c);
+
+            public bool HasGlyph(int codepoint)
+            {
+                if (!blockLookup)
+                    return false;
+
+                lookupStarted.TrySetResult(true);
+                lookupReleased.Task.GetAwaiter().GetResult();
+
+                return false;
+            }
+
+            public CharacterGlyph Get(char character) => null;
+
+            public CharacterGlyph Get(int codepoint) => null;
+
+            public int GetKerning(char left, char right) => 0;
+
+            public int GetKerning(int leftCodepoint, int rightCodepoint) => 0;
+
+            Task<CharacterGlyph> IResourceStore<CharacterGlyph>.GetAsync(string name, CancellationToken cancellationToken)
+                => Task.FromResult<CharacterGlyph>(null);
+
+            CharacterGlyph IResourceStore<CharacterGlyph>.Get(string name) => null;
+
+            public TextureUpload Get(string name) => null;
+
+            public Task<TextureUpload> GetAsync(string name, CancellationToken cancellationToken = default)
+                => Task.FromResult<TextureUpload>(null);
+
+            public Stream GetStream(string name) => null;
+
+            public IEnumerable<string> GetAvailableResources() => [];
+
+            public void ReleaseLookup() => lookupReleased.TrySetResult(true);
+
+            public void Dispose() => ReleaseLookup();
+        }
+
+        private sealed class GlyphLookupRequest
+        {
+            private readonly FontStore fontStore;
+            private readonly string fontName;
+
+            public GlyphLookupRequest(FontStore fontStore, string fontName)
+            {
+                this.fontStore = fontStore;
+                this.fontName = fontName;
+            }
+
+            public ITexturedCharacterGlyph GetGlyph() => fontStore.Get(fontName, 'A');
+        }
+
+        private static ITexturedCharacterGlyph getGlyph(object state) => ((GlyphLookupRequest)state).GetGlyph();
     }
 }

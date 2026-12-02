@@ -29,6 +29,37 @@ namespace osu.Framework.Tests.Configuration
         }
 
         [Test]
+        public void TestGlyphRenderingModeDefaultsToAutomatic()
+        {
+            using (var storage = new TemporaryNativeStorage(Guid.NewGuid().ToString()))
+            using (var configManager = new FrameworkConfigManager(storage))
+            {
+                var bindable = configManager.GetBindable<GlyphRenderingMode>(FrameworkSetting.GlyphRenderingMode);
+
+                Assert.IsTrue(bindable.Value == GlyphRenderingMode.Automatic);
+                Assert.IsTrue(bindable.Default == GlyphRenderingMode.Automatic);
+                Assert.IsTrue(bindable.IsDefault);
+            }
+        }
+
+        [Test]
+        public void TestGlyphRenderingModeSaveLoad()
+        {
+            using (var storage = new TemporaryNativeStorage(Guid.NewGuid().ToString()))
+            {
+                using (var configManager = new FrameworkConfigManager(storage))
+                {
+                    configManager.GetBindable<GlyphRenderingMode>(FrameworkSetting.GlyphRenderingMode).Value = GlyphRenderingMode.Legacy;
+                }
+
+                using (var configManager = new FrameworkConfigManager(storage))
+                {
+                    Assert.IsTrue(configManager.GetBindable<GlyphRenderingMode>(FrameworkSetting.GlyphRenderingMode).Value == GlyphRenderingMode.Legacy);
+                }
+            }
+        }
+
+        [Test]
         public void TestSaveLoad()
         {
             const double test_volume = 0.65;

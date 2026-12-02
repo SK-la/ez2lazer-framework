@@ -48,6 +48,12 @@ glyph region 没有布局、draw node 或缓存强引用之后，池自身的 GP
 
 - 即时 Vulkan/Metal、遗留 OpenGL/GLES 和 Deferred 当前使用传统路径。进程启动前设置 `EZ2LAZER_GLYPH_TEXTURE_ARRAY=0`
   同样使用传统路径。
+
+`FrameworkSetting.GlyphRenderingMode` 为调用方提供可持久化的路径选择：`Automatic` 保持现有 renderer 策略，`Legacy`
+强制走现有字形纹理/atlas 路径，`R8GlyphArray` 在当前后端支持时请求 R8 数组，不支持时回退到传统路径。该配置是增量 API，不要求现有
+`Game` 或 `FontStore` 调用方修改。当前 R8 能力门槛仍只允许即时 D3D11；新增配置本身不会启用 Vulkan、Metal、Deferred 或 OpenGL
+的数组绘制。
+
 - 彩色 face、容量不足、上传像素不符合单色筛选、自定义文字 shader 及 `SpriteIcon` 等传统查找入口都可产生旧纹理。最新代码会检查非
   outline store 提供的上传像素，拒绝 RGB 分量不相等的样本。
 - 当前 `SpriteText` 需要整段可绘制字形都适用数组才使用数组布局。混合彩色或旧字形时会用旧查找重建整段。已经缓存的单色数组字形可能因此同时拥有一份

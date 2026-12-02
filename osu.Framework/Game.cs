@@ -201,10 +201,14 @@ namespace osu.Framework
 
             // base store is for user fonts
             Fonts = new FontStore(Host.Renderer, useAtlas: true, cacheStorage: cacheStorage);
+            Bindable<GlyphRenderingMode> glyphRenderingMode = config.GetBindable<GlyphRenderingMode>(FrameworkSetting.GlyphRenderingMode);
+            Fonts.SetGlyphRenderingMode(glyphRenderingMode);
 
             // nested store for framework provided fonts.
             // note that currently this means there could be two async font load operations.
-            Fonts.AddStore(localFonts = new FontStore(Host.Renderer, useAtlas: false));
+            localFonts = new FontStore(Host.Renderer, useAtlas: false);
+            localFonts.SetGlyphRenderingMode(glyphRenderingMode);
+            Fonts.AddStore(localFonts);
 
             // Roboto (FrameworkFont.Regular)
             var roboto = AddVariableFont(Resources, @"Fonts/Roboto/Roboto", localFonts);

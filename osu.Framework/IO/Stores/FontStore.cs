@@ -9,6 +9,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using osu.Framework.Bindables;
+using osu.Framework.Configuration;
 using osu.Framework.Graphics.Imaging;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Textures;
@@ -21,8 +23,11 @@ namespace osu.Framework.IO.Stores
     public class FontStore : TextureStore, ITexturedGlyphLookupStore
     {
         private readonly List<IGlyphStore> glyphStores = new List<IGlyphStore>();
-
         private readonly List<ITexturedGlyphLookupStore> nestedFontStores = new List<ITexturedGlyphLookupStore>();
+        private readonly Lock glyphStoreCollectionLock = new Lock();
+        private volatile IGlyphStore[] glyphStoresSnapshot = [];
+        private volatile ITexturedGlyphLookupStore[] nestedFontStoresSnapshot = [];
+        private Bindable<GlyphRenderingMode> glyphRenderingMode;
 
         private Storage cacheStorage;
 
@@ -44,6 +49,8 @@ namespace osu.Framework.IO.Stores
         private volatile GlyphTexturePool glyphTexturePool;
 
         private int glyphTexturePoolReleased;
+
+        private bool glyphTextureArrayForcedForVisualTest;
 
         /// <summary>
         /// Construct a font store to be added to a parent font store via <see cref="AddStore"/>.
@@ -86,19 +93,27 @@ namespace osu.Framework.IO.Stores
         {
             this.cacheStorage = cacheStorage;
             glyphRenderer = renderer;
-            glyphTexturePool = GlyphTexturePool.Create(renderer);
         }
 
-        internal bool UsesGlyphTextureArray => ensureGlyphTexturePool() != null;
+        internal bool UsesGlyphTextureArray
+            => (glyphTextureArrayForcedForVisualTest || currentGlyphRenderingMode != GlyphRenderingMode.Legacy)
+               && ensureGlyphTexturePool() != null;
 
         internal int GlyphTextureArrayFallbackCount => glyphTexturePool?.FallbackCount ?? 0;
 
         internal int GlyphTextureArrayGlyphCount => glyphTexturePool?.GlyphCount ?? 0;
 
+        internal void SetGlyphRenderingMode(Bindable<GlyphRenderingMode> renderingMode)
+            => glyphRenderingMode = renderingMode;
+
+        private GlyphRenderingMode currentGlyphRenderingMode => glyphRenderingMode?.Value ?? GlyphRenderingMode.Automatic;
+
         internal void EnableGlyphTextureArrayForVisualTest()
         {
             lock (arrayGlyphCacheLock)
             {
+                glyphTextureArrayForcedForVisualTest = true;
+
                 if (glyphTexturePool == null)
                     glyphTexturePool = GlyphTexturePool.CreateForVisualTest(glyphRenderer);
             }
@@ -106,7 +121,9 @@ namespace osu.Framework.IO.Stores
 
         private GlyphTexturePool ensureGlyphTexturePool()
         {
-            if (glyphTexturePool != null || Volatile.Read(ref glyphTexturePoolReleased) != 0 || !GlyphTexturePool.IsEnabled(glyphRenderer))
+            if (glyphTexturePool != null
+                || Volatile.Read(ref glyphTexturePoolReleased) != 0
+                || !GlyphTexturePool.IsEnabled(glyphRenderer))
                 return glyphTexturePool;
 
             lock (arrayGlyphCacheLock)
@@ -125,7 +142,12 @@ namespace osu.Framework.IO.Stores
                 if (gs is RawCachingGlyphStore raw && raw.CacheStorage == null)
                     raw.CacheStorage = cacheStorage;
 
-                glyphStores.Add(gs);
+                lock (glyphStoreCollectionLock)
+                {
+                    glyphStores.Add(gs);
+                    glyphStoresSnapshot = [.. glyphStores];
+                }
+
                 queueLoad(gs);
             }
 
@@ -140,11 +162,22 @@ namespace osu.Framework.IO.Stores
                     // if null, share the main store's atlas.
                     fs.Atlas ??= Atlas;
                     fs.cacheStorage ??= cacheStorage;
-                    nestedFontStores.Add(fs);
+
+                    lock (glyphStoreCollectionLock)
+                    {
+                        nestedFontStores.Add(fs);
+                        nestedFontStoresSnapshot = [.. nestedFontStores];
+                    }
+
                     break;
 
                 case ITexturedGlyphLookupStore gs:
-                    nestedFontStores.Add(gs);
+                    lock (glyphStoreCollectionLock)
+                    {
+                        nestedFontStores.Add(gs);
+                        nestedFontStoresSnapshot = [.. nestedFontStores];
+                    }
+
                     break;
             }
 
@@ -169,7 +202,7 @@ namespace osu.Framework.IO.Stores
             {
                 int generation = Volatile.Read(ref loadGeneration);
 
-                foreach (var nested in nestedFontStores)
+                foreach (var nested in nestedFontStoresSnapshot)
                 {
                     if (nested is FontStore fonts)
                         generation += fonts.LoadGeneration;
@@ -186,7 +219,7 @@ namespace osu.Framework.IO.Stores
                 if (Volatile.Read(ref pendingFontLoads) > 0)
                     return true;
 
-                foreach (var nested in nestedFontStores)
+                foreach (var nested in nestedFontStoresSnapshot)
                 {
                     if (nested is FontStore fonts && fonts.anyFontLoadPending)
                         return true;
@@ -279,7 +312,12 @@ namespace osu.Framework.IO.Stores
         {
             if (store is IGlyphStore gs)
             {
-                glyphStores.Remove(gs);
+                lock (glyphStoreCollectionLock)
+                {
+                    if (glyphStores.Remove(gs))
+                        glyphStoresSnapshot = [.. glyphStores];
+                }
+
                 EvictGlyphCache(name => name == gs.FontName);
             }
 
@@ -289,7 +327,13 @@ namespace osu.Framework.IO.Stores
         public override void RemoveStore(ITextureStore store)
         {
             if (store is FontStore fs)
-                nestedFontStores.Remove(fs);
+            {
+                lock (glyphStoreCollectionLock)
+                {
+                    if (nestedFontStores.Remove(fs))
+                        nestedFontStoresSnapshot = [.. nestedFontStores];
+                }
+            }
 
             base.RemoveStore(store);
         }
@@ -346,7 +390,7 @@ namespace osu.Framework.IO.Stores
 
             int generationAtLookup = LoadGeneration;
 
-            foreach (var store in glyphStores)
+            foreach (var store in glyphStoresSnapshot)
             {
                 if (store.FontName.EndsWith(fontName ?? string.Empty, StringComparison.Ordinal) && store.HasGlyph(codepoint))
                 {
@@ -400,7 +444,7 @@ namespace osu.Framework.IO.Stores
                 }
             }
 
-            foreach (var store in nestedFontStores)
+            foreach (var store in nestedFontStoresSnapshot)
             {
                 var glyph = store is FontStore fontStore
                     ? fontStore.GetForSpriteText(fontName, codepoint, useGlyphTextureArray)
@@ -436,6 +480,7 @@ namespace osu.Framework.IO.Stores
             ArgumentNullException.ThrowIfNull(fontName);
             ArgumentNullException.ThrowIfNull(codepoints);
             ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maximumBatchDuration, TimeSpan.Zero);
+            bool useGlyphTextureArray = UsesGlyphTextureArray;
 
             return Task.Run(async () =>
             {
@@ -454,7 +499,7 @@ namespace osu.Framework.IO.Stores
                         if (!seen.Add(codepoint))
                             continue;
 
-                        if (GetForSpriteText(fontName, codepoint, useGlyphTextureArray: true) != null)
+                        if (GetForSpriteText(fontName, codepoint, useGlyphTextureArray) != null)
                             preloaded++;
 
                         if (batchTimer.Elapsed >= maximumBatchDuration)

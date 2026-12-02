@@ -5,6 +5,8 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using NUnit.Framework;
+using osu.Framework.Bindables;
+using osu.Framework.Configuration;
 using osu.Framework.Development;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Colour;
@@ -64,6 +66,46 @@ namespace osu.Framework.Tests.Graphics
                 Environment.SetEnvironmentVariable(environment_variable, previousSetting);
                 secondFontStore?.Dispose();
                 firstFontStore?.Dispose();
+
+                if (renderer.IsInitialised)
+                    renderer.DisposeOffline();
+
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
+        }
+
+        [Test]
+        public void TestGlyphRenderingModeCanBeChangedAtRuntime()
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+
+            var renderer = new VeldridRenderer();
+            FontStore? fontStore = null;
+
+            try
+            {
+                if (!tryInitialiseRenderer(renderer))
+                    return;
+
+                fontStore = new FontStore(renderer, useAtlas: false);
+                var mode = new Bindable<GlyphRenderingMode>();
+                fontStore.SetGlyphRenderingMode(mode);
+
+                bool r8Enabled = GlyphTexturePool.IsEnabled(renderer);
+
+                mode.Value = GlyphRenderingMode.Legacy;
+                Assert.That(fontStore.UsesGlyphTextureArray, Is.False);
+
+                mode.Value = GlyphRenderingMode.R8GlyphArray;
+                Assert.That(fontStore.UsesGlyphTextureArray, Is.EqualTo(r8Enabled));
+
+                mode.Value = GlyphRenderingMode.Automatic;
+                Assert.That(fontStore.UsesGlyphTextureArray, Is.EqualTo(r8Enabled));
+            }
+            finally
+            {
+                fontStore?.Dispose();
 
                 if (renderer.IsInitialised)
                     renderer.DisposeOffline();
