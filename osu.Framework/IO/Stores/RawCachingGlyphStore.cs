@@ -24,7 +24,7 @@ namespace osu.Framework.IO.Stores
     /// This results in memory efficient lookups with good performance on solid state backed devices.
     /// Consider <see cref="TimedExpiryGlyphStore"/> if disk IO is limited and memory usage is not an issue.
     /// </remarks>
-    public class RawCachingGlyphStore : GlyphStore
+    public class RawCachingGlyphStore : GlyphStore, IGlyphCoverageSource
     {
         /// <summary>
         /// A storage backing to be used for storing decompressed glyph sheets.
@@ -97,6 +97,8 @@ namespace osu.Framework.IO.Stores
                 }
             }
         }
+
+        GlyphCoverageUpload? IGlyphCoverageSource.GetCoverage(int codepoint) => GetCoverage(codepoint);
 
         private PageInfo createCachedPageInfo(int page)
         {

@@ -18,7 +18,7 @@ namespace osu.Framework.IO.Stores
     /// <summary>
     /// A glyph store that rasterizes glyphs from outlines.
     /// </summary>
-    public class OutlineGlyphStore : IGlyphStore, IResourceStore<TextureUpload>
+    public class OutlineGlyphStore : IGlyphStore, IResourceStore<TextureUpload>, IGlyphCoverageSource
     {
         protected OutlineFont Font { get; }
 
@@ -147,6 +147,8 @@ namespace osu.Framework.IO.Stores
 
             return Font.RasterizeGlyphCoverage(Font.GetGlyphIndex(codepoint), rawVariation);
         }
+
+        GlyphCoverageUpload? IGlyphCoverageSource.GetCoverage(int codepoint) => GetCoverage(codepoint);
 
         public int GetKerning(char left, char right) => GetKerning(left, (int)right);
 
