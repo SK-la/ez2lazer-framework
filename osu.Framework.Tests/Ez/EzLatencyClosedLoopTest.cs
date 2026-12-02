@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Threading;
 using NUnit.Framework;
 using osu.Framework.Audio.EzLatency;
+using osu.Framework.Timing;
 
 namespace osu.Framework.Tests.Ez
 {
@@ -235,10 +236,10 @@ namespace osu.Framework.Tests.Ez
         [Test]
         public void OutputPathProbe_FirstBufferAfterArm_RecordsEnergy()
         {
-            double now = 0;
+            var clock = new ManualClock();
             var hardware = new List<double>();
             var probe = new OutputPathAcousticProbe(
-                () => now,
+                () => clock.CurrentTime,
                 () => { },
                 (_, o, _, _) => hardware.Add(o))
             {
@@ -246,7 +247,7 @@ namespace osu.Framework.Tests.Ez
             };
 
             probe.Arm(0);
-            now = 4;
+            clock.CurrentTime = 4;
 
             byte[] buffer = new byte[4 * 32];
 
