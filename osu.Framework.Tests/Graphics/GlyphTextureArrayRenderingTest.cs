@@ -217,7 +217,7 @@ namespace osu.Framework.Tests.Graphics
 
                 var legacyGlyph = (TexturedCharacterGlyph)fontStore.GetForSpriteText("Roboto-Regular", 'a', useGlyphTextureArray: false)!;
                 var arrayGlyph = (TexturedCharacterGlyph)fontStore.GetForSpriteText("Roboto-Regular", 'a', useGlyphTextureArray: true)!;
-                var arrayRegion = (GlyphAtlasRegion)arrayGlyph!.Texture;
+                var arrayRegion = (GlyphAtlasRegion)arrayGlyph.Texture;
 
                 var variation = outlineFont.DecodeFontVariation(new FontVariation { NamedInstance = "Roboto-Regular" });
                 uint glyphIndex = outlineFont.GetGlyphIndex('a');
@@ -229,12 +229,12 @@ namespace osu.Framework.Tests.Graphics
                 for (int i = 0; i < coverageGlyph.Data.Length; i++)
                     Assert.That(coverageGlyph.Data[i], Is.EqualTo(rgbaGlyph.Data[i].A), $"Raster alpha differs at glyph pixel {i}.");
 
-                const float fontSize = 10;
-                float width = legacyGlyph.Width * fontSize;
-                float height = legacyGlyph.Height * fontSize;
+                const float font_size = 10;
+                float width = legacyGlyph.Width * font_size;
+                float height = legacyGlyph.Height * font_size;
                 var inflation = new Vector2(1 / width, 1 / height);
                 var legacyQuad = new Quad(8, 20, width + 2, height + 2);
-                var arrayQuad = new Quad(target_size / 2 + 8, 20, width + 2, height + 2);
+                var arrayQuad = new Quad(target_size * 0.5f + 8, 20, width + 2, height + 2);
 
                 renderer.BeginFrame(new Vector2(target_size));
                 target = renderer.CreateFrameBuffer();

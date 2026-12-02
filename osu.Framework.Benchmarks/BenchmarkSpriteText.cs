@@ -165,12 +165,12 @@ namespace osu.Framework.Benchmarks
             {
                 CharacterGlyph? outlineGlyph = outlineStore.Get(codepoint);
                 CharacterGlyph? bitmapGlyph = bitmapStore.Get(codepoint);
-                using TextureUpload? outlineTexture = outlineStore.Get($"Roboto-Regular/{codepoint:x}");
+                using TextureUpload outlineTexture = outlineStore.Get($"Roboto-Regular/{codepoint:x}");
                 using TextureUpload? bitmapTexture = bitmapStore.Get($"Roboto-Regular/{codepoint:x}");
 
-                if (outlineGlyph == null || bitmapGlyph == null || outlineTexture == null || bitmapTexture == null)
+                if (outlineGlyph == null || bitmapGlyph == null || bitmapTexture == null)
                 {
-                    Console.WriteLine($"U+{codepoint:X}: missing outline={outlineGlyph == null || outlineTexture == null}, BMFont={bitmapGlyph == null || bitmapTexture == null}.");
+                    Console.WriteLine($"U+{codepoint:X}: missing outline={outlineGlyph == null}, BMFont={bitmapGlyph == null || bitmapTexture == null}.");
                     uncovered++;
                     continue;
                 }

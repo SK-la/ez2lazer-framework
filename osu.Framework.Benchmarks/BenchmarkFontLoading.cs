@@ -231,7 +231,8 @@ namespace osu.Framework.Benchmarks
             }
 
             using var storage = new TemporaryNativeStorage("fontawesome-bmfont-" + Guid.NewGuid());
-            using var bitmapGlyphs = new RawCachingGlyphStore(frameworkResources, assetName) { CacheStorage = storage };
+            using var bitmapGlyphs = new RawCachingGlyphStore(frameworkResources, assetName);
+            bitmapGlyphs.CacheStorage = storage;
             bitmapGlyphs.LoadFontAsync().GetAwaiter().GetResult();
             using var bitmapStore = new FontStore(new DummyRenderer(), bitmapGlyphs, scaleAdjust: 100, minFilterMode: TextureFilteringMode.Linear);
 
@@ -308,7 +309,8 @@ namespace osu.Framework.Benchmarks
         public void ColdBmFontBatch()
         {
             using var storage = new TemporaryNativeStorage("fontawesome-bmfont-" + Guid.NewGuid());
-            using var glyphs = new RawCachingGlyphStore(frameworkResources, assetName) { CacheStorage = storage };
+            using var glyphs = new RawCachingGlyphStore(frameworkResources, assetName);
+            glyphs.CacheStorage = storage;
             using var store = new FontStore(new DummyRenderer(), glyphs, scaleAdjust: 100, minFilterMode: TextureFilteringMode.Linear);
             glyphs.LoadFontAsync().GetAwaiter().GetResult();
 
