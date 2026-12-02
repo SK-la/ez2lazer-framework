@@ -16,6 +16,7 @@ using osu.Framework.Graphics.Textures;
 using osu.Framework.Graphics.Veldrid;
 using osu.Framework.Graphics.Veldrid.Textures;
 using osu.Framework.IO.Stores;
+using osu.Framework.Statistics;
 using osu.Framework.Text;
 using osuTK;
 using osuTK.Graphics;
@@ -134,6 +135,51 @@ namespace osu.Framework.Tests.Graphics
                 shaders?.Dispose();
                 target?.Dispose();
                 glyphTexture?.Dispose();
+
+                if (renderer.IsInitialised)
+                    renderer.DisposeOffline();
+
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
+        }
+
+        [Test]
+        public void TestTextureWithoutResourcesSkipsPipelineCreation()
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+
+            var renderer = new VeldridRenderer();
+            VeldridGlyphTextureArray? textureArray = null;
+            ShaderManager? shaders = null;
+
+            try
+            {
+                if (!tryInitialiseRenderer(renderer, requireGlyphArraySupport: false))
+                    return;
+
+                renderer.BeginFrame(new Vector2(target_size));
+                textureArray = new VeldridGlyphTextureArray(renderer, glyph_size, glyph_size, layer_count);
+                var texture = new Texture(textureArray, WrapMode.None, WrapMode.None);
+                using var resources = new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), "Resources/Shaders");
+                shaders = new ShaderManager(renderer, resources);
+
+                IShader shader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE);
+                var pipelineCount = GlobalStatistics.Get<int>(nameof(VeldridRenderer), "Total pipelines created");
+                int previousPipelineCount = pipelineCount.Value;
+
+                shader.Bind();
+                renderer.DrawQuad(texture, new Quad(0, 0, target_size, target_size), ColourInfo.SingleColour(Color4.White));
+                shader.Unbind();
+                renderer.FinishFrame();
+                renderer.WaitUntilIdle();
+
+                Assert.That(pipelineCount.Value, Is.EqualTo(previousPipelineCount), "A draw with a missing texture resource must be skipped before pipeline creation.");
+            }
+            finally
+            {
+                textureArray?.Dispose();
+                shaders?.Dispose();
 
                 if (renderer.IsInitialised)
                     renderer.DisposeOffline();
