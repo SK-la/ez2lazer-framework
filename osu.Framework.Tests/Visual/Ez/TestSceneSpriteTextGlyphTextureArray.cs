@@ -7,20 +7,25 @@ using System.Linq;
 using osu.Framework.Allocation;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
+using osu.Framework.Graphics.Rendering;
+using osu.Framework.Graphics.Shaders;
 using osu.Framework.Graphics.Sprites;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.IO.Stores;
 using osu.Framework.Testing;
+using osu.Framework.Tests.Visual.Performance;
 using osu.Framework.Text;
 using osuTK;
 
-namespace osu.Framework.Tests.Visual.Performance
+namespace osu.Framework.Tests.Visual.Ez
 {
     public partial class TestSceneSpriteTextGlyphTextureArray : PerformanceTestScene
     {
         private const int font_alias_count = 16;
         private const string bitmap_font = "RobotoCondensed-Regular";
 
+        private static readonly float[] comparison_font_sizes = { 8, 10, 12, 16, 20, 24 };
+        private const string comparison_text = "AaGgQq Il1! O0 | 0123456789";
         private static readonly string glyph_sample = new string(Enumerable.Range(33, 94).Select(i => (char)i).ToArray());
 
         [Resolved]
@@ -31,11 +36,20 @@ namespace osu.Framework.Tests.Visual.Performance
         private GlyphStore bitmapGlyphStore = null!;
         private readonly List<OutlineGlyphStore> glyphStores = new List<OutlineGlyphStore>();
         private SpriteText poolStatistics = null!;
+        private readonly List<SpriteText> arrayComparisonTexts = new List<SpriteText>();
+        private readonly List<SpriteText> legacyComparisonTexts = new List<SpriteText>();
+        private ShaderManager? legacyShaderManager;
+        private IShader? legacyTextureShader;
 
         [BackgroundDependencyLoader]
-        private void load()
+        private void load(IRenderer renderer)
         {
             fonts.EnableGlyphTextureArrayForVisualTest();
+
+            legacyShaderManager = new ShaderManager(
+                renderer,
+                new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), "Resources/Shaders"));
+            legacyTextureShader = legacyShaderManager.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE);
 
             var resources = new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), "Resources");
             outlineFont = new OutlineFont(resources, "Fonts/Roboto/Roboto") { Resolution = 100 };
@@ -77,6 +91,7 @@ namespace osu.Framework.Tests.Visual.Performance
                 AllowMultiline = false,
             };
             rows.Add(poolStatistics);
+            rows.Add(createComparisonGrid(fonts.UsesGlyphTextureArray));
 
             for (int i = 0; i < font_alias_count; i++)
             {
@@ -115,9 +130,19 @@ namespace osu.Framework.Tests.Visual.Performance
 
             bool arrayEnabled = fonts.UsesGlyphTextureArray;
             AddLabel($"Glyph texture array test path active: {arrayEnabled}");
-            AddLabel("Production defaults to glyph arrays on immediate D3D11 and Metal. Set EZ2LAZER_GLYPH_TEXTURE_ARRAY=0 before launch to disable. This scene force-enables the array path.");
-            AddLabel("Compare repeated UI text while idle and while scrolling.");
+            AddLabel("R8 glyph arrays are supported by the immediate D3D11 renderer. This scene force-enables the array path.");
+            AddLabel("The comparison grid renders identical TTF and BMFont samples through R8 arrays and legacy RGBA textures.");
+            AddLabel("Set EZ2LAZER_GLYPH_TEXTURE_ARRAY=0 before launch to disable the production array path outside this scene.");
             AddLabel("The bundled outline fixture is Roboto Latin. This scene does not measure CJK font coverage or fallback shaping.");
+
+            if (arrayEnabled)
+            {
+                AddUntilStep("R8 comparison rows use the glyph array", () =>
+                    arrayComparisonTexts.All(text => text.UsesGlyphTextureArrayLayout));
+            }
+
+            AddUntilStep("RGBA comparison rows use the legacy texture shader", () =>
+                legacyComparisonTexts.All(text => !text.UsesDefaultTextureShader));
 
             AddUntilStep("All Roboto alias glyphs are available", () => fonts.GetForSpriteText(getFontName(font_alias_count - 1), '~', useGlyphTextureArray: arrayEnabled) != null);
             AddUntilStep("Bitmap-font glyph is available", () => bitmapGlyphStore.HasGlyph('a'));
@@ -181,9 +206,105 @@ namespace osu.Framework.Tests.Visual.Performance
 
                 fonts.RemoveTextureStore(bitmapGlyphStore);
                 outlineFont.Dispose();
+                legacyShaderManager?.Dispose();
             }
         }
 
+        private GridContainer createComparisonGrid(bool arrayEnabled)
+        {
+            var content = new List<Drawable[]>
+            {
+                new Drawable[]
+                {
+                    new SpriteText
+                    {
+                        Font = FrameworkFont.Regular.With(size: 14),
+                        Text = "Font / size",
+                    },
+                    new SpriteText
+                    {
+                        Font = FrameworkFont.Regular.With(size: 14),
+                        Text = arrayEnabled ? "R8 array (D3D11)" : "R8 array unavailable",
+                    },
+                    new SpriteText
+                    {
+                        Font = FrameworkFont.Regular.With(size: 14),
+                        Text = "Legacy RGBA",
+                    },
+                }
+            };
+
+            addComparisonRows(content, getFontName(0), "Roboto TTF");
+            addComparisonRows(content, bitmap_font, "RobotoCondensed BMFont");
+
+            return new GridContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                ColumnDimensions = new[]
+                {
+                    new Dimension(GridSizeMode.Absolute, 180),
+                    new Dimension(),
+                    new Dimension(),
+                },
+                RowDimensions = Enumerable.Repeat(new Dimension(GridSizeMode.AutoSize), content.Count).ToArray(),
+                Content = content.ToArray(),
+            };
+        }
+
+        private void addComparisonRows(List<Drawable[]> content, string fontName, string sourceName)
+        {
+            foreach (float size in comparison_font_sizes)
+            {
+                var font = new FontUsage(fontName, size);
+                content.Add(new Drawable[]
+                {
+                    new SpriteText
+                    {
+                        Font = FrameworkFont.Regular.With(size: 12),
+                        Text = $"{sourceName} {size:0}px",
+                    },
+                    createComparisonText(font, useGlyphTextureArray: true),
+                    createComparisonText(font, useGlyphTextureArray: false),
+                });
+            }
+        }
+
+        private SpriteText createComparisonText(FontUsage font, bool useGlyphTextureArray)
+        {
+            SpriteText text = useGlyphTextureArray
+                ? new SpriteText()
+                : new LegacyTextureSpriteText(legacyTextureShader!);
+
+            text.Font = font;
+            text.Text = comparison_text;
+            text.RelativeSizeAxes = Axes.X;
+            text.AllowMultiline = false;
+
+            if (useGlyphTextureArray)
+                arrayComparisonTexts.Add(text);
+            else
+                legacyComparisonTexts.Add(text);
+
+            return text;
+        }
+
         private static string getFontName(int index) => $"GlyphPool{index:D3}";
+
+        private sealed partial class LegacyTextureSpriteText : SpriteText
+        {
+            private readonly IShader legacyTextureShader;
+
+            public LegacyTextureSpriteText(IShader legacyTextureShader)
+            {
+                this.legacyTextureShader = legacyTextureShader;
+            }
+
+            protected override void LoadComplete()
+            {
+                base.LoadComplete();
+                TextureShader = legacyTextureShader;
+            }
+        }
     }
 }
