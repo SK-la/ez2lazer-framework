@@ -95,7 +95,7 @@ jobs:
           cache: false
 
       - name: Install httpbin
-        run: go install github.com/mccutchen/go-httpbin/v2/cmd/go-httpbin@latest
+        run: go install github.com/mccutchen/go-httpbin/v2/cmd/go-httpbin@v2.26.0
 
       - name: Run httpbin
         run: |
