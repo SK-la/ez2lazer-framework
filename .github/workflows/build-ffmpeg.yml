@@ -61,7 +61,7 @@ jobs:
     runs-on: macos-13
     strategy:
       matrix:
-        arch: [arm64, simulator-arm64, simulator-x86_64]
+        arch: [ arm64, simulator-arm64, simulator-x86_64 ]
 
     steps:
       - name: Checkout
@@ -304,5 +304,3 @@ jobs:
           body: This PR has been auto-generated to update the FFmpeg binaries.
           branch: update-ffmpeg-binaries
           delete-branch: true
-        env:
-          ACTIONS_ALLOW_UNSECURE_COMMANDS: 'true'
