@@ -111,9 +111,7 @@ namespace osu.Framework.Tests.Graphics
                 shader.Bind();
                 renderer.SetActiveBatch(renderer.GlyphArrayBatch);
 
-                // The shader requires the legacy sampler even when all vertices use the glyph array.
-                Assert.That(renderer.WhitePixel.Bind(1, WrapMode.None, WrapMode.None), Is.True);
-                renderer.DrawGlyphArrayQuad(renderer.GlyphArrayBatch, glyph, glyph.Layer, useLegacyTexture: false,
+                renderer.DrawGlyphArrayQuad(renderer.GlyphArrayBatch, glyph, glyph.Layer,
                     new Quad(0, 0, target_size, target_size),
                     ColourInfo.SingleColour(Color4.White), Vector2.Zero);
 
@@ -136,6 +134,112 @@ namespace osu.Framework.Tests.Graphics
                 shaders?.Dispose();
                 target?.Dispose();
                 glyphTexture?.Dispose();
+
+                if (renderer.IsInitialised)
+                    renderer.DisposeOffline();
+
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
+        }
+
+        [Test]
+        public void TestTenPixelOutlineGlyphAlphaMatchesLegacyTextureRendering()
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+
+            var renderer = new VeldridRenderer();
+            NamespacedResourceStore<byte[]>? resources = null;
+            OutlineFont? outlineFont = null;
+            OutlineGlyphStore? glyphStore = null;
+            FontStore? fontStore = null;
+            ShaderManager? shaders = null;
+            IFrameBuffer? target = null;
+
+            try
+            {
+                if (!tryInitialiseRenderer(renderer))
+                    return;
+
+                resources = new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), "Resources");
+                outlineFont = new OutlineFont(resources, "Fonts/Roboto/Roboto") { Resolution = 100 };
+                glyphStore = new OutlineGlyphStore(outlineFont, "Roboto-Regular", "Roboto-Regular");
+                fontStore = new FontStore(renderer, useAtlas: true);
+                fontStore.EnableGlyphTextureArrayForVisualTest();
+                fontStore.AddTextureSource(glyphStore);
+                glyphStore.LoadFontAsync().GetAwaiter().GetResult();
+
+                var legacyGlyph = (TexturedCharacterGlyph)fontStore.GetForSpriteText("Roboto-Regular", 'a', useGlyphTextureArray: false)!;
+                var arrayGlyph = (TexturedCharacterGlyph)fontStore.GetForSpriteText("Roboto-Regular", 'a', useGlyphTextureArray: true)!;
+                var arrayRegion = (GlyphAtlasRegion)arrayGlyph!.Texture;
+
+                var variation = outlineFont.DecodeFontVariation(new FontVariation { NamedInstance = "Roboto-Regular" });
+                uint glyphIndex = outlineFont.GetGlyphIndex('a');
+                using TextureUpload rgbaGlyph = outlineFont.RasterizeGlyph(glyphIndex, variation)!;
+                GlyphCoverageUpload coverageGlyph = outlineFont.RasterizeGlyphCoverage(glyphIndex, variation)!;
+                Assert.That(coverageGlyph.Width, Is.EqualTo(rgbaGlyph.Width));
+                Assert.That(coverageGlyph.Height, Is.EqualTo(rgbaGlyph.Height));
+
+                for (int i = 0; i < coverageGlyph.Data.Length; i++)
+                    Assert.That(coverageGlyph.Data[i], Is.EqualTo(rgbaGlyph.Data[i].A), $"Raster alpha differs at glyph pixel {i}.");
+
+                const float fontSize = 10;
+                float width = legacyGlyph.Width * fontSize;
+                float height = legacyGlyph.Height * fontSize;
+                var inflation = new Vector2(1 / width, 1 / height);
+                var legacyQuad = new Quad(8, 20, width + 2, height + 2);
+                var arrayQuad = new Quad(target_size / 2 + 8, 20, width + 2, height + 2);
+
+                renderer.BeginFrame(new Vector2(target_size));
+                target = renderer.CreateFrameBuffer();
+                target.Size = new Vector2(target_size);
+                target.Bind();
+                renderer.PushViewport(new RectangleI(0, 0, target_size, target_size));
+                renderer.PushDepthInfo(new DepthInfo(false, false));
+                renderer.Clear(new ClearInfo(Color4.Black));
+                renderer.SetBlend(BlendingParameters.None);
+
+                shaders = new ShaderManager(renderer, new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), "Resources/Shaders"));
+                IShader textureShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE);
+                textureShader.Bind();
+                renderer.DrawQuad(legacyGlyph.Texture, legacyQuad, ColourInfo.SingleColour(Color4.White), inflationPercentage: inflation);
+                textureShader.Unbind();
+
+                IShader glyphArrayShader = shaders.Load(VertexShaderDescriptor.GLYPH_TEXTURE_ARRAY, FragmentShaderDescriptor.GLYPH_TEXTURE_ARRAY);
+                glyphArrayShader.Bind();
+                renderer.SetActiveBatch(renderer.GlyphArrayBatch);
+                renderer.DrawGlyphArrayQuad(renderer.GlyphArrayBatch, arrayRegion, arrayRegion.Layer,
+                    arrayQuad, ColourInfo.SingleColour(Color4.White), inflation);
+                glyphArrayShader.Unbind();
+
+                renderer.SetActiveBatch(renderer.DefaultQuadBatch);
+                renderer.PopDepthInfo();
+                renderer.PopViewport();
+                target.Unbind();
+                renderer.FinishFrame();
+                renderer.WaitUntilIdle();
+
+                using RgbaImage? image = renderer.ExtractFrameBufferData(target);
+                Assert.That(image, Is.Not.Null);
+
+                for (int y = 0; y < target_size; y++)
+                {
+                    for (int x = 0; x < target_size / 2; x++)
+                    {
+                        Rgba32 legacyPixel = image![x, y];
+                        Rgba32 arrayPixel = image[x + target_size / 2, y];
+                        Assert.That(arrayPixel.A, Is.EqualTo(legacyPixel.A), $"Ten-pixel glyph coverage mismatch at ({x}, {y}): legacy={legacyPixel.A}, array={arrayPixel.A}.");
+                    }
+                }
+            }
+            finally
+            {
+                target?.Dispose();
+                shaders?.Dispose();
+                fontStore?.Dispose();
+                glyphStore?.Dispose();
+                outlineFont?.Dispose();
+                resources?.Dispose();
 
                 if (renderer.IsInitialised)
                     renderer.DisposeOffline();

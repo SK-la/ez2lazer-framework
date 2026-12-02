@@ -104,8 +104,10 @@ namespace osu.Framework.Graphics.Sprites
 
                 foreach (ScreenSpaceCharacterPart part in parts)
                 {
-                    if (part.Texture is GlyphAtlasRegion { IsArrayGlyph: true } region)
-                        firstArrayGlyph ??= region;
+                    if (part.Texture is not GlyphAtlasRegion { IsArrayGlyph: true } region)
+                        return false;
+
+                    firstArrayGlyph ??= region;
                 }
 
                 if (firstArrayGlyph == null)
@@ -114,7 +116,6 @@ namespace osu.Framework.Graphics.Sprites
                 glyphArrayShader.Bind();
                 BindUniformResources(glyphArrayShader, renderer);
                 firstArrayGlyph.ArrayTexture.Bind(0, WrapMode.None, WrapMode.None);
-                renderer.WhitePixel.Bind(1, WrapMode.None, WrapMode.None);
                 drawGlyphArrayParts(renderer, concrete.GlyphArrayBatch);
                 glyphArrayShader.Unbind();
                 return true;
@@ -129,8 +130,7 @@ namespace osu.Framework.Graphics.Sprites
 
                 foreach (ScreenSpaceCharacterPart part in parts!)
                 {
-                    bool isArrayGlyph = part.Texture is GlyphAtlasRegion { IsArrayGlyph: true };
-                    var glyph = part.Texture as GlyphAtlasRegion;
+                    var glyph = (GlyphAtlasRegion)part.Texture;
                     ColourInfo glyphColour = part.HasColour
                         ? ColourInfo.SingleColour(new Color4(1f, 1f, 1f, averageColour.A))
                         : DrawColourInfo.Colour;
@@ -138,7 +138,7 @@ namespace osu.Framework.Graphics.Sprites
                     if (shadow && !part.HasColour)
                     {
                         Quad shadowQuad = part.DrawQuad;
-                        renderer.DrawGlyphArrayQuad(batch, part.Texture, glyph?.Layer ?? 0, !isArrayGlyph,
+                        renderer.DrawGlyphArrayQuad(batch, glyph, glyph.Layer,
                             new Quad(
                                 shadowQuad.TopLeft + shadowOffset,
                                 shadowQuad.TopRight + shadowOffset,
@@ -147,7 +147,7 @@ namespace osu.Framework.Graphics.Sprites
                             finalShadowColour, part.InflationPercentage);
                     }
 
-                    renderer.DrawGlyphArrayQuad(batch, part.Texture, glyph?.Layer ?? 0, !isArrayGlyph,
+                    renderer.DrawGlyphArrayQuad(batch, glyph, glyph.Layer,
                         part.DrawQuad, glyphColour, part.InflationPercentage);
                 }
             }

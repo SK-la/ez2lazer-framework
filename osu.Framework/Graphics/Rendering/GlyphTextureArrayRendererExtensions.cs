@@ -16,14 +16,11 @@ namespace osu.Framework.Graphics.Rendering
                                               IVertexBatch<GlyphArrayVertex2D> batch,
                                               Texture texture,
                                               int layer,
-                                              bool useLegacyTexture,
                                               Quad vertexQuad,
                                               ColourInfo drawColour,
                                               Vector2 inflationPercentage)
         {
-            int textureUnit = useLegacyTexture ? 1 : 0;
-
-            if (!texture.Bind(textureUnit, WrapMode.None, WrapMode.None))
+            if (!texture.Bind(0, WrapMode.None, WrapMode.None))
                 return;
 
             RectangleF texRect = texture.GetTextureRect();
@@ -34,19 +31,19 @@ namespace osu.Framework.Graphics.Rendering
             batch.Add(new GlyphArrayVertex2D(renderer, vertexQuad.BottomLeft,
                 new Vector2(inflatedCoordRect.Left, inflatedCoordRect.Bottom),
                 new Vector4(texRect.Left, texRect.Top, texRect.Right, texRect.Bottom),
-                inflationAmount, drawColour.BottomLeft.SRGB, layer, useLegacyTexture));
+                inflationAmount, drawColour.BottomLeft.SRGB, layer));
             batch.Add(new GlyphArrayVertex2D(renderer, vertexQuad.BottomRight,
                 new Vector2(inflatedCoordRect.Right, inflatedCoordRect.Bottom),
                 new Vector4(texRect.Left, texRect.Top, texRect.Right, texRect.Bottom),
-                inflationAmount, drawColour.BottomRight.SRGB, layer, useLegacyTexture));
+                inflationAmount, drawColour.BottomRight.SRGB, layer));
             batch.Add(new GlyphArrayVertex2D(renderer, vertexQuad.TopRight,
                 new Vector2(inflatedCoordRect.Right, inflatedCoordRect.Top),
                 new Vector4(texRect.Left, texRect.Top, texRect.Right, texRect.Bottom),
-                inflationAmount, drawColour.TopRight.SRGB, layer, useLegacyTexture));
+                inflationAmount, drawColour.TopRight.SRGB, layer));
             batch.Add(new GlyphArrayVertex2D(renderer, vertexQuad.TopLeft,
                 new Vector2(inflatedCoordRect.Left, inflatedCoordRect.Top),
                 new Vector4(texRect.Left, texRect.Top, texRect.Right, texRect.Bottom),
-                inflationAmount, drawColour.TopLeft.SRGB, layer, useLegacyTexture));
+                inflationAmount, drawColour.TopLeft.SRGB, layer));
 
             long area = (long)vertexQuad.Area;
             if (area > 0)

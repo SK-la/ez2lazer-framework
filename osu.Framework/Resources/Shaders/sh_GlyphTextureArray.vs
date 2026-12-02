@@ -13,7 +13,6 @@ layout(location = 3) in highp vec4 m_TexRect;
 layout(location = 4) in mediump vec2 m_BlendRange;
 layout(location = 5) in highp float m_BackbufferDrawDepth;
 layout(location = 6) in highp float m_GlyphLayer;
-layout(location = 7) in highp float m_UseLegacyTexture;
 
 layout(location = 0) out highp vec2 v_MaskingPosition;
 layout(location = 1) out lowp vec4 v_Colour;
@@ -24,7 +23,6 @@ layout(location = 5) out mediump float v_UseVertexMask;
 layout(location = 6) out highp vec4 v_MaskingRect;
 layout(location = 7) out highp vec4 v_MaskParameters;
 layout(location = 8) flat out highp float v_GlyphLayer;
-layout(location = 9) flat out highp float v_UseLegacyTexture;
 
 void main(void)
 {
@@ -38,7 +36,6 @@ void main(void)
     v_MaskingRect = vec4(0.0);
     v_MaskParameters = vec4(0.0);
     v_GlyphLayer = m_GlyphLayer;
-    v_UseLegacyTexture = m_UseLegacyTexture;
 
     gl_Position = g_ProjMatrix * vec4(m_Position, 1.0, 1.0);
 

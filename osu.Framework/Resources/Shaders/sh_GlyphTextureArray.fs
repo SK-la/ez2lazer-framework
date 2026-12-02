@@ -10,12 +10,9 @@
 
 layout(location = 2) in mediump vec2 v_TexCoord;
 layout(location = 8) flat in highp float v_GlyphLayer;
-layout(location = 9) flat in highp float v_UseLegacyTexture;
 
 layout(set = 0, binding = 0) uniform lowp texture2DArray m_GlyphAtlas;
 layout(set = 0, binding = 1) uniform lowp sampler m_GlyphSampler;
-layout(set = 1, binding = 0) uniform lowp texture2D m_LegacyTexture;
-layout(set = 1, binding = 1) uniform lowp sampler m_LegacySampler;
 
 layout(location = 0) out vec4 o_Colour;
 
@@ -30,16 +27,8 @@ void main(void)
     }
     else
     {
-        lowp vec4 texel;
-
-        if (v_UseLegacyTexture > 0.5)
-            texel = wrappedSampler(wrappedCoord, v_TexRect, m_LegacyTexture, m_LegacySampler, -0.9);
-        else
-        {
-            float coverage = texture(sampler2DArray(m_GlyphAtlas, m_GlyphSampler), vec3(wrappedCoord, v_GlyphLayer), -0.9).r;
-            texel = vec4(1.0, 1.0, 1.0, coverage);
-        }
-
+        float coverage = texture(sampler2DArray(m_GlyphAtlas, m_GlyphSampler), vec3(wrappedCoord, v_GlyphLayer), -0.9).r;
+        lowp vec4 texel = vec4(1.0, 1.0, 1.0, coverage);
         o_Colour = getRoundedColor(texel, wrappedCoord);
     }
 }
