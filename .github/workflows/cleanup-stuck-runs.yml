@@ -16,7 +16,7 @@ jobs:
       - name: Force cancel known zombie run #31
         continue-on-error: true
         run: |
-          curl -fsSL -X POST \
+          curl --proto-redir '=https' -fsSL -X POST \
             -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
@@ -34,7 +34,7 @@ jobs:
           CUTOFF=$(date -u -d '30 minutes ago' +%s 2>/dev/null || date -u -v-30M +%s)
           page=1
           while true; do
-            json=$(curl -fsSL \
+            json=$(curl --proto-redir '=https' -fsSL \
               -H "Authorization: Bearer $GH_TOKEN" \
               -H "Accept: application/vnd.github+json" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
@@ -45,7 +45,7 @@ jobs:
               '.workflow_runs[] | select((.created_at | fromdateiso8601) < $cutoff) | .id' | while read -r id; do
               [ -z "$id" ] && continue
               echo "Force cancelling queued run $id ..."
-              curl -fsSL -X POST \
+              curl --proto-redir '=https' -fsSL -X POST \
                 -H "Authorization: Bearer $GH_TOKEN" \
                 -H "Accept: application/vnd.github+json" \
                 -H "X-GitHub-Api-Version: 2022-11-28" \
