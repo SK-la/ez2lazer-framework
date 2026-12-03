@@ -23,6 +23,30 @@ namespace osu.Framework.Benchmarks
                 return;
             }
 
+            if (args.Length > 0 && args[0] == "--sprite-text-roboto-switch")
+            {
+                BenchmarkSpriteTextRunner.RunRobotoRuntimeSwitch(args[1..]);
+                return;
+            }
+
+            if (args.Length > 0 && args[0] == "--sprite-text-startup-visible")
+            {
+                BenchmarkSpriteTextRunner.RunStartupVisible(args[1..]);
+                return;
+            }
+
+            if (args.Length > 0 && args[0] == "--sprite-text-startup-visible-child")
+            {
+                BenchmarkSpriteTextRunner.RunStartupVisibleChild(args[1..]);
+                return;
+            }
+
+            if (args.Length > 0 && args[0] == "--compare-startup-captures")
+            {
+                BenchmarkSpriteTextRunner.CompareStartupCaptures(args[1..]);
+                return;
+            }
+
             if (args.Length > 0 && args[0] == "--sprite-text-roboto-metrics")
             {
                 BenchmarkSpriteTextRunner.ReportRobotoMetrics(args[1..]);
@@ -32,6 +56,54 @@ namespace osu.Framework.Benchmarks
             if (args.Length > 0 && args[0] == "--fontawesome-migration")
             {
                 BenchmarkFontAwesomeMigration.RunOnce(args[1..]);
+                return;
+            }
+
+            if (args.Length > 0 && args[0] == "--font-store-lookup")
+            {
+                BenchmarkFontStoreLookup.RunOnce(args[1..]);
+                return;
+            }
+
+            if (args.Length > 0 && args[0] == "--outline-rasterization")
+            {
+                BenchmarkOutlineRasterization.RunOnce(args[1..]);
+                return;
+            }
+
+            if (args.Length > 0 && args[0] == "--outline-colour-rasterization")
+            {
+                BenchmarkColourGlyphRasterization.RunOnce(args[1..]);
+                return;
+            }
+
+            if (args.Length > 0 && args[0] == "--glyph-upload-buffer-pool")
+            {
+                BenchmarkGlyphUploadBufferPool.RunOnce(args[1..]);
+                return;
+            }
+
+            if (args.Length > 0 && args[0] == "--outline-face-loading")
+            {
+                BenchmarkOutlineFaceLoading.RunOnce(args[1..]);
+                return;
+            }
+
+            if (args.Length > 0 && args[0] == "--outline-font-source")
+            {
+                BenchmarkOutlineFontSource.RunOnce(args[1..]);
+                return;
+            }
+
+            if (args.Length > 0 && args[0] == "--outline-kerning-cache")
+            {
+                BenchmarkOutlineKerningCache.RunOnce(args[1..]);
+                return;
+            }
+
+            if (args.Length > 0 && args[0] == "--outline-text-layout")
+            {
+                BenchmarkOutlineTextLayoutRunner.RunOnce(args[1..]);
                 return;
             }
 
