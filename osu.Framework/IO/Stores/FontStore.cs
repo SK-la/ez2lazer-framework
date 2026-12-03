@@ -413,8 +413,11 @@ namespace osu.Framework.IO.Stores
 
                             if (coverage != null)
                             {
-                                if (glyphTexturePool!.TryAdd(coverage, out var directGlyph))
-                                    return arrayGlyphCache[key] = new TexturedCharacterGlyph(glyphMetrics, directGlyph!, 1 / ScaleAdjust);
+                                using (coverage)
+                                {
+                                    if (glyphTexturePool!.TryAdd(coverage, out var directGlyph))
+                                        return arrayGlyphCache[key] = new TexturedCharacterGlyph(glyphMetrics, directGlyph!, 1 / ScaleAdjust);
+                                }
 
                                 goto legacy;
                             }

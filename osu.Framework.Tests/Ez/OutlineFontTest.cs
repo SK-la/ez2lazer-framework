@@ -89,7 +89,7 @@ namespace osu.Framework.Tests.Ez
         {
             uint glyphIndex = outlineFont.GetGlyphIndex('A');
             using TextureUpload rgba = outlineFont.RasterizeGlyph(glyphIndex, variation)!;
-            GlyphCoverageUpload coverage = outlineFont.RasterizeGlyphCoverage(glyphIndex, variation)!;
+            using GlyphCoverageUpload coverage = outlineFont.RasterizeGlyphCoverage(glyphIndex, variation)!;
 
             Assert.That(coverage.Width, Is.EqualTo(rgba.Width));
             Assert.That(coverage.Height, Is.EqualTo(rgba.Height));
