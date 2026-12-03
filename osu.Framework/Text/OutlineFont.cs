@@ -50,6 +50,9 @@ namespace osu.Framework.Text
         /// </summary>
         private readonly object faceLock = new object();
 
+        private const int kerning_glyph_index_cache_limit = 4096;
+        private Dictionary<int, uint>? kerningGlyphIndices;
+
         private readonly TaskCompletionSource<nint> completionSource = new TaskCompletionSource<nint>();
 
         private int isDisposed;
@@ -893,6 +896,53 @@ namespace osu.Framework.Text
             return (int)kerning.x.Value / 64;
         }
 
+        internal unsafe int GetKerningByCodepoint(int leftCodepoint, int rightCodepoint, RawFontVariation? variation)
+            => getKerningByCodepoint(leftCodepoint, rightCodepoint, variation, useGlyphIndexCache: false);
+
+        internal unsafe int GetKerningByCodepointWithGlyphIndexCache(int leftCodepoint, int rightCodepoint, RawFontVariation? variation)
+            => getKerningByCodepoint(leftCodepoint, rightCodepoint, variation, useGlyphIndexCache: true);
+
+        private unsafe int getKerningByCodepoint(int leftCodepoint, int rightCodepoint, RawFontVariation? variation, bool useGlyphIndexCache)
+        {
+            if (!completionSource.Task.IsCompletedSuccessfully)
+                return 0;
+
+            if (face is null)
+                return 0;
+
+            FT_Vector_ kerning;
+            FT_Error error;
+
+            lock (faceLock)
+            {
+                setVariation(face, variation);
+                uint left = useGlyphIndexCache ? getKerningGlyphIndex(face, leftCodepoint) : FT_Get_Char_Index(face, new CULong((uint)leftCodepoint));
+                uint right = useGlyphIndexCache ? getKerningGlyphIndex(face, rightCodepoint) : FT_Get_Char_Index(face, new CULong((uint)rightCodepoint));
+                error = FT_Get_Kerning(face, left, right, FT_KERNING_DEFAULT, &kerning);
+            }
+
+            if (error != 0)
+                return 0;
+
+            return (int)kerning.x.Value / 64;
+        }
+
+        private unsafe uint getKerningGlyphIndex(FT_FaceRec_* face, int codepoint)
+        {
+            if (kerningGlyphIndices != null && kerningGlyphIndices.TryGetValue(codepoint, out uint cachedGlyphIndex))
+                return cachedGlyphIndex;
+
+            uint glyphIndex = FT_Get_Char_Index(face, new CULong((uint)codepoint));
+
+            if (kerningGlyphIndices == null)
+                kerningGlyphIndices = new Dictionary<int, uint>();
+
+            if (kerningGlyphIndices.Count < kerning_glyph_index_cache_limit)
+                kerningGlyphIndices.TryAdd(codepoint, glyphIndex);
+
+            return glyphIndex;
+        }
+
         /// <summary>
         /// Rasterize a glyph.
         /// </summary>
@@ -945,34 +995,51 @@ namespace osu.Framework.Text
                 var bitmap = &face->glyph->bitmap;
                 int width = bitmap->width != 0 ? (int)bitmap->width : 1;
                 int height = bitmap->rows != 0 ? (int)bitmap->rows : 1;
-                byte[] coverage = new byte[checked(width * height)];
+                GlyphCoverageUpload coverage = GlyphCoverageUpload.Rent(width, height);
+                bool ownershipTransferred = false;
 
-                if (bitmap->buffer == null || bitmap->width == 0 || bitmap->rows == 0)
-                    return new GlyphCoverageUpload(width, height, coverage);
-
-                if (bitmap->pixel_mode != (byte)FT_PIXEL_MODE_GRAY && bitmap->pixel_mode != (byte)FT_PIXEL_MODE_MONO)
-                    return null;
-
-                int pitch = bitmap->pitch;
-                byte* baseBuffer = bitmap->buffer;
-                for (int y = 0; y < bitmap->rows; y++)
+                try
                 {
-                    byte* rowPointer = pitch >= 0
-                        ? baseBuffer + y * pitch
-                        : baseBuffer + (bitmap->rows - 1 - y) * -pitch;
-                    ReadOnlySpan<byte> sourceRow = new ReadOnlySpan<byte>(rowPointer, Math.Abs(pitch));
-                    Span<byte> destinationRow = coverage.AsSpan(y * width, width);
+                    Span<byte> coverageData = coverage.GetWritableData();
 
-                    if (bitmap->pixel_mode == (byte)FT_PIXEL_MODE_GRAY)
-                        sourceRow[..width].CopyTo(destinationRow);
-                    else
+                    if (bitmap->buffer == null || bitmap->width == 0 || bitmap->rows == 0)
                     {
-                        for (int x = 0; x < width; x++)
-                            destinationRow[x] = (sourceRow[x >> 3] & (0x80 >> (x & 7))) != 0 ? byte.MaxValue : (byte)0;
+                        coverageData.Clear();
+                        ownershipTransferred = true;
+                        return coverage;
                     }
-                }
 
-                return new GlyphCoverageUpload(width, height, coverage);
+                    if (bitmap->pixel_mode != (byte)FT_PIXEL_MODE_GRAY && bitmap->pixel_mode != (byte)FT_PIXEL_MODE_MONO)
+                        return null;
+
+                    int pitch = bitmap->pitch;
+                    byte* baseBuffer = bitmap->buffer;
+
+                    for (int y = 0; y < bitmap->rows; y++)
+                    {
+                        byte* rowPointer = pitch >= 0
+                            ? baseBuffer + y * pitch
+                            : baseBuffer + (bitmap->rows - 1 - y) * -pitch;
+                        ReadOnlySpan<byte> sourceRow = new ReadOnlySpan<byte>(rowPointer, Math.Abs(pitch));
+                        Span<byte> destinationRow = coverageData.Slice(y * width, width);
+
+                        if (bitmap->pixel_mode == (byte)FT_PIXEL_MODE_GRAY)
+                            sourceRow[..width].CopyTo(destinationRow);
+                        else
+                        {
+                            for (int x = 0; x < width; x++)
+                                destinationRow[x] = (sourceRow[x >> 3] & (0x80 >> (x & 7))) != 0 ? byte.MaxValue : (byte)0;
+                        }
+                    }
+
+                    ownershipTransferred = true;
+                    return coverage;
+                }
+                finally
+                {
+                    if (!ownershipTransferred)
+                        coverage.Dispose();
+                }
             }
         }
 
@@ -1030,7 +1097,12 @@ namespace osu.Framework.Text
                         for (int x = 0; x < ftBitmap->width; ++x)
                         {
                             int i = x * 4;
-                            dstRow[x] = new Rgba32(srcRow[i + 2], srcRow[i + 1], srcRow[i], srcRow[i + 3]);
+                            byte alpha = srcRow[i + 3];
+                            dstRow[x] = new Rgba32(
+                                unpremultiply(srcRow[i + 2], alpha),
+                                unpremultiply(srcRow[i + 1], alpha),
+                                unpremultiply(srcRow[i], alpha),
+                                alpha);
                         }
                     }
                     else
@@ -1043,6 +1115,9 @@ namespace osu.Framework.Text
 
             return new TextureUpload(image);
         }
+
+        private static byte unpremultiply(byte component, byte alpha)
+            => alpha == 0 ? (byte)0 : (byte)Math.Min(byte.MaxValue, (component * byte.MaxValue + alpha / 2) / alpha);
 
         private static FT_LOAD combineLoadFlags(params FT_LOAD[] flags)
         {
