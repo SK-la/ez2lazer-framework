@@ -11,11 +11,13 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
 using NUnit.Framework;
 using osu.Framework.Allocation;
+using osu.Framework.Configuration;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Colour;
 using osu.Framework.Graphics.Containers;
@@ -47,6 +49,11 @@ namespace osu.Framework.Benchmarks
         private const int row_count = 28;
         private const int row_height = 28;
         private const int visible_row_count = 24;
+        private const int pair_alphabet_first = 0x20;
+        private const int pair_alphabet_length = 95;
+        private const int multipage_store_count = 16;
+        private const int multipage_glyph_first = 0x21;
+        private const int multipage_glyph_count = 94;
         private static readonly string[] default_roboto_titles =
         {
             "Roboto Regular 0123456789", "The quick brown fox jumps over the lazy dog", "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
@@ -186,6 +193,7 @@ namespace osu.Framework.Benchmarks
                 throw new ArgumentException("The titles file must contain at least one title.");
 
             string? persistentShaderCachePath = Environment.GetEnvironmentVariable("EZ2LAZER_BENCHMARK_SHADER_CACHE_PATH");
+            GlyphRenderingMode requestedGlyphRenderingMode = getRequestedGlyphRenderingMode();
             int kerningCacheEntryLimit = getKerningCacheEntryLimit();
             using var temporaryStorage = string.IsNullOrWhiteSpace(persistentShaderCachePath)
                 ? new TemporaryNativeStorage($"roboto-sprite-text-{Guid.NewGuid():N}")
@@ -198,7 +206,8 @@ namespace osu.Framework.Benchmarks
                 Console.WriteLine($"Persistent benchmark shader cache: {hostStoragePath}");
             }
 
-            using var host = new BenchmarkHost(hostStoragePath);
+            Console.WriteLine($"Glyph storage mode requested: {requestedGlyphRenderingMode}.");
+            using var host = new BenchmarkHost(hostStoragePath, requestedGlyphRenderingMode);
             host.Run(new TitleListGame(host, resources, titles, 0, useRoboto: true, useOutline, temporaryStorage, preloadMode, reflow, pairWorkload, multiPage, kerningCacheEntryLimit,
                 outlineFontSource, outlineFontPath, cachedFontBytes, copiedFontByteCount));
         }
@@ -264,6 +273,22 @@ namespace osu.Framework.Benchmarks
             }
 
             return limit;
+        }
+
+        private static GlyphRenderingMode getRequestedGlyphRenderingMode()
+        {
+            string? configuredMode = Environment.GetEnvironmentVariable("EZ2LAZER_BENCHMARK_GLYPH_RENDERING_MODE");
+
+            if (string.IsNullOrWhiteSpace(configuredMode))
+                return GlyphRenderingMode.Automatic;
+
+            if (!Enum.TryParse(configuredMode, ignoreCase: true, out GlyphRenderingMode mode)
+                || !Enum.IsDefined(mode))
+            {
+                throw new ArgumentException("EZ2LAZER_BENCHMARK_GLYPH_RENDERING_MODE must be Automatic, Legacy, or R8GlyphArray.");
+            }
+
+            return mode;
         }
 
         public static void ReportRobotoMetrics(string[] args)
@@ -394,16 +419,35 @@ namespace osu.Framework.Benchmarks
             private readonly int[] flushSamples = new int[multipage_sample_frames];
             private readonly int[] uploadRegionSamples = new int[multipage_sample_frames];
             private readonly int[] uploadPixelSamples = new int[multipage_sample_frames];
+            private readonly GlyphRenderingMode requestedGlyphRenderingMode;
             private int measuredFrames;
             private int framesToMeasure;
+            private long managedHeapAtSampleStart;
+            private long workingSetAtSampleStart;
             private long peakRgbaTextureBytes;
             private long peakGlyphArrayTextureBytes;
+            private bool? effectiveGlyphTextureArrayMode;
             private double? fontFaceReadyMilliseconds;
             private int? fontFaceReadySampleFrame;
 
-            public BenchmarkHost(string path)
+            public BenchmarkHost(string path, GlyphRenderingMode requestedGlyphRenderingMode = GlyphRenderingMode.Automatic)
                 : base("cjk-sprite-text", 960, 720, path)
             {
+                this.requestedGlyphRenderingMode = requestedGlyphRenderingMode;
+            }
+
+            public GlyphRenderingMode RequestedGlyphRenderingMode => requestedGlyphRenderingMode;
+
+            private bool effectiveUsesGlyphTextureArray
+                => effectiveGlyphTextureArrayMode ?? throw new InvalidOperationException("The benchmark game has not reported its active glyph storage mode.");
+
+            public void RecordEffectiveGlyphTextureArrayMode(bool enabled) => effectiveGlyphTextureArrayMode = enabled;
+
+            protected override void SetupConfig(IDictionary<FrameworkSetting, object> defaultOverrides)
+            {
+                defaultOverrides[FrameworkSetting.GlyphRenderingMode] = requestedGlyphRenderingMode;
+                base.SetupConfig(defaultOverrides);
+                Config.SetValue(FrameworkSetting.GlyphRenderingMode, requestedGlyphRenderingMode);
             }
 
             public void StartSample(int frames)
@@ -411,6 +455,8 @@ namespace osu.Framework.Benchmarks
                 measuredFrames = 0;
                 framesToMeasure = frames;
                 StartRecording(frames);
+                managedHeapAtSampleStart = GC.GetTotalMemory(forceFullCollection: false);
+                workingSetAtSampleStart = Environment.WorkingSet;
             }
 
             public void RecordFontFaceReady(double milliseconds, int sampleFrame)
@@ -439,6 +485,8 @@ namespace osu.Framework.Benchmarks
 
             public void Report(string scenario, OffscreenFrameRecording recording)
             {
+                long managedHeapAtSampleEnd = GC.GetTotalMemory(forceFullCollection: false);
+                long workingSetAtSampleEnd = Environment.WorkingSet;
                 double[] frameTimes = new double[recording.Frames];
                 for (int i = 0; i < frameTimes.Length; i++)
                     frameTimes[i] = recording.UpdateTimes[i] + recording.DrawTimes[i] + recording.GpuTimes[i];
@@ -484,11 +532,17 @@ namespace osu.Framework.Benchmarks
                 foreach (string counter in new[] { "DrawCalls", "TextureBinds", "ShaderBinds" })
                 {
                     int index = Array.IndexOf(recording.CounterNames, counter);
-                    Console.WriteLine(FormattableString.Invariant($"{counter}/frame {recording.Counters[index].Average():F2}."));
+                    long[] values = recording.Counters[index].OrderBy(value => value).ToArray();
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"{counter}/frame p50/p95/p99 {percentileLong(values, 0.50)}/{percentileLong(values, 0.95)}/{percentileLong(values, 0.99)}; mean {values.Average():F2}."));
                 }
 
                 Console.WriteLine(FormattableString.Invariant(
                     $"Texture-bind flushes/frame {flushSamples.Take(recording.Frames).Average():F2}; renderer-wide upload regions/frame p50/p95/p99 {percentileInt(uploadRegions, 0.50)}/{percentileInt(uploadRegions, 0.95)}/{percentileInt(uploadRegions, 0.99)}; upload pixels/frame p50/p95/p99 {percentileInt(uploadPixels, 0.50):N0}/{percentileInt(uploadPixels, 0.95):N0}/{percentileInt(uploadPixels, 0.99):N0}; total uploads {uploadRegions.Sum():N0} regions / {uploadPixels.Sum():N0} pixels; peak tracked payload RGBA={peakRgbaTextureBytes:N0} B, glyph array={peakGlyphArrayTextureBytes:N0} B, total={peakRgbaTextureBytes + peakGlyphArrayTextureBytes:N0} B (includes fallback textures)."));
+
+                Console.WriteLine(FormattableString.Invariant(
+                    $"{scenario} sample-boundary managed heap delta={managedHeapAtSampleEnd - managedHeapAtSampleStart:N0} B; process working-set delta={workingSetAtSampleEnd - workingSetAtSampleStart:N0} B (not post-GC retention or VRAM)."));
+                saveRawScenario(scenario, recording, managedHeapAtSampleEnd, workingSetAtSampleEnd);
 
                 double percentile(double fraction) => frameTimes[(int)Math.Ceiling(fraction * frameTimes.Length) - 1];
 
@@ -505,6 +559,41 @@ namespace osu.Framework.Benchmarks
                 static long percentileLong(long[] values, double fraction) => values[(int)Math.Ceiling(fraction * values.Length) - 1];
 
                 static int percentileInt(int[] values, double fraction) => values[(int)Math.Ceiling(fraction * values.Length) - 1];
+            }
+
+            private void saveRawScenario(string scenario, OffscreenFrameRecording recording, long managedHeapAtSampleEnd, long workingSetAtSampleEnd)
+            {
+                string? resultPath = Environment.GetEnvironmentVariable("EZ2LAZER_BENCHMARK_RAW_RESULTS_PATH");
+
+                if (string.IsNullOrWhiteSpace(resultPath))
+                    return;
+
+                string suffix = new string(scenario.ToLowerInvariant().Select(character => char.IsLetterOrDigit(character) ? character : '-').ToArray());
+                var result = new SpriteTextHotScenarioSample(
+                    scenario,
+                    requestedGlyphRenderingMode.ToString(),
+                    effectiveUsesGlyphTextureArray,
+                    DeviceDescription,
+                    recording.Frames,
+                    recording.UpdateTimes,
+                    recording.DrawTimes,
+                    recording.GpuTimes,
+                    recording.AllocatedBytes,
+                    recording.CounterNames,
+                    recording.Counters,
+                    flushSamples.Take(recording.Frames).ToArray(),
+                    uploadRegionSamples.Take(recording.Frames).ToArray(),
+                    uploadPixelSamples.Take(recording.Frames).ToArray(),
+                    recording.Collections,
+                    fontFaceReadyMilliseconds,
+                    fontFaceReadySampleFrame,
+                    managedHeapAtSampleStart,
+                    managedHeapAtSampleEnd,
+                    workingSetAtSampleStart,
+                    workingSetAtSampleEnd,
+                    peakRgbaTextureBytes,
+                    peakGlyphArrayTextureBytes);
+                File.WriteAllText($"{resultPath}.{suffix}.json", JsonSerializer.Serialize(result));
             }
         }
 
@@ -582,7 +671,15 @@ namespace osu.Framework.Benchmarks
                 long allocatedAtStart = GC.GetTotalAllocatedBytes();
                 long glyphModeSelectionStart = Stopwatch.GetTimestamp();
                 useArray = Fonts.UsesGlyphTextureArray;
+                host.RecordEffectiveGlyphTextureArrayMode(useArray);
                 double glyphModeSelectionMilliseconds = Stopwatch.GetElapsedTime(glyphModeSelectionStart).TotalMilliseconds;
+
+                if (host.RequestedGlyphRenderingMode == GlyphRenderingMode.R8GlyphArray && !useArray)
+                    throw new InvalidOperationException("R8GlyphArray was requested but the active renderer did not enable the glyph texture array.");
+
+                if (host.RequestedGlyphRenderingMode == GlyphRenderingMode.Legacy && useArray)
+                    throw new InvalidOperationException("Legacy glyph rendering was requested but the glyph texture array remained active.");
+
                 glyphArrayCountAtSetup = Fonts.GlyphTextureArrayGlyphCount;
                 glyphArrayFallbacksAtSetup = Fonts.GlyphTextureArrayFallbackCount;
                 string[] workloadTitles = titles;
@@ -910,12 +1007,6 @@ namespace osu.Framework.Benchmarks
 
                 return workload.ToString();
             }
-
-            private const int pair_alphabet_first = 0x20;
-            private const int pair_alphabet_length = 95;
-            private const int multipage_store_count = 16;
-            private const int multipage_glyph_first = 0x21;
-            private const int multipage_glyph_count = 94;
 
             private static string multipageFontName(int index) => $"GlyphPool{index:D2}";
 

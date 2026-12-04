@@ -17,6 +17,12 @@ namespace osu.Framework.Benchmarks
                 return;
             }
 
+            if (args.Length > 0 && args[0] == "--sprite-text-storage-ab")
+            {
+                BenchmarkSpriteTextRunner.RunGlyphStorageHotComparison(args[1..]);
+                return;
+            }
+
             if (args.Length > 0 && args[0] == "--sprite-text-roboto")
             {
                 BenchmarkSpriteTextRunner.RunRoboto(args[1..]);
