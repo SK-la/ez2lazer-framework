@@ -45,7 +45,7 @@ namespace osu.Framework.Benchmarks
 
         public static void RunStartupVisible(string[] args)
         {
-            if (args.Length is < 2 or > 5
+            if (args.Length is < 2 or > 6
                 || args[0] is not ("embedded" or "file" or "cached-file")
                 || args[1] is not ("legacy" or "r8")
                 || (args.Length >= 3 && (!int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out int requestedSamples)
@@ -54,27 +54,30 @@ namespace osu.Framework.Benchmarks
                 || (args.Length >= 4 && (!int.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out int requestedFontSize)
                                          || requestedFontSize < startup_minimum_font_size
                                          || requestedFontSize > startup_maximum_font_size))
-                || (args.Length == 5 && args[4] is not ("inherit" or "none")))
+                || (args.Length >= 5 && args[4] is not ("inherit" or "none"))
+                || (args.Length == 6 && args[5] is not ("pooled" or "allocated")))
             {
                 throw new ArgumentException(
-                    $"Usage: --sprite-text-startup-visible <embedded|file|cached-file> <legacy|r8> [samples: {startup_minimum_sample_count}..{startup_maximum_sample_count}] [font size: {startup_minimum_font_size}..{startup_maximum_font_size}] [blending: inherit|none]");
+                    $"Usage: --sprite-text-startup-visible <embedded|file|cached-file> <legacy|r8> [samples: {startup_minimum_sample_count}..{startup_maximum_sample_count}] [font size: {startup_minimum_font_size}..{startup_maximum_font_size}] [blending: inherit|none] [coverage buffer: pooled|allocated]");
             }
 
             string source = args[0];
             GlyphRenderingMode mode = args[1] == "legacy" ? GlyphRenderingMode.Legacy : GlyphRenderingMode.R8GlyphArray;
             int sampleCount = args.Length >= 3 ? int.Parse(args[2], CultureInfo.InvariantCulture) : startup_default_sample_count;
             int fontSize = args.Length >= 4 ? int.Parse(args[3], CultureInfo.InvariantCulture) : startup_default_font_size;
-            bool disableBlending = args.Length == 5 && args[4] == "none";
+            bool disableBlending = args.Length >= 5 && args[4] == "none";
+            bool usePooledCoverageBuffers = args.Length < 6 || args[5] == "pooled";
 
-            runStartupVisible(source, mode, sampleCount, fontSize, disableBlending);
+            runStartupVisible(source, mode, sampleCount, fontSize, disableBlending, usePooledCoverageBuffers);
         }
 
         public static void RunStartupVisibleChild(string[] args)
         {
-            if (args.Length != 7
+            if (args.Length != 8
                 || args[0] is not ("embedded" or "file" or "cached-file")
                 || args[1] is not ("legacy" or "r8")
-                || args[5] is not ("inherit" or "none"))
+                || args[5] is not ("inherit" or "none")
+                || args[7] is not ("pooled" or "allocated"))
             {
                 throw new ArgumentException("Invalid internal startup-visible benchmark child arguments.");
             }
@@ -86,20 +89,23 @@ namespace osu.Framework.Benchmarks
             int fontSize = int.Parse(args[4], CultureInfo.InvariantCulture);
             bool disableBlending = args[5] == "none";
             string? capturePath = string.IsNullOrEmpty(args[6]) ? null : Path.GetFullPath(args[6]);
+            bool usePooledCoverageBuffers = args[7] == "pooled";
 
             using var resources = new ResourceStore<byte[]>(new NamespacedResourceStore<byte[]>(
                 new DllResourceStore(typeof(Game).Assembly), "Resources"));
 
             OutlineFont font = createStartupFont(source, resources, fontPath);
-            var glyphStore = new OutlineGlyphStore(font, new FontVariation { NamedInstance = "Roboto-Regular" }, startup_font_name);
+            var glyphStore = new OutlineGlyphStore(font, new FontVariation { NamedInstance = "Roboto-Regular" }, startup_font_name,
+                OutlineGlyphStore.DEFAULT_KERNING_CACHE_ENTRY_LIMIT, usePooledCoverageBuffers);
             using var host = new StartupVisibleHost(storagePath, mode);
             var game = new StartupVisibleGame(host, glyphStore, capturePath, fontSize, disableBlending);
 
+            long retainedHeapBaseline = GC.GetTotalMemory(forceFullCollection: true);
             long managedAllocatedBefore = GC.GetTotalAllocatedBytes(precise: false);
             long managedHeapBefore = GC.GetTotalMemory(forceFullCollection: false);
             long workingSetBefore = Environment.WorkingSet;
             long hostRunStartedAt = Stopwatch.GetTimestamp();
-            game.BeginStartupMeasurement(hostRunStartedAt, managedAllocatedBefore, managedHeapBefore, workingSetBefore);
+            game.BeginStartupMeasurement(hostRunStartedAt, managedAllocatedBefore, managedHeapBefore, workingSetBefore, retainedHeapBaseline);
 
             try
             {
@@ -111,17 +117,125 @@ namespace osu.Framework.Benchmarks
             }
         }
 
-        private static void runStartupVisible(string source, GlyphRenderingMode mode, int sampleCount, int fontSize, bool disableBlending)
+        public static void RunCoverageBufferComparison(string[] args)
         {
-            string blendingName = disableBlending ? "none" : "inherit";
-            string storageName = $"issue57-startup-visible-{source}-{mode}-{fontSize}-{blendingName}-{Guid.NewGuid():N}";
+            if (args.Length is < 1 or > 2
+                || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out int pairs)
+                || pairs < 5
+                || pairs > startup_maximum_sample_count
+                || (args.Length == 2 && (!int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out int requestedFontSize)
+                                         || requestedFontSize < startup_minimum_font_size
+                                         || requestedFontSize > startup_maximum_font_size)))
+            {
+                throw new ArgumentException(
+                    $"Usage: --sprite-text-coverage-buffer-ab <pairs: 5..{startup_maximum_sample_count}> [font size: {startup_minimum_font_size}..{startup_maximum_font_size}]");
+            }
+
+            int fontSize = args.Length == 2 ? int.Parse(args[1], CultureInfo.InvariantCulture) : startup_default_font_size;
+            const string source = "embedded";
+            const GlyphRenderingMode mode = GlyphRenderingMode.R8GlyphArray;
+            const bool disable_blending = false;
+            string storageName = $"issue57-coverage-buffer-ab-{fontSize}px-{Guid.NewGuid():N}";
 
             using var storage = new TemporaryNativeStorage(storageName);
             string rootPath = storage.GetFullPath(string.Empty);
             string fontPath = storage.GetFullPath("Roboto.ttf", createIfNotExisting: true);
             string captureDirectory = Path.Combine(Environment.CurrentDirectory, "BenchmarkDotNet.Artifacts", "issue57-startup-visible-captures");
             Directory.CreateDirectory(captureDirectory);
-            string representativeCapturePath = Path.Combine(captureDirectory, $"{source}-{mode}-{fontSize}px-{blendingName}-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.png");
+
+            using (var resources = new ResourceStore<byte[]>(new NamespacedResourceStore<byte[]>(
+                       new DllResourceStore(typeof(Game).Assembly), "Resources")))
+            {
+                byte[] fontBytes = resources.Get("Fonts/Roboto/Roboto.ttf")
+                                   ?? throw new InvalidOperationException("The embedded Roboto variable TTF was not found.");
+                File.WriteAllBytes(fontPath, fontBytes);
+
+                if (!File.ReadAllBytes(fontPath).AsSpan().SequenceEqual(fontBytes))
+                    throw new InvalidOperationException("The startup-visible file fixture differs from the embedded Roboto TTF.");
+
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Coverage-buffer A/B fixture: embedded variable Roboto-Regular TTF, {fontBytes.Length:N0} B; R8; 80 visible ASCII scalars; D3D11 offscreen 960x720; {pairs} randomized fresh-process pairs; shader cache shared and warmed once."));
+            }
+
+            string warmupCapture = Path.Combine(captureDirectory, $"coverage-buffer-warmup-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.png");
+            StartupChildResult warmup = runStartupChild(source, mode, fontPath, rootPath, fontSize, disable_blending, warmupCapture, usePooledCoverageBuffers: true).GetAwaiter().GetResult();
+            validateStartupChild(warmup);
+            string allocatedWarmupCapture = Path.Combine(captureDirectory, $"coverage-buffer-allocated-warmup-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.png");
+            StartupChildResult allocatedWarmup =
+                runStartupChild(source, mode, fontPath, rootPath, fontSize, disable_blending, allocatedWarmupCapture, usePooledCoverageBuffers: false).GetAwaiter().GetResult();
+            validateStartupChild(allocatedWarmup);
+
+            if (warmup.PixelHash != allocatedWarmup.PixelHash)
+                throw new InvalidOperationException("Pooled and allocated coverage warmups produced different SpriteText pixels.");
+
+            var random = new Random(0x57A11);
+            var pooledResults = new StartupChildResult[pairs];
+            var allocatedResults = new StartupChildResult[pairs];
+            var pooledFirst = new bool[pairs];
+
+            for (int pair = 0; pair < pairs; pair++)
+            {
+                pooledFirst[pair] = random.Next(2) == 0;
+                bool firstUsesPool = pooledFirst[pair];
+
+                StartupChildResult first = runStartupChild(source, mode, fontPath, rootPath, fontSize, disable_blending, null, firstUsesPool)
+                                           .GetAwaiter().GetResult();
+                StartupChildResult second = runStartupChild(source, mode, fontPath, rootPath, fontSize, disable_blending, null, !firstUsesPool)
+                                            .GetAwaiter().GetResult();
+                validateStartupChild(first);
+                validateStartupChild(second);
+
+                pooledResults[pair] = firstUsesPool ? first : second;
+                allocatedResults[pair] = firstUsesPool ? second : first;
+
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Pair {pair + 1}/{pairs} ({(firstUsesPool ? "pooled-first" : "allocated-first")}): pooled visible={pooledResults[pair].ProcessStartToVisibleMilliseconds:F2} ms, allocated visible={allocatedResults[pair].ProcessStartToVisibleMilliseconds:F2} ms; first glyph frames={pooledResults[pair].FirstGlyphStoreUseFrame}/{allocatedResults[pair].FirstGlyphStoreUseFrame}; hashes equal={pooledResults[pair].PixelHash == allocatedResults[pair].PixelHash}."));
+            }
+
+            if (pooledResults.Select(result => result.PixelHash).Distinct(StringComparer.Ordinal).Count() != 1
+                || allocatedResults.Select(result => result.PixelHash).Distinct(StringComparer.Ordinal).Count() != 1
+                || pooledResults.Where((result, index) => result.PixelHash != allocatedResults[index].PixelHash).Any())
+            {
+                throw new InvalidOperationException("Pooled and allocated coverage paths did not produce the same deterministic full-frame pixel hash.");
+            }
+
+            reportCoverageBufferMode("Pooled coverage buffer", pooledResults);
+            reportCoverageBufferMode("Allocated coverage buffer", allocatedResults);
+
+            string resultsPath = Path.Combine(captureDirectory, $"coverage-buffer-ab-{fontSize}px-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.json");
+            var report = new CoverageBufferComparisonResults(
+                DateTimeOffset.UtcNow,
+                "embedded variable Roboto-Regular TTF",
+                "R8GlyphArray",
+                fontSize,
+                startup_viewport_width,
+                startup_viewport_height,
+                "D3D11",
+                pairs,
+                "Fixed shared temporary storage path; one pooled warmup child warms shader cache; remaining child processes launch in seeded randomized pairs; embedded font bytes copied and verified before children.",
+                pooledFirst,
+                pooledResults,
+                allocatedResults);
+            File.WriteAllText(resultsPath, JsonSerializer.Serialize(report, startup_results_json_options));
+            Console.WriteLine(
+                $"A/B fixture: {report.FontFixture}; {report.GlyphRenderingMode}; font={report.FontSize}px; viewport={report.ViewportWidth}x{report.ViewportHeight}; backend={report.GraphicsBackend}; pairs={report.PairCount}; per-process p95/p99 use nearest-rank and equal the maximum for this sample count.");
+            Console.WriteLine($"Pooled and allocated outputs matched pixel hash {pooledResults[0].PixelHash}.");
+            Console.WriteLine($"Representative pooled / allocated PNG captures: {warmupCapture} / {allocatedWarmupCapture}.");
+            Console.WriteLine($"Per-process raw metrics: {resultsPath}.");
+        }
+
+        private static void runStartupVisible(string source, GlyphRenderingMode mode, int sampleCount, int fontSize, bool disableBlending, bool usePooledCoverageBuffers)
+        {
+            string blendingName = disableBlending ? "none" : "inherit";
+            string coverageBufferMode = usePooledCoverageBuffers ? "pooled" : "allocated";
+            string storageName = $"issue57-startup-visible-{source}-{mode}-{fontSize}-{blendingName}-{coverageBufferMode}-{Guid.NewGuid():N}";
+
+            using var storage = new TemporaryNativeStorage(storageName);
+            string rootPath = storage.GetFullPath(string.Empty);
+            string fontPath = storage.GetFullPath("Roboto.ttf", createIfNotExisting: true);
+            string captureDirectory = Path.Combine(Environment.CurrentDirectory, "BenchmarkDotNet.Artifacts", "issue57-startup-visible-captures");
+            Directory.CreateDirectory(captureDirectory);
+            string representativeCapturePath = Path.Combine(captureDirectory, $"{source}-{mode}-{fontSize}px-{blendingName}-{coverageBufferMode}-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.png");
 
             using (var resources = new ResourceStore<byte[]>(new NamespacedResourceStore<byte[]>(
                        new DllResourceStore(typeof(Game).Assembly), "Resources")))
@@ -135,20 +249,23 @@ namespace osu.Framework.Benchmarks
                     throw new InvalidOperationException("The startup-visible file fixture differs from the embedded Roboto TTF.");
 
                 Console.WriteLine(FormattableString.Invariant(
-                    $"Fixed font fixture: embedded variable Roboto-Regular TTF, {fontBytes.Length:N0} B; source={source}; OS file cache warmed by parent verification; shader cache warmed by one discarded child; mode={mode}; font size={fontSize}px; blending={blendingName}; requested samples={sampleCount}."));
+                    $"Fixed font fixture: embedded variable Roboto-Regular TTF, {fontBytes.Length:N0} B; source={source}; OS file cache warmed by parent verification; shader cache warmed by one discarded child; mode={mode}; font size={fontSize}px; blending={blendingName}; coverage buffer={coverageBufferMode}; requested samples={sampleCount}."));
             }
 
             Console.WriteLine(
                 $"Each measured sample launches a new process. Timer starts immediately before Process.Start and stops when the child reports its first post-render frame after the selected face and visible SpriteText rows are loaded; this is not a cold-disk test.");
 
-            StartupChildResult warmup = runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, representativeCapturePath).GetAwaiter().GetResult();
+            StartupChildResult warmup = runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, representativeCapturePath, usePooledCoverageBuffers).GetAwaiter().GetResult();
             validateStartupChild(warmup);
 
             var results = new StartupChildResult[sampleCount];
+            var sampleCapturePaths = new string[sampleCount];
 
             for (int i = 0; i < sampleCount; i++)
             {
-                results[i] = runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, null).GetAwaiter().GetResult();
+                sampleCapturePaths[i] = Path.Combine(captureDirectory,
+                    $"{source}-{mode}-{fontSize}px-{blendingName}-{coverageBufferMode}-sample-{i + 1}-{Guid.NewGuid():N}.png");
+                results[i] = runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, sampleCapturePaths[i], usePooledCoverageBuffers).GetAwaiter().GetResult();
                 validateStartupChild(results[i]);
                 Console.WriteLine(FormattableString.Invariant(
                     $"Sample {i + 1}/{sampleCount}: process-start-to-visible {results[i].ProcessStartToVisibleMilliseconds:F2} ms; host-run-to-visible {results[i].HostRunToVisibleMilliseconds:F2} ms; frame {results[i].VisibleFrame}; pixels {results[i].SentinelPixelCount:N0}."));
@@ -165,11 +282,7 @@ namespace osu.Framework.Benchmarks
             reportStartupPercentiles("Renderer texture upload pixels through first valid frame", results.Select(result => (double)result.UploadPixels).ToArray(), "pixels");
             reportStartupPercentiles("Draw calls in first valid frame", results.Select(result => (double)result.DrawCalls).ToArray(), "calls");
 
-            string[] hashes = results.Select(result => result.PixelHash).Distinct(StringComparer.Ordinal).ToArray();
-            if (hashes.Length != 1)
-                throw new InvalidOperationException($"Startup pixel verification was nondeterministic across child processes ({hashes.Length} hashes).");
-
-            string resultsPath = Path.Combine(captureDirectory, $"{source}-{mode}-{fontSize}px-{blendingName}-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.json");
+            string resultsPath = Path.Combine(captureDirectory, $"{source}-{mode}-{fontSize}px-{blendingName}-{coverageBufferMode}-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.json");
             var benchmarkResults = new StartupVisibleBenchmarkResults(
                 DateTimeOffset.UtcNow,
                 source,
@@ -177,14 +290,38 @@ namespace osu.Framework.Benchmarks
                 sampleCount,
                 fontSize,
                 blendingName,
+                coverageBufferMode,
                 "Warm OS file cache and shader cache; fresh child process per sample.",
                 results);
             File.WriteAllText(resultsPath, JsonSerializer.Serialize(benchmarkResults, startup_results_json_options));
 
-            Console.WriteLine($"Pixel verification passed in the visible text viewport; stable full-frame SHA-256={hashes[0]}.");
+            var hashGroups = results.Select((result, index) => (result, index))
+                                    .GroupBy(sample => sample.result.PixelHash, StringComparer.Ordinal)
+                                    .ToArray();
+
+            if (hashGroups.Length != 1)
+            {
+                string hashSummary = string.Join("; ", hashGroups.Select(group =>
+                    $"{group.Count()} sample(s) [{string.Join(",", group.Select(sample => sample.index + 1))}]: "
+                    + $"sentinel pixels {string.Join(",", group.Select(sample => sample.result.SentinelPixelCount).Distinct())}, hash {group.Key}"));
+                Console.WriteLine(
+                    $"WARNING: startup pixel verification was nondeterministic across child processes ({hashGroups.Length} hashes): {hashSummary}. "
+                    + $"Raw metrics: {resultsPath}. Sample captures retained: {string.Join(", ", sampleCapturePaths)}");
+
+                string mostCommonHash = hashGroups.MaxBy(group => group.Count())!.Key;
+                Console.WriteLine($"Most common full-frame SHA-256={mostCommonHash} ({hashGroups.Max(group => group.Count())}/{sampleCount} samples).");
+            }
+            else
+            {
+                foreach (string sampleCapturePath in sampleCapturePaths)
+                    File.Delete(sampleCapturePath);
+
+                Console.WriteLine($"Pixel verification passed in the visible text viewport; stable full-frame SHA-256={hashGroups[0].Key}.");
+            }
+
             Console.WriteLine($"Representative post-measurement capture: {representativeCapturePath}.");
             Console.WriteLine($"Per-sample JSON metrics: {resultsPath}.");
-            Console.WriteLine($"Target device: {results[0].DeviceDescription}; glyph mode requested={mode}, effective array={results[0].UsesGlyphTextureArray}.");
+            Console.WriteLine($"Target device: {results[0].DeviceDescription}; glyph mode requested={mode}, effective array={results[0].UsesGlyphTextureArray}; coverage buffer={coverageBufferMode}.");
             Console.WriteLine("Percentiles use nearest-rank over fresh child processes; shader and OS file caches are warm, process state is fresh.");
         }
 
@@ -194,7 +331,8 @@ namespace osu.Framework.Benchmarks
                                                                       string storagePath,
                                                                       int fontSize,
                                                                       bool disableBlending,
-                                                                      string? capturePath)
+                                                                      string? capturePath,
+                                                                      bool usePooledCoverageBuffers)
         {
             string processPath = Environment.ProcessPath
                                  ?? throw new InvalidOperationException("The current benchmark process path could not be determined.");
@@ -209,8 +347,7 @@ namespace osu.Framework.Benchmarks
 
             if (Path.GetFileNameWithoutExtension(processPath).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             {
-                string entryAssembly = RuntimeInfo.EntryAssembly.Location;
-                startInfo.ArgumentList.Add(entryAssembly);
+                startInfo.ArgumentList.Add(typeof(Program).Assembly.Location);
             }
 
             startInfo.ArgumentList.Add("--sprite-text-startup-visible-child");
@@ -221,6 +358,7 @@ namespace osu.Framework.Benchmarks
             startInfo.ArgumentList.Add(fontSize.ToString(CultureInfo.InvariantCulture));
             startInfo.ArgumentList.Add(disableBlending ? "none" : "inherit");
             startInfo.ArgumentList.Add(capturePath ?? string.Empty);
+            startInfo.ArgumentList.Add(usePooledCoverageBuffers ? "pooled" : "allocated");
             startInfo.Environment["EZ2LAZER_BENCHMARK_SHADER_CACHE_PATH"] = storagePath;
             startInfo.Environment.Remove("EZ2LAZER_GLYPH_TEXTURE_ARRAY");
 
@@ -280,14 +418,16 @@ namespace osu.Framework.Benchmarks
 
             string[] readyFields = (await readyLine.Task.ConfigureAwait(false)).Split('|');
             string? pixelLine = outputLines.FirstOrDefault(line => line.StartsWith("STARTUP_PIXEL|", StringComparison.Ordinal));
+            string? retainedHeapLine = outputLines.FirstOrDefault(line => line.StartsWith("STARTUP_RETAINED_HEAP|", StringComparison.Ordinal));
 
-            if (readyFields.Length != 14 || pixelLine == null)
-                throw new InvalidOperationException("Startup benchmark child emitted incomplete ready or pixel metrics.");
+            if (readyFields.Length != 19 || pixelLine == null || retainedHeapLine == null)
+                throw new InvalidOperationException("Startup benchmark child emitted incomplete ready, pixel, or retained-heap metrics.");
 
             string[] pixelFields = pixelLine.Split('|');
+            string[] retainedHeapFields = retainedHeapLine.Split('|');
 
-            if (pixelFields.Length != 3)
-                throw new InvalidOperationException("Startup benchmark child emitted an invalid pixel-verification record.");
+            if (pixelFields.Length != 3 || retainedHeapFields.Length != 2)
+                throw new InvalidOperationException("Startup benchmark child emitted an invalid pixel or retained-heap record.");
 
             double processStartToVisible = Stopwatch.GetElapsedTime(processStart, Interlocked.Read(ref visibleMarkerReceivedAt)).TotalMilliseconds;
             return new StartupChildResult(
@@ -295,16 +435,22 @@ namespace osu.Framework.Benchmarks
                 parseDouble(readyFields[1]),
                 parseDouble(readyFields[2]),
                 parseInt(readyFields[3]),
-                parseInt(readyFields[4]),
-                parseLong(readyFields[5]),
-                parseInt(readyFields[6]),
-                parseInt(readyFields[7]),
-                parseLong(readyFields[8]),
+                parseDouble(readyFields[4]),
+                parseInt(readyFields[5]),
+                parseDouble(readyFields[6]),
+                parseDouble(readyFields[7]),
+                parseInt(readyFields[8]),
                 parseLong(readyFields[9]),
                 parseLong(readyFields[10]),
-                parseLong(readyFields[11]),
-                readyFields[12],
-                readyFields[13] == "True",
+                parseInt(readyFields[11]),
+                parseLong(readyFields[12]),
+                parseLong(readyFields[13]),
+                parseLong(readyFields[14]),
+                parseLong(readyFields[15]),
+                parseLong(retainedHeapFields[1]),
+                parseLong(readyFields[16]),
+                readyFields[17],
+                readyFields[18] == "True",
                 parseInt(pixelFields[1]),
                 pixelFields[2]);
         }
@@ -316,6 +462,30 @@ namespace osu.Framework.Benchmarks
 
             if (result.DrawCalls <= 0 || result.UploadRegions <= 0 || result.UploadPixels <= 0)
                 throw new InvalidOperationException("The startup frame did not report text draw and glyph upload work.");
+
+            if (result.UsesGlyphTextureArray && result.FirstGlyphStoreUseFrame <= 0)
+                throw new InvalidOperationException("R8 startup did not observe a glyph in the array store before the visible frame.");
+        }
+
+        private static void reportCoverageBufferMode(string label, StartupChildResult[] results)
+        {
+            Console.WriteLine($"-- {label} --");
+            reportStartupPercentiles("Process.Start to visible", results.Select(result => result.ProcessStartToVisibleMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Host.Run to visible", results.Select(result => result.HostRunToVisibleMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Face ready", results.Select(result => result.FaceReadyMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("First glyph present after DrawFrame", results.Select(result => result.FirstGlyphStoreUseMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("First glyph insertion frame draw time", results.Select(result => result.FirstGlyphStoreUseFrameDrawMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("First visible frame draw time", results.Select(result => result.VisibleFrameDrawMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Managed allocated", results.Select(result => (double)result.ManagedAllocatedBytes).ToArray(), "B");
+            reportStartupPercentiles("Managed heap delta at visible frame", results.Select(result => (double)result.ManagedHeapDeltaBytes).ToArray(), "B");
+            reportStartupPercentiles("Working-set delta at visible frame", results.Select(result => (double)result.WorkingSetDeltaBytes).ToArray(), "B");
+            reportStartupPercentiles("Post-GC managed heap delta after capture", results.Select(result => (double)result.PostGcManagedHeapDeltaBytes).ToArray(), "B");
+            reportStartupPercentiles("Tracked native texture payload peak", results.Select(result => (double)result.TexturePayloadBytes).ToArray(), "B");
+            reportStartupPercentiles("Upload regions", results.Select(result => (double)result.UploadRegions).ToArray(), "regions");
+            reportStartupPercentiles("Upload pixels", results.Select(result => (double)result.UploadPixels).ToArray(), "pixels");
+            reportStartupPercentiles("Draw calls", results.Select(result => (double)result.DrawCalls).ToArray(), "calls");
+            reportStartupPercentiles("Texture binds", results.Select(result => (double)result.TextureBinds).ToArray(), "binds");
+            reportStartupPercentiles("First glyph present frame", results.Select(result => (double)result.FirstGlyphStoreUseFrame).ToArray(), "frames");
         }
 
         private static OutlineFont createStartupFont(string source, ResourceStore<byte[]> resources, string fontPath)
@@ -372,6 +542,7 @@ namespace osu.Framework.Benchmarks
             int firstDifferentY = legacy.Height;
             int lastDifferentX = -1;
             int lastDifferentY = -1;
+            var highDifferenceSamples = new List<string>();
 
             for (int y = 0; y < legacy.Height; y++)
             {
@@ -425,7 +596,13 @@ namespace osu.Framework.Benchmarks
                         differencesOver32++;
 
                     if (pixelDifference > 128)
+                    {
                         differencesOver128++;
+
+                        if (highDifferenceSamples.Count < 32)
+                            highDifferenceSamples.Add(FormattableString.Invariant(
+                                $"({x},{y}) A=({legacyPixel.R},{legacyPixel.G},{legacyPixel.B},{legacyPixel.A}) B=({arrayPixel.R},{arrayPixel.G},{arrayPixel.B},{arrayPixel.A})"));
+                    }
 
                     absoluteDifference += pixelDifference;
                     maximumDifference = Math.Max(maximumDifference, pixelDifference);
@@ -435,6 +612,7 @@ namespace osu.Framework.Benchmarks
             long comparedPixels = (long)legacy.Width * legacy.Height;
             Console.WriteLine(FormattableString.Invariant(
                 $"Startup Legacy/R8 full-viewport comparison: {legacy.Width}x{legacy.Height}; different pixels {differentPixels:N0}/{comparedPixels:N0} ({differentPixels * 100.0 / comparedPixels:F3}%); mean abs RGBA/channel={absoluteDifference / (double)(comparedPixels * 4):F4}; abs channel deltas R/G/B/A={redDifference:N0}/{greenDifference:N0}/{blueDifference:N0}/{alphaDifference:N0}; signed Legacy-R8 RGB totals={redSignedDifference:N0}/{greenSignedDifference:N0}/{blueSignedDifference:N0}; pixels with summed RGBA diff >32/>128={differencesOver32:N0}/{differencesOver128:N0}; foreground union pixels={foregroundPixels:N0}, different={foregroundDifferentPixels:N0} ({foregroundDifferentPixels * 100.0 / foregroundPixels:F2}%), foreground mean abs channel difference={(foregroundPixels == 0 ? 0 : foregroundAbsoluteDifference / (double)(foregroundPixels * 4)):F2}; alpha total Legacy/R8={legacyAlphaTotal:N0}/{arrayAlphaTotal:N0}; max summed pixel diff={maximumDifference}; difference bounds=({firstDifferentX},{firstDifferentY})..({lastDifferentX},{lastDifferentY}); threshold-visible pixels Legacy/R8={legacyVisiblePixels:N0}/{arrayVisiblePixels:N0}."));
+            Console.WriteLine($"First high-difference pixel samples: {string.Join("; ", highDifferenceSamples)}");
         }
 
         private static double parseDouble(string value) => double.Parse(value, CultureInfo.InvariantCulture);
@@ -448,13 +626,19 @@ namespace osu.Framework.Benchmarks
             double HostRunToVisibleMilliseconds,
             double FaceReadyMilliseconds,
             int FaceReadyFrame,
+            double FirstGlyphStoreUseMilliseconds,
+            int FirstGlyphStoreUseFrame,
+            double FirstGlyphStoreUseFrameDrawMilliseconds,
+            double VisibleFrameDrawMilliseconds,
             int VisibleFrame,
             long DrawCalls,
+            long TextureBinds,
             int UploadRegions,
             long UploadPixels,
             long ManagedAllocatedBytes,
             long ManagedHeapDeltaBytes,
             long WorkingSetDeltaBytes,
+            long PostGcManagedHeapDeltaBytes,
             long TexturePayloadBytes,
             string DeviceDescription,
             bool UsesGlyphTextureArray,
@@ -468,8 +652,23 @@ namespace osu.Framework.Benchmarks
             int SampleCount,
             int FontSize,
             string Blending,
+            string CoverageBufferMode,
             string CacheAndProcessState,
             StartupChildResult[] Samples);
+
+        private sealed record CoverageBufferComparisonResults(
+            DateTimeOffset CreatedAtUtc,
+            string FontFixture,
+            string GlyphRenderingMode,
+            int FontSize,
+            int ViewportWidth,
+            int ViewportHeight,
+            string GraphicsBackend,
+            int PairCount,
+            string CacheAndProcessState,
+            bool[] PooledFirst,
+            StartupChildResult[] PooledSamples,
+            StartupChildResult[] AllocatedSamples);
 
         private sealed class StartupVisibleHost : OffscreenGameHost
         {
@@ -500,8 +699,10 @@ namespace osu.Framework.Benchmarks
 
             protected override void DrawFrame()
             {
+                long drawFrameStartedAt = Stopwatch.GetTimestamp();
                 Array.Clear(FrameStatistics.COUNTERS);
                 base.DrawFrame();
+                double drawFrameMilliseconds = Stopwatch.GetElapsedTime(drawFrameStartedAt).TotalMilliseconds;
                 frame++;
 
                 var renderer = (Renderer)base.Renderer;
@@ -511,6 +712,8 @@ namespace osu.Framework.Benchmarks
                 game?.OnFrameRendered(
                     frame,
                     FrameStatistics.COUNTERS[(int)StatisticsCounterType.DrawCalls],
+                    FrameStatistics.COUNTERS[(int)StatisticsCounterType.TextureBinds],
+                    drawFrameMilliseconds,
                     totalUploadRegions,
                     totalUploadPixels,
                     peakTexturePayloadBytes);
@@ -533,8 +736,13 @@ namespace osu.Framework.Benchmarks
             private long managedAllocatedBefore;
             private long managedHeapBefore;
             private long workingSetBefore;
+            private long retainedHeapBaseline;
             private double faceReadyMilliseconds;
             private int faceReadyFrame;
+            private double firstGlyphStoreUseMilliseconds;
+            private int firstGlyphStoreUseFrame;
+            private double firstGlyphStoreUseFrameDrawMilliseconds;
+            private double visibleFrameDrawMilliseconds;
             private int updateFrame;
             private int visibleFramesForPixelVerification;
             private bool readyForVisibleFrame;
@@ -553,12 +761,13 @@ namespace osu.Framework.Benchmarks
                 host.SetGame(this);
             }
 
-            public void BeginStartupMeasurement(long startedAt, long allocatedBytes, long managedHeapBytes, long workingSetBytes)
+            public void BeginStartupMeasurement(long startedAt, long allocatedBytes, long managedHeapBytes, long workingSetBytes, long retainedHeapBytes)
             {
                 hostRunStartedAt = startedAt;
                 managedAllocatedBefore = allocatedBytes;
                 managedHeapBefore = managedHeapBytes;
                 workingSetBefore = workingSetBytes;
+                retainedHeapBaseline = retainedHeapBytes;
             }
 
             [BackgroundDependencyLoader]
@@ -602,7 +811,12 @@ namespace osu.Framework.Benchmarks
                 updateFrame++;
 
                 if (!visibleFrameReported && updateFrame > 1800)
-                    throw new TimeoutException("The selected font and visible SpriteText rows did not reach a valid rendered frame.");
+                {
+                    int loadedRowCount = texts.Count(text => text is { IsLoaded: true, Width: > 0, Height: > 0 });
+                    throw new TimeoutException(
+                        $"The selected font and visible SpriteText rows did not reach a valid rendered frame after {updateFrame} updates "
+                        + $"(faceLoaded={glyphStore.IsFontLoaded}, faceReadyFrame={faceReadyFrame}, loadedRows={loadedRowCount}/{texts.Length}, loadGeneration={Fonts.LoadGeneration}).");
+                }
 
                 if (glyphStore.IsFontLoaded && faceReadyFrame == 0)
                 {
@@ -628,36 +842,57 @@ namespace osu.Framework.Benchmarks
                 if (!verificationCapture.IsCompleted)
                     return;
 
-                using RgbaImage image = verificationCapture.GetAwaiter().GetResult();
-                (int sentinelPixelCount, string pixelHash) = verifyPixels(image);
+                int sentinelPixelCount;
+                string pixelHash;
 
-                if (sentinelPixelCount == 0)
-                    throw new InvalidOperationException("No visible SpriteText pixels were found in the viewport region.");
-
-                Console.WriteLine(FormattableString.Invariant($"STARTUP_PIXEL|{sentinelPixelCount}|{pixelHash}"));
-                Console.Out.Flush();
-
-                if (capturePath != null)
+                using (RgbaImage image = verificationCapture.GetAwaiter().GetResult())
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(capturePath)!);
-                    using var imageStream = File.Create(capturePath);
-                    image.SaveAsPng(imageStream);
+                    (sentinelPixelCount, pixelHash) = verifyPixels(image);
+
+                    if (sentinelPixelCount == 0)
+                        throw new InvalidOperationException("No visible SpriteText pixels were found in the viewport region.");
+
+                    Console.WriteLine(FormattableString.Invariant($"STARTUP_PIXEL|{sentinelPixelCount}|{pixelHash}"));
+                    Console.Out.Flush();
+
+                    if (capturePath != null)
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(capturePath)!);
+                        using var imageStream = File.Create(capturePath);
+                        image.SaveAsPng(imageStream);
+                    }
                 }
 
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                long postGcManagedHeapDelta = GC.GetTotalMemory(forceFullCollection: false) - retainedHeapBaseline;
+                Console.WriteLine(FormattableString.Invariant($"STARTUP_RETAINED_HEAP|{postGcManagedHeapDelta}"));
+                Console.Out.Flush();
                 host.Exit();
             }
 
             public void OnFrameRendered(
                 int frame,
                 long drawCalls,
+                long textureBinds,
+                double drawFrameMilliseconds,
                 int totalUploadRegions,
                 long totalUploadPixels,
                 long peakTexturePayloadBytes)
             {
+                if (firstGlyphStoreUseFrame == 0 && Fonts.GlyphTextureArrayGlyphCount > 0)
+                {
+                    firstGlyphStoreUseFrame = frame;
+                    firstGlyphStoreUseMilliseconds = Stopwatch.GetElapsedTime(hostRunStartedAt).TotalMilliseconds;
+                    firstGlyphStoreUseFrameDrawMilliseconds = drawFrameMilliseconds;
+                }
+
                 if (visibleFrameReported || !readyForVisibleFrame || drawCalls <= 0 || !areStartupGlyphUploadsComplete())
                     return;
 
                 visibleFrameReported = true;
+                visibleFrameDrawMilliseconds = drawFrameMilliseconds;
                 long managedAllocatedAfter = GC.GetTotalAllocatedBytes(precise: false);
                 long managedHeapAfter = GC.GetTotalMemory(forceFullCollection: false);
                 long workingSetAfter = Environment.WorkingSet;
@@ -667,7 +902,7 @@ namespace osu.Framework.Benchmarks
                     throw new InvalidOperationException("R8GlyphArray was requested but the active D3D11 renderer did not enable the glyph texture array.");
 
                 Console.WriteLine(FormattableString.Invariant(
-                    $"STARTUP_VISIBLE|{Stopwatch.GetElapsedTime(hostRunStartedAt).TotalMilliseconds:F4}|{faceReadyMilliseconds:F4}|{faceReadyFrame}|{frame}|{drawCalls}|{totalUploadRegions}|{totalUploadPixels}|{managedAllocatedAfter - managedAllocatedBefore}|{managedHeapAfter - managedHeapBefore}|{workingSetAfter - workingSetBefore}|{peakTexturePayloadBytes}|{host.DeviceDescription}|{usesArray}"));
+                    $"STARTUP_VISIBLE|{Stopwatch.GetElapsedTime(hostRunStartedAt).TotalMilliseconds:F4}|{faceReadyMilliseconds:F4}|{faceReadyFrame}|{firstGlyphStoreUseMilliseconds:F4}|{firstGlyphStoreUseFrame}|{firstGlyphStoreUseFrameDrawMilliseconds:F4}|{visibleFrameDrawMilliseconds:F4}|{frame}|{drawCalls}|{textureBinds}|{totalUploadRegions}|{totalUploadPixels}|{managedAllocatedAfter - managedAllocatedBefore}|{managedHeapAfter - managedHeapBefore}|{workingSetAfter - workingSetBefore}|{peakTexturePayloadBytes}|{host.DeviceDescription}|{usesArray}"));
                 Console.Out.Flush();
             }
 

@@ -350,6 +350,7 @@ namespace osu.Framework.Benchmarks
     {
         private const string asset_name = @"Fonts/Roboto/Roboto";
         private const string font_name = "BenchmarkRoboto";
+        private const string glyph_index_workload = "The quick brown fox jumps over the lazy dog. AVATAR To WA";
 
         private NamespacedResourceStore<byte[]> resources = null!;
         private DummyRenderer renderer = null!;
@@ -401,6 +402,13 @@ namespace osu.Framework.Benchmarks
 
         [Benchmark]
         public void WarmFontStoreCacheHit() => warmFontStore.Get(font_name, 'A');
+
+        [Benchmark]
+        public void WarmGlyphIndexLookupBatch()
+        {
+            foreach (char character in glyph_index_workload)
+                warmFont.GetGlyphIndex(character);
+        }
 
         [Benchmark]
         public void WarmGlyphRasterization()
