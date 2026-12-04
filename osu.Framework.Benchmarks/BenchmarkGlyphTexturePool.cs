@@ -4,8 +4,10 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using osu.Framework.Graphics.Imaging;
 using osu.Framework.Graphics.Veldrid;
 using osu.Framework.IO.Stores;
@@ -18,6 +20,8 @@ namespace osu.Framework.Benchmarks
 {
     internal static class BenchmarkGlyphTexturePool
     {
+        private static readonly JsonSerializerOptions mip_results_json_options = new JsonSerializerOptions { WriteIndented = true };
+
         private const int page_count = 4;
         private const int page_size = 128;
         private const int cell_size = 32;
@@ -31,11 +35,13 @@ namespace osu.Framework.Benchmarks
         private const int region_page_count = 8;
         private const int region_page_size = 2048;
         private const int region_padding = 4;
+        private const int mipmap_candidate_padding = 12;
         private const int region_upload_sample_count = 200;
         private const int font_store_count_for_mip_packing = 16;
         private const int array_mip_level_count = 4;
         private const int array_mip_warmup_count = 8;
         private const int array_mip_sample_count = 100;
+        private const int array_mip_incremental_sample_count = 30;
 
         private const string vertex_shader = """
                                              #version 450
@@ -343,10 +349,20 @@ namespace osu.Framework.Benchmarks
 
             using var singleMipTexture = factory.CreateTexture(ref singleMipDescription);
             using var mipmappedTexture = factory.CreateTexture(ref mipmappedDescription);
+            using var completionStaging = factory.CreateTexture(TextureDescription.Texture2D(
+                1,
+                1,
+                1,
+                1,
+                PixelFormat.R8UNorm,
+                TextureUsage.Staging));
             using var commands = factory.CreateCommandList();
+            byte[] completionPixel = new byte[1];
 
             var singleMipSamples = new Sample[array_mip_sample_count];
             var mipmappedSamples = new Sample[array_mip_sample_count];
+            var incrementalSingleMipSamples = new Sample[array_mip_incremental_sample_count];
+            var incrementalMipmappedSamples = new Sample[array_mip_incremental_sample_count];
 
             for (int i = 0; i < array_mip_warmup_count; i++)
             {
@@ -370,10 +386,43 @@ namespace osu.Framework.Benchmarks
 
             long baseTexturePayload = (long)region_page_size * region_page_size * region_page_count;
             long mipmappedTexturePayload = baseTexturePayload * 85 / 64;
+            Console.WriteLine("GPU completion probe: 1x1 staging copy from base LOD0 or generated LOD1, followed by blocking Map; both paths include the same synchronization probe.");
+            Console.WriteLine($"Roboto region-upload samples use {region_padding}px padding; they do not model the {mipmap_candidate_padding}px production-candidate allocation padding.");
             Console.WriteLine(
                 $"Full-array mip candidate: R8 {region_page_size}x{region_page_size}x{region_page_count}, levels=0..{array_mip_level_count - 1}; {regions.Count} fixed glyph regions / {baseUploadBytes:N0} base upload bytes per sample; nominal payload {baseTexturePayload:N0} B -> {mipmappedTexturePayload:N0} B.");
             reportMipGeneration("Single-mip R8 array", singleMipSamples, includeMipGeneration: false);
             reportMipGeneration("R8 array with generated mip levels", mipmappedSamples, includeMipGeneration: true);
+
+            for (int i = 0; i < array_mip_warmup_count; i++)
+            {
+                RegionUpload region = regions[i % regions.Count];
+                _ = measureRegion(singleMipTexture, region, generateMipmaps: false);
+                _ = measureRegion(mipmappedTexture, region, generateMipmaps: true);
+            }
+
+            for (int i = 0; i < array_mip_incremental_sample_count; i++)
+            {
+                RegionUpload region = regions[i % regions.Count];
+
+                if ((i & 1) == 0)
+                {
+                    incrementalSingleMipSamples[i] = measureRegion(singleMipTexture, region, generateMipmaps: false);
+                    incrementalMipmappedSamples[i] = measureRegion(mipmappedTexture, region, generateMipmaps: true);
+                }
+                else
+                {
+                    incrementalMipmappedSamples[i] = measureRegion(mipmappedTexture, region, generateMipmaps: true);
+                    incrementalSingleMipSamples[i] = measureRegion(singleMipTexture, region, generateMipmaps: false);
+                }
+            }
+
+            Console.WriteLine(
+                $"Incremental cold-glyph GPU candidate: one fixed Roboto region with {region_padding}px padding per sample; full-array mip generation is repeated after each region upload ({array_mip_incremental_sample_count} paired samples).");
+            Console.WriteLine(
+                $"Nearest-rank percentile sample counts: full-array batch={array_mip_sample_count}, incremental glyph={array_mip_incremental_sample_count}; p99 is the maximum for the 30-sample incremental set.");
+            reportMipGeneration("Single glyph upload without mipmaps", incrementalSingleMipSamples, includeMipGeneration: false);
+            reportMipGeneration("Single glyph upload plus full-array mipmaps", incrementalMipmappedSamples, includeMipGeneration: true);
+            saveMipGenerationResults(device, regions, baseUploadBytes, singleMipSamples, mipmappedSamples, incrementalSingleMipSamples, incrementalMipmappedSamples);
 
             Sample measure(Texture texture, bool generateMipmaps)
             {
@@ -398,16 +447,7 @@ namespace osu.Framework.Benchmarks
                 long updatesSubmittedAt = Stopwatch.GetTimestamp();
                 long mipGenerationSubmittedAt = updatesSubmittedAt;
 
-                if (generateMipmaps)
-                {
-                    commands.Begin();
-                    commands.GenerateMipmaps(texture);
-                    commands.End();
-                    device.SubmitCommands(commands);
-                    mipGenerationSubmittedAt = Stopwatch.GetTimestamp();
-                }
-
-                device.WaitForIdle();
+                mipGenerationSubmittedAt = submitCompletionProbe(texture, generateMipmaps, commands, completionStaging, device, completionPixel);
                 long completedAt = Stopwatch.GetTimestamp();
 
                 return new Sample(
@@ -418,6 +458,72 @@ namespace osu.Framework.Benchmarks
                     MipGenerationSubmitMs = Stopwatch.GetElapsedTime(updatesSubmittedAt, mipGenerationSubmittedAt).TotalMilliseconds,
                 };
             }
+
+            Sample measureRegion(Texture texture, RegionUpload region, bool generateMipmaps)
+            {
+                long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+                long startedAt = Stopwatch.GetTimestamp();
+
+                device.UpdateTexture(
+                    texture,
+                    region.Pixels.AsSpan(),
+                    (uint)region.X,
+                    (uint)region.Y,
+                    0,
+                    (uint)region.Width,
+                    (uint)region.Height,
+                    1,
+                    0,
+                    (uint)region.Page);
+
+                long updatesSubmittedAt = Stopwatch.GetTimestamp();
+                long mipGenerationSubmittedAt = updatesSubmittedAt;
+
+                mipGenerationSubmittedAt = submitCompletionProbe(texture, generateMipmaps, commands, completionStaging, device, completionPixel);
+                long completedAt = Stopwatch.GetTimestamp();
+
+                return new Sample(
+                    Stopwatch.GetElapsedTime(startedAt, updatesSubmittedAt).TotalMilliseconds,
+                    Stopwatch.GetElapsedTime(startedAt, completedAt).TotalMilliseconds,
+                    GC.GetAllocatedBytesForCurrentThread() - allocatedBefore)
+                {
+                    MipGenerationSubmitMs = Stopwatch.GetElapsedTime(updatesSubmittedAt, mipGenerationSubmittedAt).TotalMilliseconds,
+                };
+            }
+        }
+
+        private static long submitCompletionProbe(
+            Texture texture,
+            bool generateMipmaps,
+            CommandList commands,
+            Texture stagingTexture,
+            GraphicsDevice device,
+            byte[] completionPixel)
+        {
+            commands.Begin();
+
+            if (generateMipmaps)
+                commands.GenerateMipmaps(texture);
+
+            uint mipLevel = generateMipmaps ? 1u : 0u;
+            commands.CopyTexture(texture, 0, 0, 0, mipLevel, 0,
+                stagingTexture, 0, 0, 0, 0, 0, 1, 1, 1, 1);
+            commands.End();
+            device.SubmitCommands(commands);
+            long submittedAt = Stopwatch.GetTimestamp();
+
+            MappedResource mapped = device.Map(stagingTexture, MapMode.Read);
+
+            try
+            {
+                Marshal.Copy(mapped.Data, completionPixel, 0, 1);
+            }
+            finally
+            {
+                device.Unmap(stagingTexture);
+            }
+
+            return submittedAt;
         }
 
         private static void reportMipGeneration(string label, Sample[] samples, bool includeMipGeneration)
@@ -439,10 +545,47 @@ namespace osu.Framework.Benchmarks
             Array.Sort(mipGenerationSubmit);
 
             Console.WriteLine(
-                $"  {label}: base update-call p50/p95/p99={percentile(submitSamples, 0.50, static s => s.SubmitMs):F3}/{percentile(submitSamples, 0.95, static s => s.SubmitMs):F3}/{percentile(submitSamples, 0.99, static s => s.SubmitMs):F3} ms; "
+                $"  {label} (n={samples.Length}): base update-call p50/p95/p99={percentile(submitSamples, 0.50, static s => s.SubmitMs):F3}/{percentile(submitSamples, 0.95, static s => s.SubmitMs):F3}/{percentile(submitSamples, 0.99, static s => s.SubmitMs):F3} ms; "
                 + $"mip command CPU submit p50/p95/p99={(includeMipGeneration ? percentile(mipGenerationSubmit, 0.50) : 0):F3}/{(includeMipGeneration ? percentile(mipGenerationSubmit, 0.95) : 0):F3}/{(includeMipGeneration ? percentile(mipGenerationSubmit, 0.99) : 0):F3} ms; "
-                + $"upload + GPU completion p50/p95/p99={percentile(completeSamples, 0.50, static s => s.CompleteMs):F3}/{percentile(completeSamples, 0.95, static s => s.CompleteMs):F3}/{percentile(completeSamples, 0.99, static s => s.CompleteMs):F3} ms; "
+                + $"upload + 1x1 staging-copy/blocking-Map p50/p95/p99={percentile(completeSamples, 0.50, static s => s.CompleteMs):F3}/{percentile(completeSamples, 0.95, static s => s.CompleteMs):F3}/{percentile(completeSamples, 0.99, static s => s.CompleteMs):F3} ms; "
                 + $"managed B/sample p50/p95/p99={percentile(allocations, 0.50):N0}/{percentile(allocations, 0.95):N0}/{percentile(allocations, 0.99):N0}.");
+        }
+
+        private static void saveMipGenerationResults(
+            GraphicsDevice device,
+            List<RegionUpload> regions,
+            int baseUploadBytes,
+            Sample[] singleMipSamples,
+            Sample[] mipmappedSamples,
+            Sample[] incrementalSingleMipSamples,
+            Sample[] incrementalMipmappedSamples)
+        {
+            long baseTexturePayload = (long)region_page_size * region_page_size * region_page_count;
+            string resultsDirectory = Path.Combine(Environment.CurrentDirectory, "BenchmarkDotNet.Artifacts", "issue57-glyph-array-mips");
+            Directory.CreateDirectory(resultsDirectory);
+            string resultsPath = Path.Combine(resultsDirectory, $"{device.BackendType}-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.json");
+            var results = new GlyphArrayMipGenerationResults(
+                DateTimeOffset.UtcNow,
+                device.BackendType.ToString(),
+                device.DeviceName,
+                region_page_size,
+                region_page_count,
+                array_mip_level_count,
+                region_padding,
+                regions.Count,
+                baseUploadBytes,
+                baseTexturePayload,
+                baseTexturePayload * 85 / 64,
+                array_mip_incremental_sample_count,
+                "1x1 R8 copy from base LOD0 or generated LOD1 followed by blocking Map; both paths include the same synchronization probe.",
+                "4px synthetic per-side glyph padding; does not model the 12px production candidate.",
+                singleMipSamples,
+                mipmappedSamples,
+                incrementalSingleMipSamples,
+                incrementalMipmappedSamples);
+
+            File.WriteAllText(resultsPath, JsonSerializer.Serialize(results, mip_results_json_options));
+            Console.WriteLine($"Raw array mip GPU samples saved to {resultsPath}.");
         }
 
         private static void verifyGlyphRegions(GraphicsDevice device, ResourceFactory factory, Texture[] pageTextures, Texture arrayTexture, List<RegionUpload> regions)
@@ -952,6 +1095,26 @@ namespace osu.Framework.Benchmarks
                 GlyphInfo = glyphInfo;
             }
         }
+
+        private sealed record GlyphArrayMipGenerationResults(
+            DateTimeOffset CreatedAtUtc,
+            string GraphicsBackend,
+            string DeviceName,
+            int PageSize,
+            int LayerCount,
+            int MipLevelCount,
+            int GlyphPadding,
+            int GlyphRegionCount,
+            int BaseUploadBytes,
+            long SingleMipTextureBytes,
+            long MipmappedTextureBytes,
+            int IncrementalPairCount,
+            string GpuCompletionProbe,
+            string PaddingModel,
+            Sample[] FullArraySingleMipSamples,
+            Sample[] FullArrayMipmappedSamples,
+            Sample[] IncrementalSingleMipSamples,
+            Sample[] IncrementalMipmappedSamples);
 
         private readonly record struct Sample(double SubmitMs, double CompleteMs, long AllocatedBytes)
         {

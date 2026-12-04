@@ -38,6 +38,7 @@ namespace osu.Framework.Benchmarks
         private const int startup_default_sample_count = 30;
         private const int startup_minimum_sample_count = 3;
         private const int startup_maximum_sample_count = 200;
+        private const int startup_minimum_mipmap_pair_count = 5;
         private const int startup_default_font_size = 21;
         private const int startup_minimum_font_size = 8;
         private const int startup_maximum_font_size = 72;
@@ -46,7 +47,7 @@ namespace osu.Framework.Benchmarks
 
         public static void RunStartupVisible(string[] args)
         {
-            if (args.Length is < 2 or > 6
+            if (args.Length is < 2 or > 7
                 || args[0] is not ("embedded" or "file" or "cached-file")
                 || args[1] is not ("legacy" or "r8")
                 || (args.Length >= 3 && (!int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out int requestedSamples)
@@ -56,10 +57,12 @@ namespace osu.Framework.Benchmarks
                                          || requestedFontSize < startup_minimum_font_size
                                          || requestedFontSize > startup_maximum_font_size))
                 || (args.Length >= 5 && args[4] is not ("inherit" or "none"))
-                || (args.Length == 6 && args[5] is not ("pooled" or "allocated")))
+                || (args.Length >= 6 && args[5] is not ("pooled" or "allocated"))
+                || (args.Length == 7 && args[6] is not ("none" or "generated"))
+                || (args.Length == 7 && args[6] == "generated" && args[1] != "r8"))
             {
                 throw new ArgumentException(
-                    $"Usage: --sprite-text-startup-visible <embedded|file|cached-file> <legacy|r8> [samples: {startup_minimum_sample_count}..{startup_maximum_sample_count}] [font size: {startup_minimum_font_size}..{startup_maximum_font_size}] [blending: inherit|none] [coverage buffer: pooled|allocated]");
+                    $"Usage: --sprite-text-startup-visible <embedded|file|cached-file> <legacy|r8> [samples: {startup_minimum_sample_count}..{startup_maximum_sample_count}] [font size: {startup_minimum_font_size}..{startup_maximum_font_size}] [blending: inherit|none] [coverage buffer: pooled|allocated] [glyph-array mipmaps: none|generated]");
             }
 
             string source = args[0];
@@ -68,8 +71,9 @@ namespace osu.Framework.Benchmarks
             int fontSize = args.Length >= 4 ? int.Parse(args[3], CultureInfo.InvariantCulture) : startup_default_font_size;
             bool disableBlending = args.Length >= 5 && args[4] == "none";
             bool usePooledCoverageBuffers = args.Length < 6 || args[5] == "pooled";
+            bool generateGlyphArrayMipmaps = args.Length == 7 && args[6] == "generated";
 
-            runStartupVisible(source, mode, sampleCount, fontSize, disableBlending, usePooledCoverageBuffers);
+            runStartupVisible(source, mode, sampleCount, fontSize, disableBlending, usePooledCoverageBuffers, generateGlyphArrayMipmaps);
         }
 
         public static void RunStartupVisibleChild(string[] args)
@@ -91,6 +95,11 @@ namespace osu.Framework.Benchmarks
             bool disableBlending = args[5] == "none";
             string? capturePath = string.IsNullOrEmpty(args[6]) ? null : Path.GetFullPath(args[6]);
             bool usePooledCoverageBuffers = args[7] == "pooled";
+            bool generateGlyphArrayMipmaps = Environment.GetEnvironmentVariable("EZ2LAZER_BENCHMARK_GLYPH_ARRAY_MIPMAPS") == "generated";
+            bool waitForGpuCompletion = Environment.GetEnvironmentVariable("EZ2LAZER_BENCHMARK_WAIT_FOR_GPU") == "1";
+
+            if (generateGlyphArrayMipmaps && mode != GlyphRenderingMode.R8GlyphArray)
+                throw new ArgumentException("Generated glyph-array mipmaps require the R8 glyph rendering mode.");
 
             using var resources = new ResourceStore<byte[]>(new NamespacedResourceStore<byte[]>(
                 new DllResourceStore(typeof(Game).Assembly), "Resources"));
@@ -98,8 +107,8 @@ namespace osu.Framework.Benchmarks
             OutlineFont font = createStartupFont(source, resources, fontPath);
             var glyphStore = new OutlineGlyphStore(font, new FontVariation { NamedInstance = "Roboto-Regular" }, startup_font_name,
                 OutlineGlyphStore.DEFAULT_KERNING_CACHE_ENTRY_LIMIT, usePooledCoverageBuffers);
-            using var host = new StartupVisibleHost(storagePath, mode);
-            var game = new StartupVisibleGame(host, glyphStore, capturePath, fontSize, disableBlending);
+            using var host = new StartupVisibleHost(storagePath, mode, waitForGpuCompletion);
+            var game = new StartupVisibleGame(host, glyphStore, capturePath, fontSize, disableBlending, generateGlyphArrayMipmaps);
 
             long retainedHeapBaseline = GC.GetTotalMemory(forceFullCollection: true);
             long managedAllocatedBefore = GC.GetTotalAllocatedBytes(precise: false);
@@ -116,6 +125,177 @@ namespace osu.Framework.Benchmarks
             {
                 font.Dispose();
             }
+        }
+
+        public static void RunGlyphArrayMipmapComparison(string[] args)
+        {
+            if (args.Length is < 1 or > 2
+                || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out int requestedPairs)
+                || requestedPairs < startup_minimum_mipmap_pair_count
+                || requestedPairs > startup_maximum_sample_count
+                || (args.Length == 2 && (!int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out int requestedFontSize)
+                                         || requestedFontSize < startup_minimum_font_size
+                                         || requestedFontSize > startup_maximum_font_size)))
+            {
+                throw new ArgumentException(
+                    $"Usage: --sprite-text-array-mipmap-ab <pairs: {startup_minimum_mipmap_pair_count}..{startup_maximum_sample_count}> [font size: {startup_minimum_font_size}..{startup_maximum_font_size}]");
+            }
+
+            int pairCount = int.Parse(args[0], CultureInfo.InvariantCulture);
+            int fontSize = args.Length == 2 ? int.Parse(args[1], CultureInfo.InvariantCulture) : startup_default_font_size;
+            const string source = "embedded";
+            const GlyphRenderingMode mode = GlyphRenderingMode.R8GlyphArray;
+            const bool disableBlending = false;
+            string storageName = $"issue57-array-mipmap-ab-{fontSize}px-{Guid.NewGuid():N}";
+
+            using var storage = new TemporaryNativeStorage(storageName);
+            string rootPath = storage.GetFullPath(string.Empty);
+            string fontPath = storage.GetFullPath("Roboto.ttf", createIfNotExisting: true);
+            string captureDirectory = Path.Combine(Environment.CurrentDirectory, "BenchmarkDotNet.Artifacts", "issue57-startup-visible-captures");
+            Directory.CreateDirectory(captureDirectory);
+
+            using (var resources = new ResourceStore<byte[]>(new NamespacedResourceStore<byte[]>(
+                       new DllResourceStore(typeof(Game).Assembly), "Resources")))
+            {
+                byte[] fontBytes = resources.Get("Fonts/Roboto/Roboto.ttf")
+                                   ?? throw new InvalidOperationException("The embedded variable Roboto TTF was not found.");
+                File.WriteAllBytes(fontPath, fontBytes);
+
+                if (!File.ReadAllBytes(fontPath).AsSpan().SequenceEqual(fontBytes))
+                    throw new InvalidOperationException("The startup-visible file fixture differs from the embedded Roboto TTF.");
+
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Array mip A/B fixture: embedded variable Roboto-Regular TTF, {fontBytes.Length:N0} B; R8; 80 visible ASCII scalars; D3D11 offscreen 960x720; {pairCount} randomized fresh-process pairs; font size={fontSize}px; shader cache warmed once."));
+            }
+
+            StartupChildResult warmupWithoutMipmaps =
+                runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, null, usePooledCoverageBuffers: true, waitForGpuCompletion: true).GetAwaiter().GetResult();
+            StartupChildResult warmupWithMipmaps =
+                runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, null, usePooledCoverageBuffers: true, generateGlyphArrayMipmaps: true, waitForGpuCompletion: true)
+                    .GetAwaiter().GetResult();
+            validateStartupChild(warmupWithoutMipmaps);
+            validateStartupChild(warmupWithMipmaps);
+
+            if (warmupWithoutMipmaps.PixelHash == warmupWithMipmaps.PixelHash)
+                throw new InvalidOperationException("The fixed R8 mipmap fixture did not produce a measurable visual-path difference.");
+
+            var random = new Random(0x57A12);
+            var withoutMipmaps = new StartupChildResult[pairCount];
+            var withMipmaps = new StartupChildResult[pairCount];
+            var mipmapsFirst = new bool[pairCount];
+
+            for (int pair = 0; pair < pairCount / 2; pair++)
+                mipmapsFirst[pair] = true;
+
+            for (int pair = pairCount / 2; pair < pairCount; pair++)
+                mipmapsFirst[pair] = false;
+
+            for (int pair = pairCount - 1; pair > 0; pair--)
+            {
+                int swapWith = random.Next(pair + 1);
+                (mipmapsFirst[pair], mipmapsFirst[swapWith]) = (mipmapsFirst[swapWith], mipmapsFirst[pair]);
+            }
+
+            for (int pair = 0; pair < pairCount; pair++)
+            {
+                bool firstUsesMipmaps = mipmapsFirst[pair];
+
+                StartupChildResult first =
+                    runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, null,
+                            usePooledCoverageBuffers: true, generateGlyphArrayMipmaps: firstUsesMipmaps, waitForGpuCompletion: true)
+                        .GetAwaiter().GetResult();
+                StartupChildResult second =
+                    runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, null,
+                            usePooledCoverageBuffers: true, generateGlyphArrayMipmaps: !firstUsesMipmaps, waitForGpuCompletion: true)
+                        .GetAwaiter().GetResult();
+                validateStartupChild(first);
+                validateStartupChild(second);
+
+                withoutMipmaps[pair] = firstUsesMipmaps ? second : first;
+                withMipmaps[pair] = firstUsesMipmaps ? first : second;
+
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Pair {pair + 1}/{pairCount} ({(firstUsesMipmaps ? "mipmaps-first" : "no-mipmaps-first")}): visible={withoutMipmaps[pair].ProcessStartToVisibleMilliseconds:F2}/{withMipmaps[pair].ProcessStartToVisibleMilliseconds:F2} ms; alloc={withoutMipmaps[pair].ManagedAllocatedBytes:N0}/{withMipmaps[pair].ManagedAllocatedBytes:N0} B; textures={withoutMipmaps[pair].TexturePayloadBytes:N0}/{withMipmaps[pair].TexturePayloadBytes:N0} B; pixels={withoutMipmaps[pair].SentinelPixelCount:N0}/{withMipmaps[pair].SentinelPixelCount:N0}."));
+            }
+
+            reportPixelHashStability("R8 without generated mipmaps", withoutMipmaps);
+            reportPixelHashStability("R8 with generated mipmaps", withMipmaps);
+
+            Console.WriteLine("-- R8 array without generated mipmaps --");
+            reportStartupPercentiles("Process.Start to visible", withoutMipmaps.Select(result => result.ProcessStartToVisibleMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Host.Run to visible", withoutMipmaps.Select(result => result.HostRunToVisibleMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Face ready", withoutMipmaps.Select(result => result.FaceReadyMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("First glyph insertion frame draw", withoutMipmaps.Select(result => result.FirstGlyphStoreUseFrameDrawMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Visible frame draw", withoutMipmaps.Select(result => result.VisibleFrameDrawMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Managed allocated", withoutMipmaps.Select(result => (double)result.ManagedAllocatedBytes).ToArray(), "B");
+            reportStartupPercentiles("Managed heap delta", withoutMipmaps.Select(result => (double)result.ManagedHeapDeltaBytes).ToArray(), "B");
+            reportStartupPercentiles("Working set delta", withoutMipmaps.Select(result => (double)result.WorkingSetDeltaBytes).ToArray(), "B");
+            reportStartupPercentiles("Post-GC managed heap delta", withoutMipmaps.Select(result => (double)result.PostGcManagedHeapDeltaBytes).ToArray(), "B");
+            reportStartupPercentiles("Framework-tracked texture payload", withoutMipmaps.Select(result => (double)result.TexturePayloadBytes).ToArray(), "B");
+            reportStartupPercentiles("Renderer-reported upload regions", withoutMipmaps.Select(result => (double)result.UploadRegions).ToArray(), "regions");
+            reportStartupPercentiles("Renderer-reported upload pixels", withoutMipmaps.Select(result => (double)result.UploadPixels).ToArray(), "pixels");
+            reportStartupPercentiles("First glyph insertion frame", withoutMipmaps.Select(result => (double)result.FirstGlyphStoreUseFrame).ToArray(), "frames");
+            reportStartupPercentiles("Visible draw calls", withoutMipmaps.Select(result => (double)result.DrawCalls).ToArray(), "calls");
+            reportStartupPercentiles("Visible texture binds", withoutMipmaps.Select(result => (double)result.TextureBinds).ToArray(), "binds");
+            Console.WriteLine("-- R8 array with generated mipmaps --");
+            reportStartupPercentiles("Process.Start to visible", withMipmaps.Select(result => result.ProcessStartToVisibleMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Host.Run to visible", withMipmaps.Select(result => result.HostRunToVisibleMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Face ready", withMipmaps.Select(result => result.FaceReadyMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("First glyph insertion frame draw", withMipmaps.Select(result => result.FirstGlyphStoreUseFrameDrawMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Visible frame draw", withMipmaps.Select(result => result.VisibleFrameDrawMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Managed allocated", withMipmaps.Select(result => (double)result.ManagedAllocatedBytes).ToArray(), "B");
+            reportStartupPercentiles("Managed heap delta", withMipmaps.Select(result => (double)result.ManagedHeapDeltaBytes).ToArray(), "B");
+            reportStartupPercentiles("Working set delta", withMipmaps.Select(result => (double)result.WorkingSetDeltaBytes).ToArray(), "B");
+            reportStartupPercentiles("Post-GC managed heap delta", withMipmaps.Select(result => (double)result.PostGcManagedHeapDeltaBytes).ToArray(), "B");
+            reportStartupPercentiles("Framework-tracked texture payload", withMipmaps.Select(result => (double)result.TexturePayloadBytes).ToArray(), "B");
+            reportStartupPercentiles("Renderer-reported upload regions", withMipmaps.Select(result => (double)result.UploadRegions).ToArray(), "regions");
+            reportStartupPercentiles("Renderer-reported upload pixels", withMipmaps.Select(result => (double)result.UploadPixels).ToArray(), "pixels");
+            reportStartupPercentiles("First glyph insertion frame", withMipmaps.Select(result => (double)result.FirstGlyphStoreUseFrame).ToArray(), "frames");
+            reportStartupPercentiles("Visible draw calls", withMipmaps.Select(result => (double)result.DrawCalls).ToArray(), "calls");
+            reportStartupPercentiles("Visible texture binds", withMipmaps.Select(result => (double)result.TextureBinds).ToArray(), "binds");
+
+            double[] pairedVisibleDelta = withMipmaps.Select((result, index) => result.ProcessStartToVisibleMilliseconds - withoutMipmaps[index].ProcessStartToVisibleMilliseconds).ToArray();
+            double[] pairedHostDelta = withMipmaps.Select((result, index) => result.HostRunToVisibleMilliseconds - withoutMipmaps[index].HostRunToVisibleMilliseconds).ToArray();
+            double[] pairedAllocationDelta = withMipmaps.Select((result, index) => (double)(result.ManagedAllocatedBytes - withoutMipmaps[index].ManagedAllocatedBytes)).ToArray();
+            double[] pairedTextureDelta = withMipmaps.Select((result, index) => (double)(result.TexturePayloadBytes - withoutMipmaps[index].TexturePayloadBytes)).ToArray();
+            reportStartupPercentiles("Paired visible-frame latency delta, mip minus no-mip", pairedVisibleDelta, "ms");
+            reportStartupPercentiles("Paired Host.Run latency delta, mip minus no-mip", pairedHostDelta, "ms");
+            reportStartupPercentiles("Paired managed allocation delta, mip minus no-mip", pairedAllocationDelta, "B");
+            reportStartupPercentiles("Paired tracked-texture delta, mip minus no-mip", pairedTextureDelta, "B");
+
+            string resultsPath = Path.Combine(captureDirectory, $"array-mipmap-ab-{fontSize}px-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.json");
+            var comparison = new GlyphArrayMipmapComparisonResults(
+                DateTimeOffset.UtcNow,
+                "embedded variable Roboto-Regular TTF",
+                fontSize,
+                startup_viewport_width,
+                startup_viewport_height,
+                withoutMipmaps[0].DeviceDescription,
+                pairCount,
+                "Warm shader cache and OS file cache; balanced seeded randomized paired child order; fresh process per sample; GPU idle fence awaited after each frame.",
+                mipmapsFirst,
+                withoutMipmaps,
+                withMipmaps);
+            File.WriteAllText(resultsPath, JsonSerializer.Serialize(comparison, startup_results_json_options));
+            Console.WriteLine($"Balanced pair order: generated-mip first in {mipmapsFirst.Count(first => first)} of {pairCount} pairs.");
+            Console.WriteLine($"Per-sample percentiles use nearest-rank; p95/p99 equal the maximum for fewer than 20 pairs, and p99 is exploratory at 30 pairs.");
+            Console.WriteLine($"Framework-tracked texture payload is an estimate, not VRAM usage. Renderer upload counts include base-level R8 regions/pixels only; generated mip work is excluded.");
+            Console.WriteLine($"R8 array mip paired measurements saved to {resultsPath}.");
+        }
+
+        private static void reportPixelHashStability(string label, StartupChildResult[] results)
+        {
+            var groups = results.GroupBy(result => result.PixelHash, StringComparer.Ordinal).ToArray();
+
+            if (groups.Length == 1)
+            {
+                Console.WriteLine($"{label}: stable text-region pixel hash {groups[0].Key} across {results.Length} fresh processes.");
+                return;
+            }
+
+            string summary = string.Join("; ", groups.Select(group =>
+                $"{group.Count()} samples, visible pixels {string.Join(",", group.Select(result => result.SentinelPixelCount).Distinct())}, hash {group.Key}"));
+            Console.WriteLine($"WARNING: {label} produced {groups.Length} text-region pixel hashes across fresh processes: {summary}.");
         }
 
         public static void RunCoverageBufferComparison(string[] args)
@@ -225,18 +405,27 @@ namespace osu.Framework.Benchmarks
             Console.WriteLine($"Per-process raw metrics: {resultsPath}.");
         }
 
-        private static void runStartupVisible(string source, GlyphRenderingMode mode, int sampleCount, int fontSize, bool disableBlending, bool usePooledCoverageBuffers)
+        private static void runStartupVisible(
+            string source,
+            GlyphRenderingMode mode,
+            int sampleCount,
+            int fontSize,
+            bool disableBlending,
+            bool usePooledCoverageBuffers,
+            bool generateGlyphArrayMipmaps)
         {
             string blendingName = disableBlending ? "none" : "inherit";
             string coverageBufferMode = usePooledCoverageBuffers ? "pooled" : "allocated";
-            string storageName = $"issue57-startup-visible-{source}-{mode}-{fontSize}-{blendingName}-{coverageBufferMode}-{Guid.NewGuid():N}";
+            string mipmapName = generateGlyphArrayMipmaps ? "generated-mips" : "no-mips";
+            string storageName = $"issue57-startup-visible-{source}-{mode}-{fontSize}-{blendingName}-{coverageBufferMode}-{mipmapName}-{Guid.NewGuid():N}";
 
             using var storage = new TemporaryNativeStorage(storageName);
             string rootPath = storage.GetFullPath(string.Empty);
             string fontPath = storage.GetFullPath("Roboto.ttf", createIfNotExisting: true);
             string captureDirectory = Path.Combine(Environment.CurrentDirectory, "BenchmarkDotNet.Artifacts", "issue57-startup-visible-captures");
             Directory.CreateDirectory(captureDirectory);
-            string representativeCapturePath = Path.Combine(captureDirectory, $"{source}-{mode}-{fontSize}px-{blendingName}-{coverageBufferMode}-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.png");
+            string representativeCapturePath =
+                Path.Combine(captureDirectory, $"{source}-{mode}-{fontSize}px-{blendingName}-{coverageBufferMode}-{mipmapName}-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.png");
 
             using (var resources = new ResourceStore<byte[]>(new NamespacedResourceStore<byte[]>(
                        new DllResourceStore(typeof(Game).Assembly), "Resources")))
@@ -250,13 +439,14 @@ namespace osu.Framework.Benchmarks
                     throw new InvalidOperationException("The startup-visible file fixture differs from the embedded Roboto TTF.");
 
                 Console.WriteLine(FormattableString.Invariant(
-                    $"Fixed font fixture: embedded variable Roboto-Regular TTF, {fontBytes.Length:N0} B; source={source}; OS file cache warmed by parent verification; shader cache warmed by one discarded child; mode={mode}; font size={fontSize}px; blending={blendingName}; coverage buffer={coverageBufferMode}; requested samples={sampleCount}."));
+                    $"Fixed font fixture: embedded variable Roboto-Regular TTF, {fontBytes.Length:N0} B; source={source}; OS file cache warmed by parent verification; shader cache warmed by one discarded child; mode={mode}; font size={fontSize}px; blending={blendingName}; coverage buffer={coverageBufferMode}; glyph-array mipmaps={mipmapName}; requested samples={sampleCount}."));
             }
 
             Console.WriteLine(
                 $"Each measured sample launches a new process. Timer starts immediately before Process.Start and stops when the child reports its first post-render frame after the selected face and visible SpriteText rows are loaded; this is not a cold-disk test.");
 
-            StartupChildResult warmup = runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, representativeCapturePath, usePooledCoverageBuffers).GetAwaiter().GetResult();
+            StartupChildResult warmup =
+                runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, representativeCapturePath, usePooledCoverageBuffers, generateGlyphArrayMipmaps).GetAwaiter().GetResult();
             validateStartupChild(warmup);
 
             var results = new StartupChildResult[sampleCount];
@@ -265,8 +455,9 @@ namespace osu.Framework.Benchmarks
             for (int i = 0; i < sampleCount; i++)
             {
                 sampleCapturePaths[i] = Path.Combine(captureDirectory,
-                    $"{source}-{mode}-{fontSize}px-{blendingName}-{coverageBufferMode}-sample-{i + 1}-{Guid.NewGuid():N}.png");
-                results[i] = runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, sampleCapturePaths[i], usePooledCoverageBuffers).GetAwaiter().GetResult();
+                    $"{source}-{mode}-{fontSize}px-{blendingName}-{coverageBufferMode}-{mipmapName}-sample-{i + 1}-{Guid.NewGuid():N}.png");
+                results[i] = runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, sampleCapturePaths[i], usePooledCoverageBuffers, generateGlyphArrayMipmaps).GetAwaiter()
+                    .GetResult();
                 validateStartupChild(results[i]);
                 Console.WriteLine(FormattableString.Invariant(
                     $"Sample {i + 1}/{sampleCount}: process-start-to-visible {results[i].ProcessStartToVisibleMilliseconds:F2} ms; host-run-to-visible {results[i].HostRunToVisibleMilliseconds:F2} ms; frame {results[i].VisibleFrame}; pixels {results[i].SentinelPixelCount:N0}."));
@@ -284,11 +475,12 @@ namespace osu.Framework.Benchmarks
             reportStartupPercentiles("Draw calls in first valid frame", results.Select(result => (double)result.DrawCalls).ToArray(), "calls");
             Console.WriteLine($"Text pixel region (x,y,width,height)={string.Join(", ", results.Select(result => result.PixelRegion).Distinct(StringComparer.Ordinal))}.");
 
-            string resultsPath = Path.Combine(captureDirectory, $"{source}-{mode}-{fontSize}px-{blendingName}-{coverageBufferMode}-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.json");
+            string resultsPath = Path.Combine(captureDirectory, $"{source}-{mode}-{fontSize}px-{blendingName}-{coverageBufferMode}-{mipmapName}-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.json");
             var benchmarkResults = new StartupVisibleBenchmarkResults(
                 DateTimeOffset.UtcNow,
                 source,
                 mode.ToString(),
+                mipmapName,
                 sampleCount,
                 fontSize,
                 blendingName,
@@ -323,7 +515,8 @@ namespace osu.Framework.Benchmarks
 
             Console.WriteLine($"Representative post-measurement capture: {representativeCapturePath}.");
             Console.WriteLine($"Per-sample JSON metrics: {resultsPath}.");
-            Console.WriteLine($"Target device: {results[0].DeviceDescription}; glyph mode requested={mode}, effective array={results[0].UsesGlyphTextureArray}; coverage buffer={coverageBufferMode}.");
+            Console.WriteLine(
+                $"Target device: {results[0].DeviceDescription}; glyph mode requested={mode}, effective array={results[0].UsesGlyphTextureArray}; coverage buffer={coverageBufferMode}; glyph-array mipmaps={mipmapName}.");
             Console.WriteLine("Percentiles use nearest-rank over fresh child processes; shader and OS file caches are warm, process state is fresh.");
         }
 
@@ -334,7 +527,9 @@ namespace osu.Framework.Benchmarks
                                                                       int fontSize,
                                                                       bool disableBlending,
                                                                       string? capturePath,
-                                                                      bool usePooledCoverageBuffers)
+                                                                      bool usePooledCoverageBuffers,
+                                                                      bool generateGlyphArrayMipmaps = false,
+                                                                      bool waitForGpuCompletion = false)
         {
             string processPath = Environment.ProcessPath
                                  ?? throw new InvalidOperationException("The current benchmark process path could not be determined.");
@@ -362,6 +557,8 @@ namespace osu.Framework.Benchmarks
             startInfo.ArgumentList.Add(capturePath ?? string.Empty);
             startInfo.ArgumentList.Add(usePooledCoverageBuffers ? "pooled" : "allocated");
             startInfo.Environment["EZ2LAZER_BENCHMARK_SHADER_CACHE_PATH"] = storagePath;
+            startInfo.Environment["EZ2LAZER_BENCHMARK_GLYPH_ARRAY_MIPMAPS"] = generateGlyphArrayMipmaps ? "generated" : "none";
+            startInfo.Environment["EZ2LAZER_BENCHMARK_WAIT_FOR_GPU"] = waitForGpuCompletion ? "1" : "0";
             startInfo.Environment.Remove("EZ2LAZER_GLYPH_TEXTURE_ARRAY");
 
             using var process = new Process { StartInfo = startInfo };
@@ -654,6 +851,7 @@ namespace osu.Framework.Benchmarks
             DateTimeOffset CreatedAtUtc,
             string FontSource,
             string GlyphRenderingMode,
+            string GlyphArrayMipmaps,
             int SampleCount,
             int FontSize,
             string Blending,
@@ -675,9 +873,23 @@ namespace osu.Framework.Benchmarks
             StartupChildResult[] PooledSamples,
             StartupChildResult[] AllocatedSamples);
 
+        private sealed record GlyphArrayMipmapComparisonResults(
+            DateTimeOffset CreatedAtUtc,
+            string FontFixture,
+            int FontSize,
+            int ViewportWidth,
+            int ViewportHeight,
+            string GraphicsBackend,
+            int PairCount,
+            string CacheAndProcessState,
+            bool[] MipmapsFirst,
+            StartupChildResult[] WithoutMipmaps,
+            StartupChildResult[] WithMipmaps);
+
         private sealed class StartupVisibleHost : OffscreenGameHost
         {
             private readonly GlyphRenderingMode glyphRenderingMode;
+            private readonly bool waitForGpuCompletion;
             private readonly GlobalStatistic<long> rgbaBytes = GlobalStatistics.Get<long>("Native", "VeldridTexture");
             private readonly GlobalStatistic<long> arrayBytes = GlobalStatistics.Get<long>("Native", "VeldridGlyphTextureArray");
             private StartupVisibleGame? game;
@@ -686,10 +898,11 @@ namespace osu.Framework.Benchmarks
             private int totalUploadRegions;
             private long totalUploadPixels;
 
-            public StartupVisibleHost(string storagePath, GlyphRenderingMode glyphRenderingMode)
+            public StartupVisibleHost(string storagePath, GlyphRenderingMode glyphRenderingMode, bool waitForGpuCompletion = false)
                 : base("issue57-startup-visible", startup_viewport_width, startup_viewport_height, storagePath)
             {
                 this.glyphRenderingMode = glyphRenderingMode;
+                this.waitForGpuCompletion = waitForGpuCompletion;
             }
 
             public GlyphRenderingMode RequestedGlyphRenderingMode => glyphRenderingMode;
@@ -707,10 +920,14 @@ namespace osu.Framework.Benchmarks
                 long drawFrameStartedAt = Stopwatch.GetTimestamp();
                 Array.Clear(FrameStatistics.COUNTERS);
                 base.DrawFrame();
-                double drawFrameMilliseconds = Stopwatch.GetElapsedTime(drawFrameStartedAt).TotalMilliseconds;
                 frame++;
 
                 var renderer = (Renderer)base.Renderer;
+
+                if (waitForGpuCompletion)
+                    renderer.WaitUntilIdle();
+
+                double drawFrameMilliseconds = Stopwatch.GetElapsedTime(drawFrameStartedAt).TotalMilliseconds;
                 totalUploadRegions += renderer.TextureUploadRegionsThisFrame;
                 totalUploadPixels += renderer.TextureUploadPixelsThisFrame;
                 peakTexturePayloadBytes = Math.Max(peakTexturePayloadBytes, rgbaBytes.Value + arrayBytes.Value);
@@ -736,6 +953,7 @@ namespace osu.Framework.Benchmarks
             private readonly int fontSize;
             private readonly int rowHeight;
             private readonly bool disableBlending;
+            private readonly bool generateGlyphArrayMipmaps;
             private Task<RgbaImage>? verificationCapture;
             private long hostRunStartedAt;
             private long managedAllocatedBefore;
@@ -753,7 +971,13 @@ namespace osu.Framework.Benchmarks
             private bool readyForVisibleFrame;
             private bool visibleFrameReported;
 
-            public StartupVisibleGame(StartupVisibleHost host, OutlineGlyphStore glyphStore, string? capturePath, int fontSize, bool disableBlending)
+            public StartupVisibleGame(
+                StartupVisibleHost host,
+                OutlineGlyphStore glyphStore,
+                string? capturePath,
+                int fontSize,
+                bool disableBlending,
+                bool generateGlyphArrayMipmaps)
             {
                 this.host = host;
                 this.glyphStore = glyphStore;
@@ -763,6 +987,7 @@ namespace osu.Framework.Benchmarks
                 int visibleRowCount = Math.Min(startup_maximum_row_count, (startup_viewport_height + rowHeight - 1) / rowHeight);
                 texts = new SpriteText[visibleRowCount];
                 this.disableBlending = disableBlending;
+                this.generateGlyphArrayMipmaps = generateGlyphArrayMipmaps;
                 host.SetGame(this);
             }
 
@@ -779,6 +1004,10 @@ namespace osu.Framework.Benchmarks
             private void load()
             {
                 Fonts.AddTextureSource(glyphStore);
+
+                if (generateGlyphArrayMipmaps)
+                    Fonts.EnableGlyphTextureArrayForVisualTest(generateMipmaps: true);
+
                 Add(rows);
 
                 string[] titles = createStartupTitles();

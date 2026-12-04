@@ -41,6 +41,12 @@ namespace osu.Framework.Benchmarks
                 return;
             }
 
+            if (args.Length > 0 && args[0] == "--sprite-text-array-mipmap-ab")
+            {
+                BenchmarkSpriteTextRunner.RunGlyphArrayMipmapComparison(args[1..]);
+                return;
+            }
+
             if (args.Length > 0 && args[0] == "--sprite-text-startup-visible-child")
             {
                 BenchmarkSpriteTextRunner.RunStartupVisibleChild(args[1..]);
