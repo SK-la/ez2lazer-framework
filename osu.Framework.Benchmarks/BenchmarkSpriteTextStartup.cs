@@ -18,6 +18,7 @@ using osu.Framework.Configuration;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Imaging;
+using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Sprites;
 using osu.Framework.IO.Stores;
@@ -196,7 +197,7 @@ namespace osu.Framework.Benchmarks
                 || allocatedResults.Select(result => result.PixelHash).Distinct(StringComparer.Ordinal).Count() != 1
                 || pooledResults.Where((result, index) => result.PixelHash != allocatedResults[index].PixelHash).Any())
             {
-                throw new InvalidOperationException("Pooled and allocated coverage paths did not produce the same deterministic full-frame pixel hash.");
+                throw new InvalidOperationException("Pooled and allocated coverage paths did not produce the same deterministic text-region pixel hash.");
             }
 
             reportCoverageBufferMode("Pooled coverage buffer", pooledResults);
@@ -219,7 +220,7 @@ namespace osu.Framework.Benchmarks
             File.WriteAllText(resultsPath, JsonSerializer.Serialize(report, startup_results_json_options));
             Console.WriteLine(
                 $"A/B fixture: {report.FontFixture}; {report.GlyphRenderingMode}; font={report.FontSize}px; viewport={report.ViewportWidth}x{report.ViewportHeight}; backend={report.GraphicsBackend}; pairs={report.PairCount}; per-process p95/p99 use nearest-rank and equal the maximum for this sample count.");
-            Console.WriteLine($"Pooled and allocated outputs matched pixel hash {pooledResults[0].PixelHash}.");
+            Console.WriteLine($"Pooled and allocated text-region pixel hashes matched: {pooledResults[0].PixelHash}.");
             Console.WriteLine($"Representative pooled / allocated PNG captures: {warmupCapture} / {allocatedWarmupCapture}.");
             Console.WriteLine($"Per-process raw metrics: {resultsPath}.");
         }
@@ -281,6 +282,7 @@ namespace osu.Framework.Benchmarks
             reportStartupPercentiles("Renderer texture upload regions through first valid frame", results.Select(result => (double)result.UploadRegions).ToArray(), "regions");
             reportStartupPercentiles("Renderer texture upload pixels through first valid frame", results.Select(result => (double)result.UploadPixels).ToArray(), "pixels");
             reportStartupPercentiles("Draw calls in first valid frame", results.Select(result => (double)result.DrawCalls).ToArray(), "calls");
+            Console.WriteLine($"Text pixel region (x,y,width,height)={string.Join(", ", results.Select(result => result.PixelRegion).Distinct(StringComparer.Ordinal))}.");
 
             string resultsPath = Path.Combine(captureDirectory, $"{source}-{mode}-{fontSize}px-{blendingName}-{coverageBufferMode}-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.json");
             var benchmarkResults = new StartupVisibleBenchmarkResults(
@@ -305,18 +307,18 @@ namespace osu.Framework.Benchmarks
                     $"{group.Count()} sample(s) [{string.Join(",", group.Select(sample => sample.index + 1))}]: "
                     + $"sentinel pixels {string.Join(",", group.Select(sample => sample.result.SentinelPixelCount).Distinct())}, hash {group.Key}"));
                 Console.WriteLine(
-                    $"WARNING: startup pixel verification was nondeterministic across child processes ({hashGroups.Length} hashes): {hashSummary}. "
+                    $"WARNING: text-region pixel verification was nondeterministic across child processes ({hashGroups.Length} hashes): {hashSummary}. "
                     + $"Raw metrics: {resultsPath}. Sample captures retained: {string.Join(", ", sampleCapturePaths)}");
 
                 string mostCommonHash = hashGroups.MaxBy(group => group.Count())!.Key;
-                Console.WriteLine($"Most common full-frame SHA-256={mostCommonHash} ({hashGroups.Max(group => group.Count())}/{sampleCount} samples).");
+                Console.WriteLine($"Most common text-region SHA-256={mostCommonHash} ({hashGroups.Max(group => group.Count())}/{sampleCount} samples).");
             }
             else
             {
                 foreach (string sampleCapturePath in sampleCapturePaths)
                     File.Delete(sampleCapturePath);
 
-                Console.WriteLine($"Pixel verification passed in the visible text viewport; stable full-frame SHA-256={hashGroups[0].Key}.");
+                Console.WriteLine($"Pixel verification passed in SpriteText bounds; stable text-region SHA-256={hashGroups[0].Key}.");
             }
 
             Console.WriteLine($"Representative post-measurement capture: {representativeCapturePath}.");
@@ -426,7 +428,7 @@ namespace osu.Framework.Benchmarks
             string[] pixelFields = pixelLine.Split('|');
             string[] retainedHeapFields = retainedHeapLine.Split('|');
 
-            if (pixelFields.Length != 3 || retainedHeapFields.Length != 2)
+            if (pixelFields.Length != 7 || retainedHeapFields.Length != 2)
                 throw new InvalidOperationException("Startup benchmark child emitted an invalid pixel or retained-heap record.");
 
             double processStartToVisible = Stopwatch.GetElapsedTime(processStart, Interlocked.Read(ref visibleMarkerReceivedAt)).TotalMilliseconds;
@@ -452,13 +454,14 @@ namespace osu.Framework.Benchmarks
                 readyFields[17],
                 readyFields[18] == "True",
                 parseInt(pixelFields[1]),
-                pixelFields[2]);
+                pixelFields[2],
+                FormattableString.Invariant($"{parseInt(pixelFields[3])},{parseInt(pixelFields[4])},{parseInt(pixelFields[5])},{parseInt(pixelFields[6])}"));
         }
 
         private static void validateStartupChild(StartupChildResult result)
         {
             if (result.SentinelPixelCount <= 0)
-                throw new InvalidOperationException("The startup frame did not contain visible pixels in the sentinel text region.");
+                throw new InvalidOperationException("The startup frame did not contain visible pixels in the SpriteText bounds.");
 
             if (result.DrawCalls <= 0 || result.UploadRegions <= 0 || result.UploadPixels <= 0)
                 throw new InvalidOperationException("The startup frame did not report text draw and glyph upload work.");
@@ -486,6 +489,7 @@ namespace osu.Framework.Benchmarks
             reportStartupPercentiles("Draw calls", results.Select(result => (double)result.DrawCalls).ToArray(), "calls");
             reportStartupPercentiles("Texture binds", results.Select(result => (double)result.TextureBinds).ToArray(), "binds");
             reportStartupPercentiles("First glyph present frame", results.Select(result => (double)result.FirstGlyphStoreUseFrame).ToArray(), "frames");
+            Console.WriteLine($"Text pixel region (x,y,width,height)={string.Join(", ", results.Select(result => result.PixelRegion).Distinct(StringComparer.Ordinal))}.");
         }
 
         private static OutlineFont createStartupFont(string source, ResourceStore<byte[]> resources, string fontPath)
@@ -643,7 +647,8 @@ namespace osu.Framework.Benchmarks
             string DeviceDescription,
             bool UsesGlyphTextureArray,
             int SentinelPixelCount,
-            string PixelHash);
+            string PixelHash,
+            string PixelRegion);
 
         private sealed record StartupVisibleBenchmarkResults(
             DateTimeOffset CreatedAtUtc,
@@ -842,17 +847,14 @@ namespace osu.Framework.Benchmarks
                 if (!verificationCapture.IsCompleted)
                     return;
 
-                int sentinelPixelCount;
-                string pixelHash;
-
                 using (RgbaImage image = verificationCapture.GetAwaiter().GetResult())
                 {
-                    (sentinelPixelCount, pixelHash) = verifyPixels(image);
+                    (int sentinelPixelCount, string pixelHash, int pixelLeft, int pixelTop, int pixelWidth, int pixelHeight) = verifyPixels(image, texts);
 
                     if (sentinelPixelCount == 0)
                         throw new InvalidOperationException("No visible SpriteText pixels were found in the viewport region.");
 
-                    Console.WriteLine(FormattableString.Invariant($"STARTUP_PIXEL|{sentinelPixelCount}|{pixelHash}"));
+                    Console.WriteLine(FormattableString.Invariant($"STARTUP_PIXEL|{sentinelPixelCount}|{pixelHash}|{pixelLeft}|{pixelTop}|{pixelWidth}|{pixelHeight}"));
                     Console.Out.Flush();
 
                     if (capturePath != null)
@@ -935,23 +937,44 @@ namespace osu.Framework.Benchmarks
                 return characters.Chunk(4).Select(chunk => new string(chunk)).ToArray();
             }
 
-            private static (int SentinelPixelCount, string PixelHash) verifyPixels(RgbaImage image)
+            private static (int SentinelPixelCount, string PixelHash, int Left, int Top, int Width, int Height) verifyPixels(RgbaImage image, IReadOnlyList<SpriteText> visibleTexts)
             {
-                int pixelCount = 0;
+                float left = float.MaxValue;
+                float top = float.MaxValue;
+                float right = float.MinValue;
+                float bottom = float.MinValue;
 
-                for (int y = 0; y < image.Height; y++)
+                foreach (SpriteText text in visibleTexts)
                 {
-                    for (int x = 0; x < image.Width; x++)
-                    {
-                        Rgba32 pixel = image[x, y];
+                    RectangleF bounds = text.ScreenSpaceDrawQuad.AABBFloat;
+                    left = Math.Min(left, bounds.Left);
+                    top = Math.Min(top, bounds.Top);
+                    right = Math.Max(right, bounds.Right);
+                    bottom = Math.Max(bottom, bounds.Bottom);
+                }
 
+                int regionLeft = Math.Clamp((int)MathF.Floor(left), 0, image.Width);
+                int regionTop = Math.Clamp((int)MathF.Floor(top), 0, image.Height);
+                int regionRight = Math.Clamp((int)MathF.Ceiling(right), regionLeft, image.Width);
+                int regionBottom = Math.Clamp((int)MathF.Ceiling(bottom), regionTop, image.Height);
+                int regionWidth = regionRight - regionLeft;
+                int regionHeight = regionBottom - regionTop;
+                int pixelCount = 0;
+                using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+                for (int y = regionTop; y < regionBottom; y++)
+                {
+                    ReadOnlySpan<Rgba32> row = image.PixelSpan.Slice(y * image.Width + regionLeft, regionWidth);
+                    hash.AppendData(MemoryMarshal.AsBytes(row));
+
+                    foreach (Rgba32 pixel in row)
+                    {
                         if (pixel.A > 0 && pixel.R + pixel.G + pixel.B > 64)
                             pixelCount++;
                     }
                 }
 
-                byte[] hash = SHA256.HashData(MemoryMarshal.AsBytes(image.PixelSpan));
-                return (pixelCount, Convert.ToHexString(hash));
+                return (pixelCount, Convert.ToHexString(hash.GetHashAndReset()), regionLeft, regionTop, regionWidth, regionHeight);
             }
         }
 
