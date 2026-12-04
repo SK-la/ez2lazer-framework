@@ -150,7 +150,7 @@ namespace osu.Framework.Benchmarks
 
             using var storage = new TemporaryNativeStorage(storageName);
             string rootPath = storage.GetFullPath(string.Empty);
-            string fontPath = storage.GetFullPath("Roboto.ttf", createIfNotExisting: true);
+            string fontPath = storage.GetFullPath("unused-embedded-font.ttf");
             string captureDirectory = Path.Combine(Environment.CurrentDirectory, "BenchmarkDotNet.Artifacts", "issue57-startup-visible-captures");
             Directory.CreateDirectory(captureDirectory);
 
@@ -281,6 +281,169 @@ namespace osu.Framework.Benchmarks
             Console.WriteLine($"Per-sample percentiles use nearest-rank; p95/p99 equal the maximum for fewer than 20 pairs, and p99 is exploratory at 30 pairs.");
             Console.WriteLine($"Framework-tracked texture payload is an estimate, not VRAM usage. Renderer upload counts include base-level R8 regions/pixels only; generated mip work is excluded.");
             Console.WriteLine($"R8 array mip paired measurements saved to {resultsPath}.");
+        }
+
+        public static void RunGlyphStorageComparison(string[] args)
+        {
+            if (args.Length is < 1 or > 2
+                || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out int requestedPairs)
+                || requestedPairs < startup_minimum_mipmap_pair_count
+                || requestedPairs > startup_maximum_sample_count
+                || requestedPairs % 2 != 0
+                || (args.Length == 2 && (!int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out int requestedFontSize)
+                                         || requestedFontSize < startup_minimum_font_size
+                                         || requestedFontSize > startup_maximum_font_size)))
+            {
+                throw new ArgumentException(
+                    $"Usage: --sprite-text-glyph-storage-ab <even pairs: {startup_minimum_mipmap_pair_count + 1}..{startup_maximum_sample_count}> [font size: {startup_minimum_font_size}..{startup_maximum_font_size}]");
+            }
+
+            int pairCount = int.Parse(args[0], CultureInfo.InvariantCulture);
+            int fontSize = args.Length == 2 ? int.Parse(args[1], CultureInfo.InvariantCulture) : startup_default_font_size;
+            const string source = "embedded";
+            const bool disableBlending = false;
+            string storageName = $"issue57-glyph-storage-ab-{fontSize}px-{Guid.NewGuid():N}";
+
+            using var storage = new TemporaryNativeStorage(storageName);
+            string rootPath = storage.GetFullPath(string.Empty);
+            string fontPath = storage.GetFullPath("Roboto.ttf", createIfNotExisting: true);
+            string resultsDirectory = Path.Combine(Environment.CurrentDirectory, "BenchmarkDotNet.Artifacts", "issue57-glyph-storage-ab");
+            Directory.CreateDirectory(resultsDirectory);
+
+            using (var resources = new ResourceStore<byte[]>(new NamespacedResourceStore<byte[]>(
+                       new DllResourceStore(typeof(Game).Assembly), "Resources")))
+            {
+                byte[] fontBytes = resources.Get("Fonts/Roboto/Roboto.ttf")
+                                   ?? throw new InvalidOperationException("The embedded variable Roboto TTF was not found.");
+
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Glyph storage A/B fixture: embedded variable Roboto-Regular TTF, {fontBytes.Length:N0} B; 80 visible ASCII scalars; Legacy auto-mip RGBA atlas vs no-mip R8 array; D3D11 offscreen 960x720; {pairCount} balanced randomized fresh-process pairs; font size={fontSize}px; shader cache warmed for both modes."));
+            }
+
+            StartupChildResult legacyWarmup =
+                runStartupChild(source, GlyphRenderingMode.Legacy, fontPath, rootPath, fontSize, disableBlending, null,
+                        usePooledCoverageBuffers: true, waitForGpuCompletion: true)
+                    .GetAwaiter().GetResult();
+            StartupChildResult r8Warmup =
+                runStartupChild(source, GlyphRenderingMode.R8GlyphArray, fontPath, rootPath, fontSize, disableBlending, null,
+                        usePooledCoverageBuffers: true, waitForGpuCompletion: true)
+                    .GetAwaiter().GetResult();
+            validateStartupChild(legacyWarmup);
+            validateStartupChild(r8Warmup);
+
+            var random = new Random(0x57A13);
+            var legacyFirst = new bool[pairCount];
+
+            for (int pair = 0; pair < pairCount / 2; pair++)
+                legacyFirst[pair] = true;
+
+            for (int pair = pairCount / 2; pair < pairCount; pair++)
+                legacyFirst[pair] = false;
+
+            for (int pair = pairCount - 1; pair > 0; pair--)
+            {
+                int swapWith = random.Next(pair + 1);
+                (legacyFirst[pair], legacyFirst[swapWith]) = (legacyFirst[swapWith], legacyFirst[pair]);
+            }
+
+            var legacyResults = new StartupChildResult[pairCount];
+            var r8Results = new StartupChildResult[pairCount];
+
+            for (int pair = 0; pair < pairCount; pair++)
+            {
+                bool runLegacyFirst = legacyFirst[pair];
+                StartupChildResult first =
+                    runStartupChild(source, runLegacyFirst ? GlyphRenderingMode.Legacy : GlyphRenderingMode.R8GlyphArray,
+                            fontPath, rootPath, fontSize, disableBlending, null, usePooledCoverageBuffers: true, waitForGpuCompletion: true)
+                        .GetAwaiter().GetResult();
+                StartupChildResult second =
+                    runStartupChild(source, runLegacyFirst ? GlyphRenderingMode.R8GlyphArray : GlyphRenderingMode.Legacy,
+                            fontPath, rootPath, fontSize, disableBlending, null, usePooledCoverageBuffers: true, waitForGpuCompletion: true)
+                        .GetAwaiter().GetResult();
+                validateStartupChild(first);
+                validateStartupChild(second);
+
+                legacyResults[pair] = runLegacyFirst ? first : second;
+                r8Results[pair] = runLegacyFirst ? second : first;
+
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Pair {pair + 1}/{pairCount} ({(runLegacyFirst ? "legacy-first" : "r8-first")}): visible={legacyResults[pair].ProcessStartToVisibleMilliseconds:F2}/{r8Results[pair].ProcessStartToVisibleMilliseconds:F2} ms; alloc={legacyResults[pair].ManagedAllocatedBytes:N0}/{r8Results[pair].ManagedAllocatedBytes:N0} B; textures={legacyResults[pair].TexturePayloadBytes:N0}/{r8Results[pair].TexturePayloadBytes:N0} B; uploads={legacyResults[pair].UploadRegions}/{r8Results[pair].UploadRegions} regions, {legacyResults[pair].UploadPixels:N0}/{r8Results[pair].UploadPixels:N0} pixels; visible pixels={legacyResults[pair].SentinelPixelCount:N0}/{r8Results[pair].SentinelPixelCount:N0}."));
+            }
+
+            reportPixelHashStability("Legacy atlas", legacyResults);
+            reportPixelHashStability("R8 glyph array", r8Results);
+            int matchingPixelHashes = legacyResults.Where((result, index) => result.PixelHash == r8Results[index].PixelHash).Count();
+            Console.WriteLine(
+                $"Paired text-region pixel hashes matched for {matchingPixelHashes}/{pairCount} Legacy/R8 samples; this is an exact pixel-region comparison, not a perceptual threshold.");
+            reportGlyphStorageMode("Legacy RGBA atlas with automatic mipmaps", legacyResults);
+            reportGlyphStorageMode("R8 glyph array without mipmaps", r8Results);
+
+            reportStartupPercentiles("Paired process-start-to-visible delta, R8 minus Legacy", r8Results.Select((result, index) =>
+                result.ProcessStartToVisibleMilliseconds - legacyResults[index].ProcessStartToVisibleMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Paired Host.Run-to-visible delta, R8 minus Legacy", r8Results.Select((result, index) =>
+                result.HostRunToVisibleMilliseconds - legacyResults[index].HostRunToVisibleMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Paired first-visible-frame GPU-complete draw delta, R8 minus Legacy", r8Results.Select((result, index) =>
+                result.VisibleFrameDrawMilliseconds - legacyResults[index].VisibleFrameDrawMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Paired first-glyph insertion-frame draw delta, R8 minus Legacy", r8Results.Select((result, index) =>
+                result.FirstGlyphStoreUseFrameDrawMilliseconds - legacyResults[index].FirstGlyphStoreUseFrameDrawMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Paired first-glyph insertion-time delta, R8 minus Legacy", r8Results.Select((result, index) =>
+                result.FirstGlyphStoreUseMilliseconds - legacyResults[index].FirstGlyphStoreUseMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Paired first-glyph insertion-frame delta, R8 minus Legacy", r8Results.Select((result, index) =>
+                (double)(result.FirstGlyphStoreUseFrame - legacyResults[index].FirstGlyphStoreUseFrame)).ToArray(), "frames");
+            reportStartupPercentiles("Paired draw-call delta, R8 minus Legacy", r8Results.Select((result, index) =>
+                (double)(result.DrawCalls - legacyResults[index].DrawCalls)).ToArray(), "calls");
+            reportStartupPercentiles("Paired texture-bind delta, R8 minus Legacy", r8Results.Select((result, index) =>
+                (double)(result.TextureBinds - legacyResults[index].TextureBinds)).ToArray(), "binds");
+            reportStartupPercentiles("Paired managed-allocation delta, R8 minus Legacy", r8Results.Select((result, index) =>
+                (double)(result.ManagedAllocatedBytes - legacyResults[index].ManagedAllocatedBytes)).ToArray(), "B");
+            reportStartupPercentiles("Paired working-set delta, R8 minus Legacy", r8Results.Select((result, index) =>
+                (double)(result.WorkingSetDeltaBytes - legacyResults[index].WorkingSetDeltaBytes)).ToArray(), "B");
+            reportStartupPercentiles("Paired Framework-tracked-texture delta, R8 minus Legacy", r8Results.Select((result, index) =>
+                (double)(result.TexturePayloadBytes - legacyResults[index].TexturePayloadBytes)).ToArray(), "B");
+            reportStartupPercentiles("Paired renderer-reported upload-region delta, R8 minus Legacy", r8Results.Select((result, index) =>
+                (double)(result.UploadRegions - legacyResults[index].UploadRegions)).ToArray(), "regions");
+            reportStartupPercentiles("Paired renderer-reported base-level upload-pixel delta, R8 minus Legacy", r8Results.Select((result, index) =>
+                (double)(result.UploadPixels - legacyResults[index].UploadPixels)).ToArray(), "pixels");
+
+            string resultsPath = Path.Combine(resultsDirectory, $"embedded-roboto-{fontSize}px-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}.json");
+            var comparison = new GlyphStorageComparisonResults(
+                DateTimeOffset.UtcNow,
+                "embedded variable Roboto-Regular TTF",
+                fontSize,
+                startup_viewport_width,
+                startup_viewport_height,
+                legacyResults[0].DeviceDescription,
+                pairCount,
+                "Embedded TTF; warm shader and OS file caches; Legacy RGBA atlas auto-mipmaps, R8 array no-mipmaps; balanced seeded randomized paired mode order; fresh child per sample; GPU idle awaited after each frame.",
+                legacyFirst,
+                legacyResults,
+                r8Results);
+            File.WriteAllText(resultsPath, JsonSerializer.Serialize(comparison, startup_results_json_options));
+            Console.WriteLine($"Balanced order: Legacy first in {legacyFirst.Count(first => first)} of {pairCount} pairs.");
+            Console.WriteLine("Nearest-rank p95/p99 equal the maximum for fewer than 20 pairs; p99 is exploratory at 30 pairs.");
+            Console.WriteLine("Framework-tracked texture payload is an estimate, not VRAM usage. Upload pixels are base-level renderer-reported glyph-region pixels; they exclude generated mip work.");
+            Console.WriteLine($"Legacy/R8 paired raw measurements saved to {resultsPath}.");
+        }
+
+        private static void reportGlyphStorageMode(string label, StartupChildResult[] results)
+        {
+            Console.WriteLine($"-- {label} (n={results.Length}) --");
+            reportStartupPercentiles("Process.Start to GPU-complete visible frame", results.Select(result => result.ProcessStartToVisibleMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Host.Run to GPU-complete visible frame", results.Select(result => result.HostRunToVisibleMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Face ready", results.Select(result => result.FaceReadyMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("First visible frame GPU-complete draw", results.Select(result => result.VisibleFrameDrawMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Managed allocated", results.Select(result => (double)result.ManagedAllocatedBytes).ToArray(), "B");
+            reportStartupPercentiles("Managed heap delta", results.Select(result => (double)result.ManagedHeapDeltaBytes).ToArray(), "B");
+            reportStartupPercentiles("Working set delta", results.Select(result => (double)result.WorkingSetDeltaBytes).ToArray(), "B");
+            reportStartupPercentiles("Post-GC managed heap delta", results.Select(result => (double)result.PostGcManagedHeapDeltaBytes).ToArray(), "B");
+            reportStartupPercentiles("Framework-tracked texture payload", results.Select(result => (double)result.TexturePayloadBytes).ToArray(), "B");
+            reportStartupPercentiles("Renderer-reported upload regions", results.Select(result => (double)result.UploadRegions).ToArray(), "regions");
+            reportStartupPercentiles("Renderer-reported upload pixels", results.Select(result => (double)result.UploadPixels).ToArray(), "pixels");
+            reportStartupPercentiles("First glyph present after DrawFrame", results.Select(result => result.FirstGlyphStoreUseMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("First glyph present frame", results.Select(result => (double)result.FirstGlyphStoreUseFrame).ToArray(), "frames");
+            reportStartupPercentiles("First glyph insertion frame draw time", results.Select(result => result.FirstGlyphStoreUseFrameDrawMilliseconds).ToArray(), "ms");
+            reportStartupPercentiles("Visible draw calls", results.Select(result => (double)result.DrawCalls).ToArray(), "calls");
+            reportStartupPercentiles("Visible texture binds", results.Select(result => (double)result.TextureBinds).ToArray(), "binds");
         }
 
         private static void reportPixelHashStability(string label, StartupChildResult[] results)
@@ -663,8 +826,8 @@ namespace osu.Framework.Benchmarks
             if (result.DrawCalls <= 0 || result.UploadRegions <= 0 || result.UploadPixels <= 0)
                 throw new InvalidOperationException("The startup frame did not report text draw and glyph upload work.");
 
-            if (result.UsesGlyphTextureArray && result.FirstGlyphStoreUseFrame <= 0)
-                throw new InvalidOperationException("R8 startup did not observe a glyph in the array store before the visible frame.");
+            if (result.FirstGlyphStoreUseFrame <= 0)
+                throw new InvalidOperationException("Startup did not observe a visible glyph upload before the text frame.");
         }
 
         private static void reportCoverageBufferMode(string label, StartupChildResult[] results)
@@ -886,6 +1049,19 @@ namespace osu.Framework.Benchmarks
             StartupChildResult[] WithoutMipmaps,
             StartupChildResult[] WithMipmaps);
 
+        private sealed record GlyphStorageComparisonResults(
+            DateTimeOffset CreatedAtUtc,
+            string FontFixture,
+            int FontSize,
+            int ViewportWidth,
+            int ViewportHeight,
+            string GraphicsBackend,
+            int PairCount,
+            string CacheAndProcessState,
+            bool[] LegacyFirst,
+            StartupChildResult[] LegacySamples,
+            StartupChildResult[] R8Samples);
+
         private sealed class StartupVisibleHost : OffscreenGameHost
         {
             private readonly GlyphRenderingMode glyphRenderingMode;
@@ -911,6 +1087,8 @@ namespace osu.Framework.Benchmarks
             {
                 defaultOverrides[FrameworkSetting.GlyphRenderingMode] = glyphRenderingMode;
                 base.SetupConfig(defaultOverrides);
+                // Children share shader-cache storage, so a previous child's saved mode must not leak into this sample.
+                Config.SetValue(FrameworkSetting.GlyphRenderingMode, glyphRenderingMode);
             }
 
             public void SetGame(StartupVisibleGame startupGame) => game = startupGame;
@@ -1112,7 +1290,7 @@ namespace osu.Framework.Benchmarks
                 long totalUploadPixels,
                 long peakTexturePayloadBytes)
             {
-                if (firstGlyphStoreUseFrame == 0 && Fonts.GlyphTextureArrayGlyphCount > 0)
+                if (firstGlyphStoreUseFrame == 0 && IsFirstStartupGlyphUploaded)
                 {
                     firstGlyphStoreUseFrame = frame;
                     firstGlyphStoreUseMilliseconds = Stopwatch.GetElapsedTime(hostRunStartedAt).TotalMilliseconds;
@@ -1151,6 +1329,20 @@ namespace osu.Framework.Benchmarks
                 }
 
                 return true;
+            }
+
+            public bool IsFirstStartupGlyphUploaded
+            {
+                get
+                {
+                    if (startupCodepoints.Length == 0)
+                        return false;
+
+                    bool useGlyphTextureArray = Fonts.UsesGlyphTextureArray;
+
+                    return Fonts.GetForSpriteText(startup_font_name, startupCodepoints[0], useGlyphTextureArray) is TexturedCharacterGlyph glyph
+                           && glyph.Texture.UploadComplete;
+                }
             }
 
             private static string[] createStartupTitles()
