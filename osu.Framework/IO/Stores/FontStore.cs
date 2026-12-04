@@ -20,7 +20,7 @@ using osu.Framework.Text;
 
 namespace osu.Framework.IO.Stores
 {
-    public class FontStore : TextureStore, ITexturedGlyphLookupStore
+    public partial class FontStore : TextureStore, ITexturedGlyphLookupStore
     {
         private readonly List<IGlyphStore> glyphStores = new List<IGlyphStore>();
         private readonly List<ITexturedGlyphLookupStore> nestedFontStores = new List<ITexturedGlyphLookupStore>();
@@ -28,6 +28,7 @@ namespace osu.Framework.IO.Stores
         private volatile IGlyphStore[] glyphStoresSnapshot = [];
         private volatile ITexturedGlyphLookupStore[] nestedFontStoresSnapshot = [];
         private Bindable<GlyphRenderingMode> glyphRenderingMode;
+        private event Action<FontStore, object, string, int, bool> glyphSourceChanged;
 
         private Storage cacheStorage;
 
@@ -37,14 +38,18 @@ namespace osu.Framework.IO.Stores
         /// A local cache to avoid string allocation overhead. Can be changed to (string,char)=>string if this ever becomes an issue,
         /// but as long as we directly inherit <see cref="TextureStore"/> this is a slight optimisation.
         /// </summary>
-        private readonly ConcurrentDictionary<(string, int), ITexturedCharacterGlyph> namespacedGlyphCache = new ConcurrentDictionary<(string, int), ITexturedCharacterGlyph>();
+        private readonly ConcurrentDictionary<(string, int), CachedGlyph> namespacedGlyphCache = new ConcurrentDictionary<(string, int), CachedGlyph>();
 
         // Concurrent lookups stay lock-free. This lock serialises atlas allocation with cache eviction.
-        private readonly ConcurrentDictionary<(string, int), ITexturedCharacterGlyph> arrayGlyphCache = new ConcurrentDictionary<(string, int), ITexturedCharacterGlyph>();
+        private readonly ConcurrentDictionary<(string, int), CachedGlyph> arrayGlyphCache = new ConcurrentDictionary<(string, int), CachedGlyph>();
+
+        private readonly record struct CachedGlyph(ITexturedCharacterGlyph Glyph, object Source, FontStore SourceOwner, int SourcePriority, int LookupPriority);
 
         private readonly Lock arrayGlyphCacheLock = new Lock();
 
         private readonly SemaphoreSlim glyphPreloadLock = new SemaphoreSlim(1, 1);
+
+        private readonly Lock childStoreLoadLock = new Lock();
 
         private volatile GlyphTexturePool glyphTexturePool;
 
@@ -103,6 +108,8 @@ namespace osu.Framework.IO.Stores
 
         internal int GlyphTextureArrayGlyphCount => glyphTexturePool?.GlyphCount ?? 0;
 
+        internal IRenderer Renderer => glyphRenderer;
+
         internal void SetGlyphRenderingMode(Bindable<GlyphRenderingMode> renderingMode)
             => glyphRenderingMode = renderingMode;
 
@@ -141,32 +148,72 @@ namespace osu.Framework.IO.Stores
             {
                 if (gs is RawCachingGlyphStore raw && raw.CacheStorage == null)
                     raw.CacheStorage = cacheStorage;
-
-                lock (glyphStoreCollectionLock)
-                {
-                    glyphStores.Add(gs);
-                    glyphStoresSnapshot = [.. glyphStores];
-                }
-
-                queueLoad(gs);
             }
 
             base.AddTextureSource(store);
+
+            if (store is IGlyphStore glyphStore)
+                addGlyphStore(glyphStore, load: true);
+        }
+
+        internal void AddSystemFontStore(IGlyphStore store)
+        {
+            if (store is not IResourceStore<TextureUpload> textureStore)
+                throw new ArgumentException("A system font store must also provide texture uploads.", nameof(store));
+
+            if (store is RawCachingGlyphStore raw && raw.CacheStorage == null)
+                raw.CacheStorage = cacheStorage;
+
+            base.AddTextureSource(textureStore);
+            addGlyphStore(store, load: false);
+        }
+
+        internal void RemoveSystemFontStore(IGlyphStore store)
+        {
+            if (store is IResourceStore<TextureUpload> textureStore)
+                RemoveTextureStore(textureStore);
+        }
+
+        private void addGlyphStore(IGlyphStore store, bool load)
+        {
+            int sourcePriority;
+
+            lock (glyphStoreCollectionLock)
+            {
+                if (glyphStores.Contains(store))
+                    return;
+
+                sourcePriority = glyphStores.Count;
+                glyphStores.Add(store);
+                glyphStoresSnapshot = [.. glyphStores];
+            }
+
+            shiftCachedLookupPriorities(sourcePriority, 1);
+            invalidateGlyphLookupCache(store.FontName, store, this, sourcePriority, sourcePriority, mayShadow: !load, invalidateMisses: true);
+            ClearCachedTexturesForResourcePrefix($"{store.FontName}/");
+
+            if (load)
+                queueLoad(store);
         }
 
         public override void AddStore(ITextureStore store)
         {
+            int nestedIndex = -1;
+
             switch (store)
             {
                 case FontStore fs:
                     // if null, share the main store's atlas.
                     fs.Atlas ??= Atlas;
                     fs.cacheStorage ??= cacheStorage;
+                    fs.SetGlyphRenderingMode(glyphRenderingMode);
+                    fs.glyphSourceChanged += onNestedGlyphSourceChanged;
 
                     lock (glyphStoreCollectionLock)
                     {
                         nestedFontStores.Add(fs);
                         nestedFontStoresSnapshot = [.. nestedFontStores];
+                        nestedIndex = nestedFontStores.Count - 1;
                     }
 
                     break;
@@ -176,12 +223,30 @@ namespace osu.Framework.IO.Stores
                     {
                         nestedFontStores.Add(gs);
                         nestedFontStoresSnapshot = [.. nestedFontStores];
+                        nestedIndex = nestedFontStores.Count - 1;
                     }
 
                     break;
             }
 
             base.AddStore(store);
+
+            if (nestedIndex >= 0)
+            {
+                int lookupPriority = glyphStoresSnapshot.Length + nestedIndex;
+                invalidateGlyphLookupCache(null, store, this, lookupPriority, lookupPriority, mayShadow: true, invalidateMisses: true);
+            }
+        }
+
+        private void onNestedGlyphSourceChanged(FontStore sourceOwner, object source, string fontName, int sourcePriority, bool mayShadow)
+        {
+            int nestedIndex = Array.IndexOf(nestedFontStoresSnapshot, sourceOwner);
+
+            if (nestedIndex < 0)
+                return;
+
+            int lookupPriority = glyphStoresSnapshot.Length + nestedIndex;
+            invalidateGlyphLookupCache(fontName, source, sourceOwner, sourcePriority, lookupPriority, mayShadow, invalidateMisses: true);
         }
 
         private Task childStoreLoadTasks;
@@ -196,21 +261,7 @@ namespace osu.Framework.IO.Stores
         /// Bumps when a glyph store starts or finishes loading, including nested stores.
         /// Text that looked up glyphs too early compares this and rebuilds.
         /// </summary>
-        internal int LoadGeneration
-        {
-            get
-            {
-                int generation = Volatile.Read(ref loadGeneration);
-
-                foreach (var nested in nestedFontStoresSnapshot)
-                {
-                    if (nested is FontStore fonts)
-                        generation += fonts.LoadGeneration;
-                }
-
-                return generation;
-            }
-        }
+        internal int LoadGeneration => Volatile.Read(ref loadGeneration);
 
         private bool anyFontLoadPending
         {
@@ -234,108 +285,270 @@ namespace osu.Framework.IO.Stores
         /// </summary>
         private void queueLoad(IGlyphStore store)
         {
-            var previousLoadStream = childStoreLoadTasks;
-
-            // HasGlyph is false until LoadFontAsync finishes. A lookup in that window must not stick,
-            // or the character stays blank after the face is ready.
-            beginFontLoad();
-
-            childStoreLoadTasks = Task.Run(async () =>
+            lock (childStoreLoadLock)
             {
-                try
-                {
-                    if (previousLoadStream != null)
-                        await previousLoadStream.ConfigureAwait(false);
+                var previousLoadStream = childStoreLoadTasks;
 
-                    var sw = Stopwatch.StartNew();
-                    await store.LoadFontAsync().ConfigureAwait(false);
-                    Logger.Log($"Loaded font {store.FontName} ({sw.ElapsedMilliseconds} ms)", level: LogLevel.Debug);
-                }
-                catch
+                // HasGlyph is false until LoadFontAsync finishes. A lookup in that window must not stick,
+                // or the character stays blank after the face is ready.
+                int sourcePriority = Array.IndexOf(glyphStoresSnapshot, store);
+                beginFontLoad(store.FontName, store, sourcePriority);
+
+                childStoreLoadTasks = Task.Run(async () =>
                 {
-                    // Errors are logged by LoadFontAsync() but also propagated outwards.
-                    // We can gracefully continue when loading a font fails, so the exception shouldn't trigger the unobserved exception handler of GameHost and potentially crash the game.
-                }
-                finally
-                {
-                    endFontLoad();
-                }
-            });
+                    try
+                    {
+                        if (previousLoadStream != null)
+                            await previousLoadStream.ConfigureAwait(false);
+
+                        var sw = Stopwatch.StartNew();
+                        await store.LoadFontAsync().ConfigureAwait(false);
+                        Logger.Log($"Loaded font {store.FontName} ({sw.ElapsedMilliseconds} ms)", level: LogLevel.Debug);
+                    }
+                    catch
+                    {
+                        // Errors are logged by LoadFontAsync() but also propagated outwards.
+                        // We can gracefully continue when loading a font fails, so the exception shouldn't trigger the unobserved exception handler of GameHost and potentially crash the game.
+                    }
+                    finally
+                    {
+                        endFontLoad(store.FontName, store, sourcePriority);
+                    }
+                });
+            }
         }
 
         /// <summary>
         /// Drops missed lookups and publishes a new <see cref="LoadGeneration"/>.
         /// </summary>
-        private void beginFontLoad()
+        private void beginFontLoad(string fontName, IGlyphStore store, int sourcePriority)
         {
-            ClearFailedCache();
+            Interlocked.Increment(ref pendingFontLoads);
+            invalidateGlyphLookupCache(fontName, store, this, sourcePriority, sourcePriority, mayShadow: false, invalidateMisses: true);
+        }
+
+        private void endFontLoad(string fontName, IGlyphStore store, int sourcePriority)
+        {
+            Interlocked.Decrement(ref pendingFontLoads);
+            invalidateGlyphLookupCache(fontName, store, this, sourcePriority, sourcePriority, mayShadow: true, invalidateMisses: true);
+        }
+
+        private void invalidateGlyphLookupCache(string fontName, object source, FontStore sourceOwner, int sourcePriority, int lookupPriority, bool mayShadow, bool invalidateMisses)
+        {
+            Interlocked.Increment(ref loadGeneration);
 
             lock (glyphCacheLock)
             {
-                evictNullGlyphCache();
-                pendingFontLoads++;
-                loadGeneration++;
-            }
-        }
-
-        private void endFontLoad()
-        {
-            // Texture lookups that ran before the face existed are cached as null too.
-            ClearFailedCache();
-
-            lock (glyphCacheLock)
-            {
-                evictNullGlyphCache();
-                pendingFontLoads--;
-                loadGeneration++;
-            }
-        }
-
-        private void evictNullGlyphCache()
-        {
-            evictNullGlyphCacheEntries(namespacedGlyphCache);
-
-            lock (arrayGlyphCacheLock)
-                evictNullGlyphCacheEntries(arrayGlyphCache);
-
-            static void evictNullGlyphCacheEntries(ConcurrentDictionary<(string, int), ITexturedCharacterGlyph> cache)
-            {
-                foreach (var key in cache.Keys)
+                foreach (var key in namespacedGlyphCache.Keys)
                 {
-                    if (cache.TryGetValue(key, out var glyph) && glyph == null)
-                        cache.TryRemove(key, out _);
+                    if (namespacedGlyphCache.TryGetValue(key, out var cached)
+                        && shouldInvalidateGlyph(cached, key.Item1, fontName, source, sourceOwner, sourcePriority, lookupPriority, mayShadow, invalidateMisses))
+                        namespacedGlyphCache.TryRemove(key, out _);
+                }
+
+                lock (arrayGlyphCacheLock)
+                {
+                    foreach (var key in arrayGlyphCache.Keys)
+                    {
+                        if (arrayGlyphCache.TryGetValue(key, out var cached)
+                            && shouldInvalidateGlyph(cached, key.Item1, fontName, source, sourceOwner, sourcePriority, lookupPriority, mayShadow, invalidateMisses))
+                            arrayGlyphCache.TryRemove(key, out _);
+                    }
+
+                    reclaimUnusedGlyphRegions();
                 }
             }
+
+            ClearFailedCache();
+            glyphSourceChanged?.Invoke(this, source, fontName, lookupPriority, mayShadow);
+        }
+
+        private static bool shouldInvalidateGlyph(CachedGlyph cached,
+                                                  string requestedFontName,
+                                                  string changedFontName,
+                                                  object changedSource,
+                                                  FontStore sourceOwner,
+                                                  int sourcePriority,
+                                                  int lookupPriority,
+                                                  bool mayShadow,
+                                                  bool invalidateMisses)
+        {
+            if (!isAffectedGlyphLookup(changedFontName, requestedFontName))
+                return false;
+
+            if (cached.Glyph == null)
+                return invalidateMisses;
+
+            return ReferenceEquals(cached.Source, changedSource)
+                   || (ReferenceEquals(cached.SourceOwner, sourceOwner) && cached.SourcePriority == sourcePriority)
+                   || (mayShadow && ReferenceEquals(cached.SourceOwner, sourceOwner) && cached.SourcePriority > sourcePriority)
+                   || (mayShadow && cached.LookupPriority > lookupPriority);
+        }
+
+        private void removeCachedEntriesForSource(string fontName, object source, FontStore sourceOwner, int sourcePriority, int lookupPriority)
+        {
+            Interlocked.Increment(ref loadGeneration);
+
+            lock (glyphCacheLock)
+            {
+                foreach (var key in namespacedGlyphCache.Keys)
+                {
+                    if (!isAffectedGlyphLookup(fontName, key.Item1))
+                        continue;
+
+                    if (namespacedGlyphCache.TryGetValue(key, out var cached)
+                        && (ReferenceEquals(cached.Source, source)
+                            || (ReferenceEquals(cached.SourceOwner, sourceOwner) && cached.SourcePriority == sourcePriority)
+                            || cached.LookupPriority == lookupPriority))
+                        namespacedGlyphCache.TryRemove(key, out _);
+                }
+
+                lock (arrayGlyphCacheLock)
+                {
+                    foreach (var key in arrayGlyphCache.Keys)
+                    {
+                        if (!isAffectedGlyphLookup(fontName, key.Item1))
+                            continue;
+
+                        if (arrayGlyphCache.TryGetValue(key, out var cached)
+                            && (ReferenceEquals(cached.Source, source)
+                                || (ReferenceEquals(cached.SourceOwner, sourceOwner) && cached.SourcePriority == sourcePriority)
+                                || cached.LookupPriority == lookupPriority))
+                            arrayGlyphCache.TryRemove(key, out _);
+                    }
+
+                    reclaimUnusedGlyphRegions();
+                }
+            }
+
+            ClearFailedCache();
+            glyphSourceChanged?.Invoke(this, source, fontName, lookupPriority, false);
+        }
+
+        private void removeNestedFontStoreEntries(object source, int lookupPriority)
+        {
+            Interlocked.Increment(ref loadGeneration);
+
+            lock (glyphCacheLock)
+            {
+                removeNestedFontStoreEntries(namespacedGlyphCache, source, lookupPriority);
+
+                lock (arrayGlyphCacheLock)
+                {
+                    removeNestedFontStoreEntries(arrayGlyphCache, source, lookupPriority);
+                    reclaimUnusedGlyphRegions();
+                }
+            }
+
+            ClearFailedCache();
+            glyphSourceChanged?.Invoke(this, source, null, lookupPriority, false);
+        }
+
+        private static void removeNestedFontStoreEntries(ConcurrentDictionary<(string, int), CachedGlyph> cache, object source, int lookupPriority)
+        {
+            foreach (var key in cache.Keys)
+            {
+                if (!cache.TryGetValue(key, out var cached))
+                    continue;
+
+                if (ReferenceEquals(cached.Source, source)
+                    || ReferenceEquals(cached.SourceOwner, source)
+                    || cached.LookupPriority == lookupPriority)
+                    cache.TryRemove(key, out _);
+            }
+        }
+
+        private void shiftCachedLookupPriorities(int priority, int adjustment)
+        {
+            lock (glyphCacheLock)
+                shiftCachedLookupPriorities(namespacedGlyphCache, priority, adjustment);
+
+            lock (arrayGlyphCacheLock)
+                shiftCachedLookupPriorities(arrayGlyphCache, priority, adjustment);
+        }
+
+        private void shiftCachedLookupPriorities(ConcurrentDictionary<(string, int), CachedGlyph> cache, int priority, int adjustment)
+        {
+            foreach (var (key, cached) in cache)
+            {
+                bool shouldShift = adjustment > 0 ? cached.LookupPriority >= priority : cached.LookupPriority > priority;
+                int lookupPriority = shouldShift ? cached.LookupPriority + adjustment : cached.LookupPriority;
+                int sourcePriority = cached.SourcePriority;
+
+                if (ReferenceEquals(cached.SourceOwner, this)
+                    && (adjustment > 0 ? sourcePriority >= priority : sourcePriority > priority))
+                    sourcePriority += adjustment;
+
+                if (lookupPriority != cached.LookupPriority || sourcePriority != cached.SourcePriority)
+                    cache.TryUpdate(key, cached with { LookupPriority = lookupPriority, SourcePriority = sourcePriority }, cached);
+            }
+        }
+
+        private static bool isAffectedGlyphLookup(string changedFontName, string requestedFontName)
+            => changedFontName == null || changedFontName.EndsWith(requestedFontName ?? string.Empty, StringComparison.Ordinal);
+
+        private void reclaimUnusedGlyphRegions()
+        {
+            if (Volatile.Read(ref glyphTexturePoolReleased) == 0)
+                glyphTexturePool?.ReclaimUnusedRegions();
         }
 
         public override void RemoveTextureStore(IResourceStore<TextureUpload> store)
         {
+            bool removedGlyphStore = false;
+            int removedPriority = -1;
+
             if (store is IGlyphStore gs)
             {
                 lock (glyphStoreCollectionLock)
                 {
-                    if (glyphStores.Remove(gs))
+                    removedPriority = glyphStores.IndexOf(gs);
+                    removedGlyphStore = glyphStores.Remove(gs);
+
+                    if (removedGlyphStore)
                         glyphStoresSnapshot = [.. glyphStores];
                 }
-
-                EvictGlyphCache(name => name == gs.FontName);
             }
 
             base.RemoveTextureStore(store);
+
+            if (removedGlyphStore)
+            {
+                var glyphStore = (IGlyphStore)store;
+                removeCachedEntriesForSource(glyphStore.FontName, glyphStore, this, removedPriority, removedPriority);
+                shiftCachedLookupPriorities(removedPriority, -1);
+                ClearCachedTexturesForResourcePrefix($"{glyphStore.FontName}/");
+            }
         }
 
         public override void RemoveStore(ITextureStore store)
         {
-            if (store is FontStore fs)
+            bool removedNestedFontStore = false;
+            int nestedIndex = -1;
+
+            if (store is ITexturedGlyphLookupStore glyphStore)
             {
                 lock (glyphStoreCollectionLock)
                 {
-                    if (nestedFontStores.Remove(fs))
+                    nestedIndex = nestedFontStores.IndexOf(glyphStore);
+                    removedNestedFontStore = nestedFontStores.Remove(glyphStore);
+
+                    if (removedNestedFontStore)
                         nestedFontStoresSnapshot = [.. nestedFontStores];
                 }
+
+                if (store is FontStore fs)
+                    fs.glyphSourceChanged -= onNestedGlyphSourceChanged;
             }
 
             base.RemoveStore(store);
+
+            if (removedNestedFontStore)
+            {
+                int lookupPriority = glyphStoresSnapshot.Length + nestedIndex;
+                removeNestedFontStoreEntries(store, lookupPriority);
+                shiftCachedLookupPriorities(lookupPriority, -1);
+            }
         }
 
         /// <summary>
@@ -362,36 +575,106 @@ namespace osu.Framework.IO.Stores
             }
 
             lock (arrayGlyphCacheLock)
-                glyphTexturePool?.ReclaimUnusedRegions();
+                reclaimUnusedGlyphRegions();
         }
 
         public ITexturedCharacterGlyph Get(string fontName, char character) => Get(fontName, (int)character);
 
         public ITexturedCharacterGlyph Get(string fontName, int codepoint)
-            => get(fontName, codepoint, useGlyphTextureArray: false);
+            => get(fontName, codepoint, useGlyphTextureArray: false, out _, out _);
 
-        internal ITexturedCharacterGlyph GetForSpriteText(string fontName, int codepoint, bool useGlyphTextureArray)
-            => get(fontName, codepoint, useGlyphTextureArray && ensureGlyphTexturePool() != null);
+        internal virtual ITexturedCharacterGlyph GetForSpriteText(string fontName, int codepoint, bool useGlyphTextureArray)
+            => get(fontName, codepoint, useGlyphTextureArray && ensureGlyphTexturePool() != null, out _, out _);
 
-        private ITexturedCharacterGlyph get(string fontName, int codepoint, bool useGlyphTextureArray)
+        private ITexturedCharacterGlyph getForSpriteTextWithSource(string fontName, int codepoint, bool useGlyphTextureArray, out object source, out FontStore sourceOwner, out int sourcePriority)
         {
+            ITexturedCharacterGlyph glyph = GetForSpriteText(fontName, codepoint, useGlyphTextureArray);
+            var cache = useGlyphTextureArray && ensureGlyphTexturePool() != null ? arrayGlyphCache : namespacedGlyphCache;
+
+            if (glyph != null && cache.TryGetValue((fontName, codepoint), out var cached) && ReferenceEquals(glyph, cached.Glyph))
+            {
+                source = cached.Source;
+                sourceOwner = this;
+                sourcePriority = cached.LookupPriority;
+            }
+            else
+            {
+                source = this;
+                sourceOwner = this;
+                sourcePriority = 0;
+            }
+
+            return glyph;
+        }
+
+        private bool tryCacheGlyphIfCurrent((string, int) key,
+                                            ITexturedCharacterGlyph glyph,
+                                            object source,
+                                            FontStore sourceOwner,
+                                            int sourcePriority,
+                                            int lookupPriority,
+                                            int generation,
+                                            bool useGlyphTextureArray,
+                                            out ITexturedCharacterGlyph cachedGlyph)
+        {
+            if (useGlyphTextureArray)
+            {
+                lock (arrayGlyphCacheLock)
+                {
+                    if (Volatile.Read(ref loadGeneration) != generation)
+                    {
+                        cachedGlyph = null;
+                        return false;
+                    }
+
+                    cachedGlyph = (arrayGlyphCache[key] = new CachedGlyph(glyph, source, sourceOwner, sourcePriority, lookupPriority)).Glyph;
+                    return true;
+                }
+            }
+
+            lock (glyphCacheLock)
+            {
+                if (Volatile.Read(ref loadGeneration) != generation)
+                {
+                    cachedGlyph = null;
+                    return false;
+                }
+
+                cachedGlyph = (namespacedGlyphCache[key] = new CachedGlyph(glyph, source, sourceOwner, sourcePriority, lookupPriority)).Glyph;
+                return true;
+            }
+        }
+
+        private ITexturedCharacterGlyph get(string fontName, int codepoint, bool useGlyphTextureArray, out object source, out int sourcePriority)
+        {
+            retry:
             var key = (fontName, codepoint);
+            source = null;
+            sourcePriority = -1;
 
             var cache = useGlyphTextureArray ? arrayGlyphCache : namespacedGlyphCache;
 
             if (cache.TryGetValue(key, out var existing))
             {
                 // A miss recorded before the face finished loading is not a real miss.
-                if (existing != null || !anyFontLoadPending)
-                    return existing;
+                if (existing.Glyph != null || !anyFontLoadPending)
+                {
+                    source = existing.Source;
+                    sourcePriority = existing.LookupPriority;
+                    return existing.Glyph;
+                }
 
                 cache.TryRemove(key, out _);
             }
 
-            int generationAtLookup = LoadGeneration;
+            int lookupGenerationAtLookup = Volatile.Read(ref loadGeneration);
 
-            foreach (var store in glyphStoresSnapshot)
+            IGlyphStore[] currentGlyphStores = glyphStoresSnapshot;
+
+            for (int storeIndex = 0; storeIndex < currentGlyphStores.Length; storeIndex++)
             {
+                IGlyphStore store = currentGlyphStores[storeIndex];
+
                 if (store.FontName.EndsWith(fontName ?? string.Empty, StringComparison.Ordinal) && store.HasGlyph(codepoint))
                 {
                     string textureName = codepoint <= char.MaxValue && shouldUseLiteralGlyphKey((char)codepoint)
@@ -406,8 +689,15 @@ namespace osu.Framework.IO.Stores
                     {
                         lock (arrayGlyphCacheLock)
                         {
+                            if (Volatile.Read(ref loadGeneration) != lookupGenerationAtLookup)
+                                goto retry;
+
                             if (arrayGlyphCache.TryGetValue(key, out existing))
-                                return existing;
+                            {
+                                source = existing.Source;
+                                sourcePriority = existing.LookupPriority;
+                                return existing.Glyph;
+                            }
 
                             GlyphCoverageUpload coverage = (store as IGlyphCoverageSource)?.GetCoverage(codepoint);
 
@@ -416,7 +706,17 @@ namespace osu.Framework.IO.Stores
                                 using (coverage)
                                 {
                                     if (glyphTexturePool!.TryAdd(coverage, out var directGlyph))
-                                        return arrayGlyphCache[key] = new TexturedCharacterGlyph(glyphMetrics, directGlyph!, 1 / ScaleAdjust);
+                                    {
+                                        var coverageGlyph = new TexturedCharacterGlyph(glyphMetrics, directGlyph!, 1 / ScaleAdjust);
+
+                                        if (Volatile.Read(ref loadGeneration) != lookupGenerationAtLookup)
+                                            goto retry;
+
+                                        arrayGlyphCache[key] = new CachedGlyph(coverageGlyph, store, this, storeIndex, storeIndex);
+                                        source = store;
+                                        sourcePriority = storeIndex;
+                                        return coverageGlyph;
+                                    }
                                 }
 
                                 goto legacy;
@@ -433,8 +733,21 @@ namespace osu.Framework.IO.Stores
                                     goto legacy;
 
                                 if (glyphTexturePool!.TryAdd(upload, out var arrayGlyph))
-                                    return arrayGlyphCache[key] = new TexturedCharacterGlyph(glyphMetrics, arrayGlyph!, 1 / ScaleAdjust);
+                                {
+                                    var uploadGlyph = new TexturedCharacterGlyph(glyphMetrics, arrayGlyph!, 1 / ScaleAdjust);
+
+                                    if (Volatile.Read(ref loadGeneration) != lookupGenerationAtLookup)
+                                        goto retry;
+
+                                    arrayGlyphCache[key] = new CachedGlyph(uploadGlyph, store, this, storeIndex, storeIndex);
+                                    source = store;
+                                    sourcePriority = storeIndex;
+                                    return uploadGlyph;
+                                }
                             }
+
+                            if (Volatile.Read(ref loadGeneration) != lookupGenerationAtLookup)
+                                goto retry;
                         }
                     }
 
@@ -443,28 +756,121 @@ namespace osu.Framework.IO.Stores
                     if (texture == null)
                         continue;
 
-                    return cache[key] = new TexturedCharacterGlyph(glyphMetrics, texture, 1 / ScaleAdjust);
+                    var legacyGlyph = new TexturedCharacterGlyph(glyphMetrics, texture, 1 / ScaleAdjust);
+
+                    if (tryCacheGlyphIfCurrent(key, legacyGlyph, store, this, storeIndex, storeIndex, lookupGenerationAtLookup, useGlyphTextureArray, out var cachedGlyph))
+                    {
+                        source = store;
+                        sourcePriority = storeIndex;
+                        return cachedGlyph;
+                    }
+
+                    if (!isCurrentGlyphStoreWinner(store, storeIndex, fontName, codepoint))
+                        goto retry;
+
+                    lookupGenerationAtLookup = Volatile.Read(ref loadGeneration);
+
+                    if (tryCacheGlyphIfCurrent(key, legacyGlyph, store, this, storeIndex, storeIndex, lookupGenerationAtLookup, useGlyphTextureArray, out cachedGlyph))
+                        return cachedGlyph;
+
+                    if (!isCurrentGlyphStoreWinner(store, storeIndex, fontName, codepoint))
+                        goto retry;
+
+                    source = store;
+                    sourcePriority = storeIndex;
+                    return legacyGlyph;
                 }
             }
 
-            foreach (var store in nestedFontStoresSnapshot)
+            ITexturedGlyphLookupStore[] currentNestedStores = nestedFontStoresSnapshot;
+            int nestedLookupPriority = currentGlyphStores.Length;
+
+            for (int nestedIndex = 0; nestedIndex < currentNestedStores.Length; nestedIndex++)
             {
-                var glyph = store is FontStore fontStore
-                    ? fontStore.GetForSpriteText(fontName, codepoint, useGlyphTextureArray)
-                    : store.Get(fontName, codepoint);
-                if (glyph != null)
-                    return cache[key] = glyph;
+                ITexturedGlyphLookupStore store = currentNestedStores[nestedIndex];
+                int lookupPriority = nestedLookupPriority + nestedIndex;
+                object nestedSource;
+                FontStore nestedSourceOwner;
+                int nestedSourcePriority;
+
+                ITexturedCharacterGlyph nestedGlyph;
+
+                if (store is FontStore fontStore)
+                {
+                    nestedGlyph = fontStore.getForSpriteTextWithSource(fontName, codepoint, useGlyphTextureArray, out nestedSource, out nestedSourceOwner, out nestedSourcePriority);
+                }
+                else
+                {
+                    nestedGlyph = store.Get(fontName, codepoint);
+                    nestedSource = store;
+                    nestedSourceOwner = this;
+                    nestedSourcePriority = lookupPriority;
+                }
+
+                if (nestedGlyph != null)
+                {
+                    if (tryCacheGlyphIfCurrent(key, nestedGlyph, nestedSource, nestedSourceOwner, nestedSourcePriority, lookupPriority, lookupGenerationAtLookup, useGlyphTextureArray,
+                            out var cachedGlyph))
+                    {
+                        source = nestedSource;
+                        sourcePriority = lookupPriority;
+                        return cachedGlyph;
+                    }
+
+                    if (Volatile.Read(ref loadGeneration) != lookupGenerationAtLookup)
+                        goto retry;
+
+                    source = nestedSource;
+                    sourcePriority = lookupPriority;
+                    return nestedGlyph;
+                }
+            }
+
+            if (useGlyphTextureArray)
+            {
+                lock (arrayGlyphCacheLock)
+                {
+                    // A face may have become readable while this lookup was walking the stores.
+                    if (Volatile.Read(ref loadGeneration) != lookupGenerationAtLookup)
+                        goto retry;
+
+                    if (anyFontLoadPending)
+                        return null;
+
+                    arrayGlyphCache[key] = new CachedGlyph(null, null, null, -1, -1);
+                    return null;
+                }
             }
 
             lock (glyphCacheLock)
             {
-                // The face may have become readable while this lookup was walking stores.
-                // Leave the miss uncached so the next lookup can see it.
-                if (anyFontLoadPending || LoadGeneration != generationAtLookup)
+                if (Volatile.Read(ref loadGeneration) != lookupGenerationAtLookup)
+                    goto retry;
+
+                if (anyFontLoadPending)
                     return null;
 
-                return cache[key] = null;
+                namespacedGlyphCache[key] = new CachedGlyph(null, null, null, -1, -1);
+                return null;
             }
+        }
+
+        private bool isCurrentGlyphStoreWinner(IGlyphStore source, int sourcePriority, string requestedFontName, int codepoint)
+        {
+            IGlyphStore[] currentGlyphStores = glyphStoresSnapshot;
+
+            if (sourcePriority >= currentGlyphStores.Length || !ReferenceEquals(currentGlyphStores[sourcePriority], source))
+                return false;
+
+            for (int i = 0; i < sourcePriority; i++)
+            {
+                IGlyphStore earlierStore = currentGlyphStores[i];
+
+                if (earlierStore.FontName.EndsWith(requestedFontName ?? string.Empty, StringComparison.Ordinal) && earlierStore.HasGlyph(codepoint))
+                    return false;
+            }
+
+            return true;
         }
 
         public Task<ITexturedCharacterGlyph> GetAsync(string fontName, char character) => Task.Run(() => Get(fontName, character));
@@ -523,6 +929,17 @@ namespace osu.Framework.IO.Stores
 
         protected override void Dispose(bool disposing)
         {
+            if (disposing)
+            {
+                disposeSystemFontRegistrations();
+
+                foreach (var nested in nestedFontStoresSnapshot)
+                {
+                    if (nested is FontStore fontStore)
+                        fontStore.glyphSourceChanged -= onNestedGlyphSourceChanged;
+                }
+            }
+
             try
             {
                 base.Dispose(disposing);
