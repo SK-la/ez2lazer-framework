@@ -99,5 +99,7 @@ namespace osu.Framework.Graphics.Veldrid
         /// </summary>
         /// <param name="texture">The texture.</param>
         void GenerateMipmaps(VeldridTexture texture);
+
+        void GenerateMipmaps(Texture texture);
     }
 }

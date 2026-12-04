@@ -16,9 +16,14 @@ namespace osu.Framework.Graphics.Veldrid.Textures
 {
     internal sealed class VeldridGlyphTextureArray : IVeldridTexture
     {
+        private const int maximum_mip_level_count = IRenderer.MAX_MIPMAP_LEVELS + 1;
+
         private readonly IVeldridRenderer renderer;
         private readonly uint layerCount;
         private readonly TextureFilteringMode filteringMode;
+        private readonly bool generateMipmaps;
+        private readonly uint mipLevelCount;
+        private readonly long byteSize;
         private readonly Queue<LayerUpload> uploads = new Queue<LayerUpload>();
         private readonly VeldridTextureResources?[] resourcesArray = new VeldridTextureResources?[1];
         private NativeMemoryTracker.NativeMemoryLease? memoryLease;
@@ -46,7 +51,20 @@ namespace osu.Framework.Graphics.Veldrid.Textures
 
         public int Height { get; set; }
 
-        public int? MipLevel { get; set; }
+        private int? mipLevel;
+
+        public int? MipLevel
+        {
+            get => mipLevel;
+            set
+            {
+                if (mipLevel == value)
+                    return;
+
+                mipLevel = value;
+                resources?.Sampler = createSampler();
+            }
+        }
 
         public bool Available { get; private set; } = true;
 
@@ -63,7 +81,12 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             }
         }
 
-        public VeldridGlyphTextureArray(IVeldridRenderer renderer, int width, int height, uint layers, TextureFilteringMode filteringMode = TextureFilteringMode.Linear)
+        public VeldridGlyphTextureArray(IVeldridRenderer renderer,
+                                        int width,
+                                        int height,
+                                        uint layers,
+                                        TextureFilteringMode filteringMode = TextureFilteringMode.Linear,
+                                        bool generateMipmaps = false)
         {
             if (width <= 0 || width > renderer.MaxTextureSize)
                 throw new ArgumentOutOfRangeException(nameof(width));
@@ -76,6 +99,9 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             this.renderer = renderer;
             layerCount = layers;
             this.filteringMode = filteringMode;
+            this.generateMipmaps = generateMipmaps;
+            mipLevelCount = generateMipmaps ? calculateMipLevelCount(width, height) : 1;
+            byteSize = calculateByteSize(width, height, layers, mipLevelCount);
             Width = width;
             Height = height;
         }
@@ -122,8 +148,13 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                 uploaded = true;
             }
 
-            if (!BypassTextureUploadQueueing && !UploadComplete)
+            bool uploadComplete = UploadComplete;
+
+            if (!BypassTextureUploadQueueing && !uploadComplete)
                 renderer.EnqueueTextureUpload(this);
+
+            if (uploaded && uploadComplete && generateMipmaps)
+                renderer.GenerateMipmaps(resources!.Texture);
 
             return uploaded;
         }
@@ -149,22 +180,28 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                 return;
 
             ThreadSafety.EnsureDrawThread();
-            var description = TextureDescription.Texture2D((uint)Width, (uint)Height, 1, layerCount, PixelFormat.R8UNorm, TextureUsage.Sampled);
+            TextureUsage usage = TextureUsage.Sampled;
+
+            if (generateMipmaps)
+                usage |= TextureUsage.GenerateMipmaps;
+
+            var description = TextureDescription.Texture2D((uint)Width, (uint)Height, mipLevelCount, layerCount, PixelFormat.R8UNorm, usage);
             Texture texture = renderer.Factory.CreateTexture(ref description);
-            Sampler sampler = renderer.Factory.CreateSampler(new SamplerDescription
+            resources = new VeldridTextureResources(renderer, texture, createSampler());
+            memoryLease = NativeMemoryTracker.AddMemory(this, byteSize);
+        }
+
+        private Sampler createSampler()
+            => renderer.Factory.CreateSampler(new SamplerDescription
             {
                 AddressModeU = SamplerAddressMode.Clamp,
                 AddressModeV = SamplerAddressMode.Clamp,
                 AddressModeW = SamplerAddressMode.Clamp,
                 Filter = filteringMode.ToSamplerFilter(),
-                MinimumLod = 0,
-                MaximumLod = 0,
+                MinimumLod = (uint)(MipLevel ?? 0),
+                MaximumLod = (uint)(MipLevel ?? (int)mipLevelCount - 1),
                 MaximumAnisotropy = 0,
             });
-
-            resources = new VeldridTextureResources(renderer, texture, sampler);
-            memoryLease = NativeMemoryTracker.AddMemory(this, (long)Width * Height * layerCount);
-        }
 
         public IReadOnlyList<VeldridTextureResources> GetResourceList()
         {
@@ -174,7 +211,31 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             return resourcesArray!;
         }
 
-        public int GetByteSize() => checked((int)((long)Width * Height * layerCount));
+        public int GetByteSize() => checked((int)byteSize);
+
+        private static uint calculateMipLevelCount(int width, int height)
+        {
+            uint levelCount = 1;
+            int largestDimension = Math.Max(width, height);
+
+            while (levelCount < maximum_mip_level_count && largestDimension > 1)
+            {
+                levelCount++;
+                largestDimension >>= 1;
+            }
+
+            return levelCount;
+        }
+
+        private static long calculateByteSize(int width, int height, uint layers, uint mipLevels)
+        {
+            long size = 0;
+
+            for (uint level = 0; level < mipLevels; level++)
+                size += (long)Math.Max(1, width >> (int)level) * Math.Max(1, height >> (int)level) * layers;
+
+            return size;
+        }
 
         public void FlushUploads()
         {

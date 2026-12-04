@@ -115,14 +115,26 @@ namespace osu.Framework.IO.Stores
 
         private GlyphRenderingMode currentGlyphRenderingMode => glyphRenderingMode?.Value ?? GlyphRenderingMode.Automatic;
 
-        internal void EnableGlyphTextureArrayForVisualTest()
+        internal void EnableGlyphTextureArrayForVisualTest(bool generateMipmaps = false)
         {
             lock (arrayGlyphCacheLock)
             {
                 glyphTextureArrayForcedForVisualTest = true;
 
                 if (glyphTexturePool == null)
-                    glyphTexturePool = GlyphTexturePool.CreateForVisualTest(glyphRenderer);
+                {
+                    var pool = GlyphTexturePool.CreateForVisualTest(glyphRenderer, generateMipmaps);
+
+                    if (pool != null && pool.UsesMipmaps != generateMipmaps)
+                    {
+                        pool.Dispose();
+                        throw new InvalidOperationException("The renderer's glyph texture array was already created with a different mipmap mode.");
+                    }
+
+                    glyphTexturePool = pool;
+                }
+                else if (glyphTexturePool.UsesMipmaps != generateMipmaps)
+                    throw new InvalidOperationException("The renderer's glyph texture array was already created with a different mipmap mode.");
             }
         }
 

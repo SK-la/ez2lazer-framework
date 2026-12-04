@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -16,6 +17,7 @@ using osu.Framework.Graphics.Shaders;
 using osu.Framework.Graphics.Sprites;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Graphics.Veldrid;
+using osu.Framework.Graphics.Veldrid.Textures;
 using osu.Framework.IO.Stores;
 using osu.Framework.Text;
 using osuTK;
@@ -129,7 +131,57 @@ namespace osu.Framework.Tests.Graphics
         }
 
         [Test]
-        public void TestOutlineAsciiGlyphLayoutAndGpuCoverage()
+        public void TestR8TextureArrayMipGenerationDoesNotBleedAcrossPaddedGlyphs()
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+
+            var renderer = new VeldridRenderer();
+            VeldridGlyphTextureArray? isolatedGlyphArray = null;
+            VeldridGlyphTextureArray? adjacentGlyphArray = null;
+
+            try
+            {
+                if (!tryInitialiseRenderer(renderer))
+                    return;
+
+                const int page_size = 128;
+                const int glyph_padding = 12;
+                const int glyph_size = 9;
+                int tileSize = glyph_size + glyph_padding * 2;
+                byte[] zeroedPage = new byte[page_size * page_size];
+                byte[] glyphCoverage = new byte[glyph_size * glyph_size];
+                Array.Fill(glyphCoverage, byte.MaxValue);
+
+                isolatedGlyphArray = createGlyphArray(renderer, page_size, zeroedPage, glyphCoverage, tileSize, glyph_size, glyph_padding, addAdjacentGlyph: false);
+                adjacentGlyphArray = createGlyphArray(renderer, page_size, zeroedPage, glyphCoverage, tileSize, glyph_size, glyph_padding, addAdjacentGlyph: true);
+
+                for (int mipLevel = 0; mipLevel <= IRenderer.MAX_MIPMAP_LEVELS; mipLevel++)
+                {
+                    int mipSize = Math.Max(1, page_size >> mipLevel);
+                    int comparisonSize = (tileSize + (1 << mipLevel) - 1) >> mipLevel;
+                    byte[] isolated = readMipRegion(renderer, isolatedGlyphArray, mipLevel, mipSize, comparisonSize);
+                    byte[] adjacent = readMipRegion(renderer, adjacentGlyphArray, mipLevel, mipSize, comparisonSize);
+
+                    Assert.That(adjacent, Is.EqualTo(isolated),
+                        $"The neighboring padded glyph affected the first glyph's page region at mip level {mipLevel}.");
+                }
+            }
+            finally
+            {
+                adjacentGlyphArray?.Dispose();
+                isolatedGlyphArray?.Dispose();
+
+                if (renderer.IsInitialised)
+                    renderer.DisposeOffline();
+
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
+        }
+
+        [TestCase(false, TestName = "TestOutlineAsciiGlyphLayoutAndGpuCoverageWithoutMipmaps")]
+        [TestCase(true, TestName = "TestOutlineAsciiGlyphLayoutAndGpuCoverageWithMipmaps")]
+        public void TestOutlineAsciiGlyphLayoutAndGpuCoverage(bool generateMipmaps)
         {
             bool wasDrawThread = ThreadSafety.IsDrawThread;
             ThreadSafety.IsDrawThread = true;
@@ -151,7 +203,7 @@ namespace osu.Framework.Tests.Graphics
                 outlineFont = new OutlineFont(resources, "Fonts/Roboto/Roboto") { Resolution = 100 };
                 glyphStore = new OutlineGlyphStore(outlineFont, "Roboto-Regular", "Roboto-Regular");
                 fontStore = new FontStore(renderer, useAtlas: true);
-                fontStore.EnableGlyphTextureArrayForVisualTest();
+                fontStore.EnableGlyphTextureArrayForVisualTest(generateMipmaps);
                 fontStore.AddTextureSource(glyphStore);
                 glyphStore.LoadFontAsync().GetAwaiter().GetResult();
 
@@ -202,6 +254,7 @@ namespace osu.Framework.Tests.Graphics
 
                 var mismatches = new List<string>();
                 long differingPixels = 0;
+                long absoluteAlphaDelta = 0;
 
                 for (int i = 0; i < legacyBuilder.Characters.Count; i++)
                 {
@@ -235,6 +288,7 @@ namespace osu.Framework.Tests.Graphics
                             alphaDifference += Math.Abs(legacyPixel.A - arrayPixel.A);
                             legacyAlpha += legacyPixel.A;
                             arrayAlpha += arrayPixel.A;
+                            absoluteAlphaDelta += Math.Abs(legacyPixel.A - arrayPixel.A);
 
                             if (pixelDifference > 0)
                                 differingPixels++;
@@ -251,9 +305,9 @@ namespace osu.Framework.Tests.Graphics
                 }
 
                 TestContext.WriteLine(FormattableString.Invariant(
-                    $"ASCII glyph-path diagnostic: codepoints={legacyBuilder.Characters.Count}, layout=identical, mismatched-glyphs={mismatches.Count}, differing-pixels={differingPixels}."));
+                    $"ASCII default-sampler diagnostic (array-mipmaps={generateMipmaps}): codepoints={legacyBuilder.Characters.Count}, layout=identical, mismatched-glyphs={mismatches.Count}, differing-pixels={differingPixels}, absolute-alpha-delta={absoluteAlphaDelta}."));
 
-                foreach (string mismatch in mismatches)
+                foreach (string mismatch in mismatches.Take(12))
                     TestContext.WriteLine(mismatch);
 
                 TextBuilderGlyph isolatedLegacyA = legacyBuilder.Characters['a' - first_codepoint];
@@ -263,28 +317,45 @@ namespace osu.Framework.Tests.Graphics
                 foreach (TextBuilderGlyph glyph in legacyBuilder.Characters)
                     Assert.That(glyph.Glyph.Texture.HasSameNativeTexture(legacyAtlas), Is.True);
 
-                int? originalMipLevel = legacyAtlas.MipLevel;
+                Texture arrayAtlas = isolatedArrayA.Glyph.Texture;
+
+                foreach (TextBuilderGlyph glyph in arrayBuilder.Characters)
+                    Assert.That(glyph.Glyph.Texture.HasSameNativeTexture(arrayAtlas), Is.True);
+
+                int? originalLegacyMipLevel = legacyAtlas.MipLevel;
+                int? originalArrayMipLevel = arrayAtlas.MipLevel;
 
                 try
                 {
-                    for (int mipLevel = 0; mipLevel <= IRenderer.MAX_MIPMAP_LEVELS; mipLevel++)
+                    int maximumMipLevel = generateMipmaps ? IRenderer.MAX_MIPMAP_LEVELS : 0;
+
+                    for (int mipLevel = 0; mipLevel <= maximumMipLevel; mipLevel++)
                     {
                         legacyAtlas.MipLevel = mipLevel;
+                        arrayAtlas.MipLevel = mipLevel;
                         drawComparisonFrame(renderer, target, shaders, legacyBuilder, arrayBuilder);
                         renderer.WaitUntilIdle();
 
                         using RgbaImage? mipImage = renderer.ExtractFrameBufferData(target);
                         Assert.That(mipImage, Is.Not.Null);
 
-                        long mipDifferingPixels = countDifferingGlyphPixels(mipImage!, legacyBuilder, out List<string> mipMismatches);
-                        string mismatchSummary = mipLevel == 0 ? $"; pixels={string.Join(", ", mipMismatches)}" : string.Empty;
-                        TestContext.WriteLine(
-                            $"Mip/LOD isolation: default atlas sampler differing pixels={differingPixels}, forced atlas LOD{mipLevel} differing pixels={mipDifferingPixels}{mismatchSummary}.");
+                        GlyphPixelComparison comparison = compareGlyphPixels(mipImage!, legacyBuilder);
+                        TestContext.WriteLine(FormattableString.Invariant(
+                            $"Forced LOD{mipLevel} on both paths: mismatched glyphs={comparison.MismatchedGlyphs}, differing pixels={comparison.DifferingPixels}, absolute alpha delta={comparison.AbsoluteAlphaDelta}."));
+
+                        if (mipLevel == 0)
+                        {
+                            Assert.That(comparison.DifferingPixels, Is.LessThanOrEqualTo(16),
+                                "Fixed LOD0 should preserve the underlying R8 coverage against the RGBA atlas within minor backend rounding.");
+                            Assert.That(differingPixels, Is.GreaterThan(comparison.DifferingPixels),
+                                "Default sampler selection should not produce a closer match than fixed LOD0 for the same coverage.");
+                        }
                     }
                 }
                 finally
                 {
-                    legacyAtlas.MipLevel = originalMipLevel;
+                    legacyAtlas.MipLevel = originalLegacyMipLevel;
+                    arrayAtlas.MipLevel = originalArrayMipLevel;
                 }
 
                 drawSingleGlyphFrame(renderer, target, shaders, isolatedLegacyA, isolatedArrayA);
@@ -331,6 +402,89 @@ namespace osu.Framework.Tests.Graphics
             return new string(characters);
         }
 
+        private static VeldridGlyphTextureArray createGlyphArray(
+            VeldridRenderer renderer,
+            int pageSize,
+            byte[] zeroedPage,
+            byte[] glyphCoverage,
+            int tileSize,
+            int glyphSize,
+            int glyphPadding,
+            bool addAdjacentGlyph)
+        {
+            int secondTileX = tileSize;
+            var array = new VeldridGlyphTextureArray(renderer, pageSize, pageSize, 1, generateMipmaps: true)
+            {
+                BypassTextureUploadQueueing = true
+            };
+
+            array.SetLayerData(0, zeroedPage);
+            array.SetRegionData(0, 0, 0, tileSize, tileSize, createPaddedTile(glyphCoverage, glyphSize, glyphPadding));
+
+            if (addAdjacentGlyph)
+                array.SetRegionData(0, secondTileX, 0, tileSize, tileSize, createPaddedTile(glyphCoverage, glyphSize, glyphPadding));
+
+            renderer.BeginFrame(new Vector2(target_width, target_height));
+            array.Upload();
+            renderer.FinishFrame();
+            renderer.WaitUntilIdle();
+
+            return array;
+        }
+
+        private static byte[] createPaddedTile(byte[] glyphCoverage, int glyphSize, int glyphPadding)
+        {
+            int tileSize = glyphSize + glyphPadding * 2;
+            byte[] tile = new byte[tileSize * tileSize];
+
+            for (int row = 0; row < glyphSize; row++)
+                glyphCoverage.AsSpan(row * glyphSize, glyphSize).CopyTo(tile.AsSpan((row + glyphPadding) * tileSize + glyphPadding, glyphSize));
+
+            return tile;
+        }
+
+        private static byte[] readMipRegion(VeldridRenderer renderer, VeldridGlyphTextureArray array, int mipLevel, int mipSize, int regionSize)
+        {
+            Veldrid.Texture texture = array.GetResourceList()[0].Texture;
+            var stagingDescription = Veldrid.TextureDescription.Texture2D(
+                (uint)mipSize,
+                (uint)mipSize,
+                1,
+                1,
+                Veldrid.PixelFormat.R8UNorm,
+                Veldrid.TextureUsage.Staging);
+
+            using var staging = renderer.Factory.CreateTexture(ref stagingDescription);
+            using var commands = renderer.Factory.CreateCommandList();
+
+            commands.Begin();
+            commands.CopyTexture(texture, 0, 0, 0, (uint)mipLevel, 0,
+                staging, 0, 0, 0, 0, 0, (uint)mipSize, (uint)mipSize, 1, 1);
+            commands.End();
+            renderer.Device.SubmitCommands(commands);
+            renderer.WaitUntilIdle();
+
+            Veldrid.MappedResource mapped = renderer.Device.Map(staging, Veldrid.MapMode.Read);
+
+            try
+            {
+                byte[] result = new byte[regionSize * regionSize];
+                byte[] row = new byte[mipSize];
+
+                for (int y = 0; y < regionSize; y++)
+                {
+                    Marshal.Copy(mapped.Data + y * (int)mapped.RowPitch, row, 0, mipSize);
+                    row.AsSpan(0, regionSize).CopyTo(result.AsSpan(y * regionSize, regionSize));
+                }
+
+                return result;
+            }
+            finally
+            {
+                renderer.Device.Unmap(staging);
+            }
+        }
+
         private static (int Column, int Row) getCell(int index)
             => (index % column_count, index / column_count);
 
@@ -353,10 +507,11 @@ namespace osu.Framework.Tests.Graphics
             return incompleteUploads;
         }
 
-        private static long countDifferingGlyphPixels(RgbaImage image, TextBuilder builder, out List<string> mismatchSummary)
+        private static GlyphPixelComparison compareGlyphPixels(RgbaImage image, TextBuilder builder)
         {
             long differingPixels = 0;
-            mismatchSummary = [];
+            long absoluteAlphaDelta = 0;
+            int mismatchedGlyphs = 0;
 
             for (int i = 0; i < builder.Characters.Count; i++)
             {
@@ -364,6 +519,7 @@ namespace osu.Framework.Tests.Graphics
                 if (glyph.Width <= 0 || glyph.Height <= 0)
                     continue;
 
+                long glyphDifferingPixels = 0;
                 (int column, int row) = getCell(i);
                 int left = column * cell_width + 8;
                 int top = row * cell_height + 8;
@@ -382,14 +538,21 @@ namespace osu.Framework.Tests.Graphics
                         if (first.R != second.R || first.G != second.G || first.B != second.B || first.A != second.A)
                         {
                             differingPixels++;
-                            mismatchSummary.Add($"U+{glyph.Codepoint:X4}@({x},{y}) alpha {first.A}/{second.A}");
+                            glyphDifferingPixels++;
                         }
+
+                        absoluteAlphaDelta += Math.Abs(first.A - second.A);
                     }
                 }
+
+                if (glyphDifferingPixels > 0)
+                    mismatchedGlyphs++;
             }
 
-            return differingPixels;
+            return new GlyphPixelComparison(mismatchedGlyphs, differingPixels, absoluteAlphaDelta);
         }
+
+        private readonly record struct GlyphPixelComparison(int MismatchedGlyphs, long DifferingPixels, long AbsoluteAlphaDelta);
 
         private static void drawComparisonFrame(VeldridRenderer renderer,
                                                 IFrameBuffer target,

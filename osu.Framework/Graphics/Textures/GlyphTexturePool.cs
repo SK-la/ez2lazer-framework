@@ -18,7 +18,8 @@ namespace osu.Framework.Graphics.Textures
     {
         private const int default_page_size = 2048;
         private const int default_page_count = 8;
-        private const int glyph_padding = 4;
+        private const int glyph_padding_without_mipmaps = 4;
+        private const int glyph_padding_with_mipmaps = 12;
         private const int reclamation_retry_interval = 128;
 
         private static readonly bool env_allows_glyph_array = Environment.GetEnvironmentVariable("EZ2LAZER_GLYPH_TEXTURE_ARRAY") != "0";
@@ -29,6 +30,7 @@ namespace osu.Framework.Graphics.Textures
         private readonly VeldridGlyphTextureArray nativeTexture;
         private readonly int pageSize;
         private readonly int pageCount;
+        private readonly int glyphPadding;
         private readonly List<GlyphAllocation> allocations = new List<GlyphAllocation>();
         private readonly List<FreeRegion> freeRegions = new List<FreeRegion>();
 
@@ -49,6 +51,8 @@ namespace osu.Framework.Graphics.Textures
 
         public int GlyphCount => Volatile.Read(ref glyphCount);
 
+        internal bool UsesMipmaps { get; }
+
         public static bool IsEnabled(IRenderer renderer)
             => env_allows_glyph_array && supportsTextureArrays(renderer);
 
@@ -56,11 +60,11 @@ namespace osu.Framework.Graphics.Textures
             => supportsTextureArrays(renderer);
 
         public static GlyphTexturePool? Create(IRenderer renderer)
-            => create(renderer, forceEnable: false);
+            => create(renderer, forceEnable: false, generateMipmaps: false);
 
-        internal static GlyphTexturePool? CreateForVisualTest(IRenderer renderer)
+        internal static GlyphTexturePool? CreateForVisualTest(IRenderer renderer, bool generateMipmaps = false)
             => supportsTextureArrays(renderer)
-                ? create(renderer, forceEnable: true)
+                ? create(renderer, forceEnable: true, generateMipmaps)
                 : null;
 
         private static bool supportsTextureArrays(IRenderer renderer)
@@ -71,7 +75,7 @@ namespace osu.Framework.Graphics.Textures
             return veldridRenderer.SurfaceType == Platform.GraphicsSurfaceType.Direct3D11;
         }
 
-        private static GlyphTexturePool? create(IRenderer renderer, bool forceEnable)
+        private static GlyphTexturePool? create(IRenderer renderer, bool forceEnable, bool generateMipmaps)
         {
             if ((!forceEnable && !IsEnabled(renderer)) || renderer is not IVeldridRenderer veldridRenderer)
                 return null;
@@ -84,7 +88,7 @@ namespace osu.Framework.Graphics.Textures
                     return existing;
                 }
 
-                var created = new GlyphTexturePool(veldridRenderer)
+                var created = new GlyphTexturePool(veldridRenderer, generateMipmaps: generateMipmaps)
                 {
                     referenceCount = 1
                 };
@@ -93,20 +97,25 @@ namespace osu.Framework.Graphics.Textures
             }
         }
 
-        private GlyphTexturePool(IVeldridRenderer renderer, int pageSize = default_page_size, int pageCount = default_page_count)
+        private GlyphTexturePool(IVeldridRenderer renderer,
+                                 int pageSize = default_page_size,
+                                 int pageCount = default_page_count,
+                                 bool generateMipmaps = false)
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageCount);
 
             this.pageSize = pageSize;
             this.pageCount = pageCount;
-            nativeTexture = new VeldridGlyphTextureArray(renderer, pageSize, pageSize, (uint)pageCount);
+            UsesMipmaps = generateMipmaps;
+            glyphPadding = generateMipmaps ? glyph_padding_with_mipmaps : glyph_padding_without_mipmaps;
+            nativeTexture = new VeldridGlyphTextureArray(renderer, pageSize, pageSize, (uint)pageCount, generateMipmaps: generateMipmaps);
             Texture = new Texture(nativeTexture, WrapMode.None, WrapMode.None);
             Texture.ScaleAdjust = 1;
         }
 
-        internal static GlyphTexturePool CreateForTesting(IVeldridRenderer renderer, int pageSize, int pageCount)
-            => new GlyphTexturePool(renderer, pageSize, pageCount) { referenceCount = 1 };
+        internal static GlyphTexturePool CreateForTesting(IVeldridRenderer renderer, int pageSize, int pageCount, bool generateMipmaps = false)
+            => new GlyphTexturePool(renderer, pageSize, pageCount, generateMipmaps) { referenceCount = 1 };
 
         public bool TryAdd(TextureUpload upload, out GlyphAtlasRegion? glyph)
         {
@@ -117,22 +126,22 @@ namespace osu.Framework.Graphics.Textures
                 if (!tryAllocateGlyph(upload.Width, upload.Height, out int x, out int y, out int layer))
                     return false;
 
-                int uploadWidth = upload.Width + glyph_padding * 2;
-                int uploadHeight = upload.Height + glyph_padding * 2;
+                int uploadWidth = upload.Width + glyphPadding * 2;
+                int uploadHeight = upload.Height + glyphPadding * 2;
                 byte[] coverage = new byte[checked(uploadWidth * uploadHeight)];
                 ReadOnlySpan<Rgba32> pixels = upload.Data;
 
                 for (int row = 0; row < upload.Height; row++)
                 {
                     int sourceRow = row * upload.Width;
-                    int targetRow = (row + glyph_padding) * uploadWidth + glyph_padding;
+                    int targetRow = (row + glyphPadding) * uploadWidth + glyphPadding;
 
                     for (int column = 0; column < upload.Width; column++)
                         coverage[targetRow + column] = pixels[sourceRow + column].A;
                 }
 
                 nativeTexture.SetRegionDataOwned((uint)layer, x, y, uploadWidth, uploadHeight, coverage);
-                glyph = new GlyphAtlasRegion(Texture, new RectangleI(x + glyph_padding, y + glyph_padding, upload.Width, upload.Height), layer);
+                glyph = new GlyphAtlasRegion(Texture, new RectangleI(x + glyphPadding, y + glyphPadding, upload.Width, upload.Height), layer);
                 allocations.Add(new GlyphAllocation(x, y, uploadWidth, uploadHeight, layer, new WeakReference<GlyphAtlasRegion>(glyph)));
                 Interlocked.Increment(ref glyphCount);
                 return true;
@@ -148,16 +157,16 @@ namespace osu.Framework.Graphics.Textures
                 if (!tryAllocateGlyph(upload.Width, upload.Height, out int x, out int y, out int layer))
                     return false;
 
-                int uploadWidth = upload.Width + glyph_padding * 2;
-                int uploadHeight = upload.Height + glyph_padding * 2;
+                int uploadWidth = upload.Width + glyphPadding * 2;
+                int uploadHeight = upload.Height + glyphPadding * 2;
                 byte[] coverage = new byte[checked(uploadWidth * uploadHeight)];
                 ReadOnlySpan<byte> pixels = upload.Data;
 
                 for (int row = 0; row < upload.Height; row++)
-                    pixels.Slice(row * upload.Width, upload.Width).CopyTo(coverage.AsSpan((row + glyph_padding) * uploadWidth + glyph_padding, upload.Width));
+                    pixels.Slice(row * upload.Width, upload.Width).CopyTo(coverage.AsSpan((row + glyphPadding) * uploadWidth + glyphPadding, upload.Width));
 
                 nativeTexture.SetRegionDataOwned((uint)layer, x, y, uploadWidth, uploadHeight, coverage);
-                glyph = new GlyphAtlasRegion(Texture, new RectangleI(x + glyph_padding, y + glyph_padding, upload.Width, upload.Height), layer);
+                glyph = new GlyphAtlasRegion(Texture, new RectangleI(x + glyphPadding, y + glyphPadding, upload.Width, upload.Height), layer);
                 allocations.Add(new GlyphAllocation(x, y, uploadWidth, uploadHeight, layer, new WeakReference<GlyphAtlasRegion>(glyph)));
                 Interlocked.Increment(ref glyphCount);
                 return true;
@@ -168,14 +177,14 @@ namespace osu.Framework.Graphics.Textures
         {
             x = y = layer = 0;
             int attempt = ++allocationAttempts;
-            bool allocated = !disposed && (tryAllocateFromFreeRegions(width + glyph_padding * 2, height + glyph_padding * 2, out x, out y, out layer)
+            bool allocated = !disposed && (tryAllocateFromFreeRegions(width + glyphPadding * 2, height + glyphPadding * 2, out x, out y, out layer)
                                            || tryAllocate(width, height, out x, out y, out layer));
 
             if (!allocated && !disposed && attempt >= nextReclamationAttempt)
             {
                 reclaimUnusedRegions();
                 nextReclamationAttempt = attempt + reclamation_retry_interval;
-                allocated = tryAllocateFromFreeRegions(width + glyph_padding * 2, height + glyph_padding * 2, out x, out y, out layer)
+                allocated = tryAllocateFromFreeRegions(width + glyphPadding * 2, height + glyphPadding * 2, out x, out y, out layer)
                             || tryAllocate(width, height, out x, out y, out layer);
             }
 
@@ -218,8 +227,8 @@ namespace osu.Framework.Graphics.Textures
 
         private bool tryAllocate(int width, int height, out int x, out int y, out int layer)
         {
-            int paddedWidth = checked(width + glyph_padding * 2);
-            int paddedHeight = checked(height + glyph_padding * 2);
+            int paddedWidth = checked(width + glyphPadding * 2);
+            int paddedHeight = checked(height + glyphPadding * 2);
 
             if (width <= 0 || height <= 0 || paddedWidth > pageSize || paddedHeight > pageSize)
             {
