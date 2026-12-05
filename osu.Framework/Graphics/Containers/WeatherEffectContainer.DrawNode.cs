@@ -87,7 +87,11 @@ namespace osu.Framework.Graphics.Containers
                     WeatherEffect.DesertHeat => Source.heatShader,
                     WeatherEffect.Underwater => Source.underwaterShader,
                     WeatherEffect.UnderwaterLightCurtain => Source.lightCurtainShader,
-                    _ => Source.rainShader,
+                    WeatherEffect.OvercastRain => Source.rainShader,
+                    WeatherEffect.RisingParticles => Source.risingParticlesShader,
+                    WeatherEffect.Fireflies => Source.firefliesShader,
+                    WeatherEffect.RainOnWater => Source.rainOnWaterShader,
+                    _ => Source.textureShader,
                 };
 
                 parameters.Time = (float)Source.AnimationTime;
@@ -98,7 +102,18 @@ namespace osu.Framework.Graphics.Containers
                 parameters.Rain = new osuTK.Vector4(Source.OvercastRain.Density, Source.OvercastRain.Wind, Source.OvercastRain.Cloudiness, 0);
                 parameters.Curtain = new osuTK.Vector4(Source.UnderwaterLightCurtain.Scale, Source.UnderwaterLightCurtain.Brightness,
                     Source.UnderwaterLightCurtain.Falloff, Source.UnderwaterLightCurtain.Sway);
+                parameters.RisingMotion = new osuTK.Vector4(Source.RisingParticles.Density, Source.RisingParticles.SwayAmplitude,
+                    Source.RisingParticles.MinSize, Source.RisingParticles.MaxSize);
+                parameters.RisingAppearance = new osuTK.Vector4(Source.RisingParticles.BreathingAmplitude, Source.RisingParticles.ColourVariation, 0, 0);
+                parameters.RisingColour = toVector4(Source.RisingParticles.BaseColour);
+                parameters.FireflyMotion = new osuTK.Vector4(Source.Fireflies.Density, Source.Fireflies.MovementRadius,
+                    Source.Fireflies.MinSize, Source.Fireflies.MaxSize);
+                parameters.FireflyAppearance = new osuTK.Vector4(Source.Fireflies.BreathingAmplitude, Source.Fireflies.ColourVariation, 0, 0);
+                parameters.FireflyColour = toVector4(Source.Fireflies.BaseColour);
+                parameters.RainOnWater = new osuTK.Vector4(Source.RainOnWater.Density, Source.RainOnWater.RippleSize, Source.RainOnWater.RefractionStrength, 0);
             }
+
+            private static osuTK.Vector4 toVector4(osuTK.Graphics.Color4 colour) => new osuTK.Vector4(colour.R, colour.G, colour.B, colour.A);
 
             protected override void DrawContents(IRenderer renderer)
             {
@@ -129,6 +144,13 @@ namespace osu.Framework.Graphics.Containers
             public UniformVector4 Water;
             public UniformVector4 Rain;
             public UniformVector4 Curtain;
+            public UniformVector4 RisingMotion;
+            public UniformVector4 RisingAppearance;
+            public UniformVector4 RisingColour;
+            public UniformVector4 FireflyMotion;
+            public UniformVector4 FireflyAppearance;
+            public UniformVector4 FireflyColour;
+            public UniformVector4 RainOnWater;
         }
     }
 }

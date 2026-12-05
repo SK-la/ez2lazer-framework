@@ -169,6 +169,9 @@ namespace osu.Framework.Graphics.Shaders
         public const string UNDERWATER = "Underwater";
         public const string OVERCAST_RAIN = "OvercastRain";
         public const string UNDERWATER_LIGHT_CURTAIN = "UnderwaterLightCurtain";
+        public const string RISING_PARTICLES = "RisingParticles";
+        public const string FIREFLIES = "Fireflies";
+        public const string RAIN_ON_WATER = "RainOnWater";
         public const string GRAYSCALE = "Grayscale";
         public const string COLORIZE = "Colorize";
         public const string VIDEO = "Video";

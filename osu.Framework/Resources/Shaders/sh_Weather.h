@@ -18,6 +18,13 @@ layout(std140, set = 0, binding = 0) uniform m_WeatherParameters
     highp vec4 w_Water;
     highp vec4 w_Rain;
     highp vec4 w_Curtain;
+    highp vec4 w_RisingMotion;
+    highp vec4 w_RisingAppearance;
+    highp vec4 w_RisingColour;
+    highp vec4 w_FireflyMotion;
+    highp vec4 w_FireflyAppearance;
+    highp vec4 w_FireflyColour;
+    highp vec4 w_RainOnWater;
 };
 
 layout(set = 1, binding = 0) uniform lowp texture2D m_Texture;
@@ -51,6 +58,19 @@ highp float weatherNoise(highp vec2 p)
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(weatherHash(cell), weatherHash(cell + vec2(1.0, 0.0)), f.x),
                mix(weatherHash(cell + vec2(0.0, 1.0)), weatherHash(cell + vec2(1.0)), f.x), f.y);
+}
+
+highp vec3 weatherRandomColour(highp vec3 baseColour, highp float seed, highp float variation)
+{
+    highp vec3 randomColour = vec3(weatherHash(vec2(seed, 1.0)),
+                                   weatherHash(vec2(seed, 2.0)),
+                                   weatherHash(vec2(seed, 3.0)));
+    return mix(baseColour, randomColour, variation);
+}
+
+highp float weatherParticleGlow(highp float distanceToCentre, highp float size)
+{
+    return exp(-distanceToCentre / max(size * 0.75, 0.5));
 }
 
 #endif

@@ -25,6 +25,9 @@ namespace osu.Framework.Graphics.Containers
         private IShader underwaterShader = null!;
         private IShader rainShader = null!;
         private IShader lightCurtainShader = null!;
+        private IShader risingParticlesShader = null!;
+        private IShader firefliesShader = null!;
+        private IShader rainOnWaterShader = null!;
 
         private WeatherEffect effect;
 
@@ -83,14 +86,14 @@ namespace osu.Framework.Graphics.Containers
         private float intensity = 1;
 
         /// <summary>
-        /// Overall strength (0–1). Zero bypasses weather completely.
+        /// Overall strength. Zero bypasses weather completely.
         /// </summary>
         public float Intensity
         {
             get => intensity;
             set
             {
-                ValidateRange(value, 0, 1);
+                ValidateFinite(value);
                 if (intensity == value)
                     return;
 
@@ -142,7 +145,7 @@ namespace osu.Framework.Graphics.Containers
             {
                 ValidateFinite(value.Amplitude);
                 ValidateFinite(value.Scale);
-                ValidateRange(value.Tint, 0, 1);
+                ValidateFinite(value.Tint);
                 desertHeat = value;
                 Invalidate(Invalidation.DrawNode);
             }
@@ -157,7 +160,7 @@ namespace osu.Framework.Graphics.Containers
             {
                 ValidateFinite(value.Scale);
                 ValidateFinite(value.Brightness);
-                ValidateRange(value.Tint, 0, 1);
+                ValidateFinite(value.Tint);
                 underwater = value;
                 Invalidate(Invalidation.DrawNode);
             }
@@ -170,9 +173,9 @@ namespace osu.Framework.Graphics.Containers
             get => overcastRain;
             set
             {
-                ValidateRange(value.Density, 0, 1);
+                ValidateUnitInterval(value.Density);
                 ValidateFinite(value.Wind);
-                ValidateRange(value.Cloudiness, 0, 1);
+                ValidateFinite(value.Cloudiness);
                 overcastRain = value;
                 Invalidate(Invalidation.DrawNode);
             }
@@ -191,8 +194,68 @@ namespace osu.Framework.Graphics.Containers
                 if (value.Falloff <= 0)
                     throw new ArgumentOutOfRangeException(nameof(value), value.Falloff, "Falloff must be positive.");
 
-                ValidateRange(value.Sway, 0, 1);
+                ValidateFinite(value.Sway);
                 underwaterLightCurtain = value;
+                Invalidate(Invalidation.DrawNode);
+            }
+        }
+
+        private RisingParticlesSettings risingParticles = RisingParticlesSettings.Default;
+
+        /// <summary>
+        /// Settings for particles that drift upward through the captured subtree.
+        /// </summary>
+        public RisingParticlesSettings RisingParticles
+        {
+            get => risingParticles;
+            set
+            {
+                ValidateUnitInterval(value.Density);
+                ValidateFinite(value.SwayAmplitude);
+                validateParticleSizes(value.MinSize, value.MaxSize);
+                ValidateFinite(value.BreathingAmplitude);
+                ValidateColour(value.BaseColour);
+                ValidateFinite(value.ColourVariation);
+                risingParticles = value;
+                Invalidate(Invalidation.DrawNode);
+            }
+        }
+
+        private FirefliesSettings fireflies = FirefliesSettings.Default;
+
+        /// <summary>
+        /// Settings for wandering, intermittently glowing fireflies.
+        /// </summary>
+        public FirefliesSettings Fireflies
+        {
+            get => fireflies;
+            set
+            {
+                ValidateUnitInterval(value.Density);
+                ValidateFinite(value.MovementRadius);
+                validateParticleSizes(value.MinSize, value.MaxSize);
+                ValidateFinite(value.BreathingAmplitude);
+                ValidateColour(value.BaseColour);
+                ValidateFinite(value.ColourVariation);
+                fireflies = value;
+                Invalidate(Invalidation.DrawNode);
+            }
+        }
+
+        private RainOnWaterSettings rainOnWater = RainOnWaterSettings.Default;
+
+        /// <summary>
+        /// Settings for expanding rain ripples and refraction over the captured water surface.
+        /// </summary>
+        public RainOnWaterSettings RainOnWater
+        {
+            get => rainOnWater;
+            set
+            {
+                ValidateUnitInterval(value.Density);
+                ValidateFinite(value.RippleSize);
+                ValidateFinite(value.RefractionStrength);
+                rainOnWater = value;
                 Invalidate(Invalidation.DrawNode);
             }
         }
@@ -219,6 +282,9 @@ namespace osu.Framework.Graphics.Containers
             underwaterShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.UNDERWATER);
             rainShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.OVERCAST_RAIN);
             lightCurtainShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.UNDERWATER_LIGHT_CURTAIN);
+            risingParticlesShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.RISING_PARTICLES);
+            firefliesShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.FIREFLIES);
+            rainOnWaterShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.RAIN_ON_WATER);
         }
 
         protected override void Update()
@@ -237,18 +303,38 @@ namespace osu.Framework.Graphics.Containers
 
         private void invalidateWeather() => Invalidate(Invalidation.DrawNode | Invalidation.Colour);
 
-        internal static void ValidateRange(float value, float min, float max)
-        {
-            ValidateFinite(value);
-
-            if (value < min || value > max)
-                throw new ArgumentOutOfRangeException(nameof(value), value, $"Expected a finite value between {min} and {max}.");
-        }
-
         internal static void ValidateFinite(float value)
         {
             if (!float.IsFinite(value))
                 throw new ArgumentOutOfRangeException(nameof(value), value, "Expected a finite value.");
+        }
+
+        /// <summary>
+        /// Spawn-threshold parameters use <c>step(hash, value)</c> in the weather shaders; outside [0, 1] the threshold is saturated.
+        /// </summary>
+        internal static void ValidateUnitInterval(float value)
+        {
+            ValidateFinite(value);
+
+            if (value < 0f || value > 1f)
+                throw new ArgumentOutOfRangeException(nameof(value), value, "Expected a finite value in the unit interval [0, 1].");
+        }
+
+        private static void validateParticleSizes(float minSize, float maxSize)
+        {
+            ValidateFinite(minSize);
+            ValidateFinite(maxSize);
+
+            if (maxSize < minSize)
+                throw new ArgumentOutOfRangeException(nameof(minSize), "MaxSize must be greater than or equal to MinSize.");
+        }
+
+        internal static void ValidateColour(Color4 colour)
+        {
+            ValidateFinite(colour.R);
+            ValidateFinite(colour.G);
+            ValidateFinite(colour.B);
+            ValidateFinite(colour.A);
         }
 
         protected override DrawNode CreateDrawNode() => new WeatherEffectDrawNode(this, sharedData);
