@@ -955,6 +955,7 @@ namespace osu.Framework.Text
 
                 int pitch = bitmap->pitch;
                 byte* baseBuffer = bitmap->buffer;
+
                 for (int y = 0; y < bitmap->rows; y++)
                 {
                     byte* rowPointer = pitch >= 0
@@ -1030,7 +1031,12 @@ namespace osu.Framework.Text
                         for (int x = 0; x < ftBitmap->width; ++x)
                         {
                             int i = x * 4;
-                            dstRow[x] = new Rgba32(srcRow[i + 2], srcRow[i + 1], srcRow[i], srcRow[i + 3]);
+                            byte alpha = srcRow[i + 3];
+                            dstRow[x] = new Rgba32(
+                                unpremultiply(srcRow[i + 2], alpha),
+                                unpremultiply(srcRow[i + 1], alpha),
+                                unpremultiply(srcRow[i], alpha),
+                                alpha);
                         }
                     }
                     else
@@ -1043,6 +1049,9 @@ namespace osu.Framework.Text
 
             return new TextureUpload(image);
         }
+
+        private static byte unpremultiply(byte component, byte alpha)
+            => alpha == 0 ? (byte)0 : (byte)Math.Min(byte.MaxValue, (component * byte.MaxValue + alpha / 2) / alpha);
 
         private static FT_LOAD combineLoadFlags(params FT_LOAD[] flags)
         {
