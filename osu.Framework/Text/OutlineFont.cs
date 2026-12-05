@@ -912,16 +912,15 @@ namespace osu.Framework.Text
         }
 
         /// <summary>
-        /// Rasterize a character asynchronously.
+        /// Rasterize a glyph asynchronously.
         /// </summary>
         /// <param name="glyphIndex">The index of the glyph.</param>
         /// <param name="variation">
         /// The parameters of the font. If null, the default parameters will be
         /// used. This parameter must be null if the font is static.
         /// </param>
-        /// <param name="cancellationToken">A cancellation token.</param>
+        /// <param name="cancellationToken"></param>
         /// <returns>The rasterized glyph suitable for rendering.</returns>
-        /// <exception cref="AggregateException">The font failed to load.</exception>
         /// <exception cref="FreeTypeException">Rasterization of the texture failed.</exception>
         public async Task<TextureUpload> RasterizeGlyphAsync(uint glyphIndex, RawFontVariation? variation, CancellationToken cancellationToken = default)
         {
@@ -945,13 +944,20 @@ namespace osu.Framework.Text
                 var bitmap = &face->glyph->bitmap;
                 int width = bitmap->width != 0 ? (int)bitmap->width : 1;
                 int height = bitmap->rows != 0 ? (int)bitmap->rows : 1;
-                byte[] coverage = new byte[checked(width * height)];
+                var coverageUpload = GlyphCoverageUpload.Rent(width, height);
+                Span<byte> coverage = coverageUpload.GetWritableData();
 
                 if (bitmap->buffer == null || bitmap->width == 0 || bitmap->rows == 0)
-                    return new GlyphCoverageUpload(width, height, coverage);
+                {
+                    coverage.Clear();
+                    return coverageUpload;
+                }
 
                 if (bitmap->pixel_mode != (byte)FT_PIXEL_MODE_GRAY && bitmap->pixel_mode != (byte)FT_PIXEL_MODE_MONO)
+                {
+                    coverageUpload.Dispose();
                     return null;
+                }
 
                 int pitch = bitmap->pitch;
                 byte* baseBuffer = bitmap->buffer;
@@ -962,7 +968,7 @@ namespace osu.Framework.Text
                         ? baseBuffer + y * pitch
                         : baseBuffer + (bitmap->rows - 1 - y) * -pitch;
                     ReadOnlySpan<byte> sourceRow = new ReadOnlySpan<byte>(rowPointer, Math.Abs(pitch));
-                    Span<byte> destinationRow = coverage.AsSpan(y * width, width);
+                    Span<byte> destinationRow = coverage.Slice(y * width, width);
 
                     if (bitmap->pixel_mode == (byte)FT_PIXEL_MODE_GRAY)
                         sourceRow[..width].CopyTo(destinationRow);
@@ -973,7 +979,7 @@ namespace osu.Framework.Text
                     }
                 }
 
-                return new GlyphCoverageUpload(width, height, coverage);
+                return coverageUpload;
             }
         }
 

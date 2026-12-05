@@ -49,7 +49,28 @@ namespace osu.Framework.Graphics.Rendering.Deferred
 
         protected override void Initialise(IGraphicsSurface graphicsSurface)
         {
-            VeldridDevice = new VeldridDevice(graphicsSurface, HostStartupDisplayOutput.Mode);
+            initialiseDevice(new VeldridDevice(graphicsSurface, HostStartupDisplayOutput.Mode));
+        }
+
+        internal void InitialiseOffline(uint width, uint height, bool depth = false)
+        {
+            initialiseDevice(new VeldridDevice(width, height, depth));
+            CompleteInitialisation();
+        }
+
+        internal void DisposeOffline()
+        {
+            VeldridDevice.WaitForGpu();
+            WaitUntilIdle();
+            glyphArrayBatch?.Dispose();
+            Graphics.DisposeAfterGpuIdle();
+            texturePool.DisposeAfterGpuIdle();
+            VeldridDevice.DisposeOffline();
+        }
+
+        private void initialiseDevice(VeldridDevice device)
+        {
+            VeldridDevice = device;
             Graphics = new GraphicsPipeline(VeldridDevice);
             texturePool = new VeldridStagingTexturePool(Graphics);
             Context = new DeferredContext(this);

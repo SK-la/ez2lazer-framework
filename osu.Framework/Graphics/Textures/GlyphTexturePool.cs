@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -16,7 +17,7 @@ namespace osu.Framework.Graphics.Textures
     internal sealed class GlyphTexturePool : IDisposable
     {
         internal const int DEFAULT_PAGE_SIZE = 2048;
-        internal const int DEFAULT_PAGE_COUNT = 8;
+        internal const int DEFAULT_PAGE_COUNT = 12;
         private const int glyph_padding = TextureAtlas.PADDING;
         private const int reclamation_retry_interval = 128;
 
@@ -215,10 +216,17 @@ namespace osu.Framework.Graphics.Textures
 
             if (!allocated && !disposed && attempt >= nextReclamationAttempt)
             {
+                int allocationCount = allocations.Count;
                 reclaimUnusedRegions();
                 nextReclamationAttempt = attempt + reclamation_retry_interval;
-                allocated = tryAllocateFromFreeRegions(width + glyph_padding * 2, height + glyph_padding * 2, out x, out y, out layer)
-                            || tryAllocate(width, height, out x, out y, out layer);
+
+                if (allocations.Count < allocationCount)
+                {
+                    int paddedWidth = width + glyph_padding * 2;
+                    int paddedHeight = height + glyph_padding * 2;
+                    allocated = tryAllocateFromFreeRegions(paddedWidth, paddedHeight, out x, out y, out layer)
+                                || tryAllocate(width, height, out x, out y, out layer);
+                }
             }
 
             if (!allocated)
@@ -437,22 +445,64 @@ namespace osu.Framework.Graphics.Textures
         private readonly record struct FreeRegion(int X, int Y, int Width, int Height, int Layer);
     }
 
-    internal sealed class GlyphCoverageUpload
+    internal sealed class GlyphCoverageUpload : IDisposable
     {
         public int Width { get; }
         public int Height { get; }
-        public ReadOnlySpan<byte> Data => coverage;
+
+        public ReadOnlySpan<byte> Data
+        {
+            get
+            {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref isDisposed) != 0, this);
+                return coverage.AsSpan(0, dataLength);
+            }
+        }
 
         private readonly byte[] coverage;
+        private readonly int dataLength;
+        private readonly bool pooled;
+        private int isDisposed;
 
         public GlyphCoverageUpload(int width, int height, byte[] coverage)
+            : this(width, height, coverage, coverage.Length, pooled: false)
         {
-            if (width <= 0 || height <= 0 || coverage.Length != checked(width * height))
+        }
+
+        private GlyphCoverageUpload(int width, int height, byte[] coverage, int dataLength, bool pooled)
+        {
+            if (width <= 0 || height <= 0 || dataLength != checked(width * height) || coverage.Length < dataLength)
                 throw new ArgumentException("Coverage data dimensions are invalid.", nameof(coverage));
 
             Width = width;
             Height = height;
             this.coverage = coverage;
+            this.dataLength = dataLength;
+            this.pooled = pooled;
+        }
+
+        public static GlyphCoverageUpload Rent(int width, int height)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+
+            int length = checked(width * height);
+            return new GlyphCoverageUpload(width, height, ArrayPool<byte>.Shared.Rent(length), length, pooled: true);
+        }
+
+        internal Span<byte> GetWritableData()
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref isDisposed) != 0, this);
+            return coverage.AsSpan(0, dataLength);
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref isDisposed, 1) != 0)
+                return;
+
+            if (pooled)
+                ArrayPool<byte>.Shared.Return(coverage);
         }
     }
 

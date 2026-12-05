@@ -61,7 +61,7 @@ namespace osu.Framework.Tests.IO
             await glyphStore.LoadFontAsync().ConfigureAwait(false);
 
             using TextureUpload rgba = await ((IResourceStore<TextureUpload>)glyphStore).GetAsync("Roboto-Regular/A", CancellationToken.None).ConfigureAwait(false);
-            GlyphCoverageUpload coverage = glyphStore.GetCoverage('A')!;
+            using GlyphCoverageUpload coverage = glyphStore.GetCoverage('A')!;
 
             Assert.That(coverage.Width, Is.EqualTo(rgba.Width));
             Assert.That(coverage.Height, Is.EqualTo(rgba.Height));
@@ -128,17 +128,25 @@ namespace osu.Framework.Tests.IO
         }
 
         [Test]
-        public async Task TestBudgetedGlyphPreloadHonoursCancellationBetweenGlyphs()
+        public Task TestBudgetedGlyphPreloadHonoursCancellationBetweenGlyphs()
         {
-            using var cancellation = new CancellationTokenSource();
-            var glyphStore = new DelayedGlyphStore(cancellation.Cancel);
-            glyphStore.Release();
-            using var fontStore = new FontStore(new DummyRenderer(), glyphStore, 100);
+            try
+            {
+                using var cancellation = new CancellationTokenSource();
+                var glyphStore = new DelayedGlyphStore(cancellation.Cancel);
+                glyphStore.Release();
+                using var fontStore = new FontStore(new DummyRenderer(), glyphStore, 100);
 
-            Task<int> preloadTask = fontStore.PreloadGlyphsAsync("Delayed", new[] { (int)'A', 'B' }, TimeSpan.FromTicks(1), cancellation.Token);
+                Task<int> preloadTask = fontStore.PreloadGlyphsAsync("Delayed", new[] { (int)'A', 'B' }, TimeSpan.FromTicks(1), cancellation.Token);
 
-            Assert.ThrowsAsync<TaskCanceledException>(async () => await preloadTask.ConfigureAwait(false));
-            Assert.That(glyphStore.GlyphMetricFetchCount, Is.EqualTo(1));
+                Assert.ThrowsAsync<TaskCanceledException>(async () => await preloadTask.ConfigureAwait(false));
+                Assert.That(glyphStore.GlyphMetricFetchCount, Is.EqualTo(1));
+                return Task.CompletedTask;
+            }
+            catch (Exception exception)
+            {
+                return Task.FromException(exception);
+            }
         }
 
         [Test]

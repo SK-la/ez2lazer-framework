@@ -1,6 +1,6 @@
 # 字体性能与 BMFont 迁移追踪
 
-核对日期 2026-12-05。字形数组主线：[PR #52](https://github.com/SK-la/ez2lazer-framework/pull/52) → [#53](https://github.com/SK-la/ez2lazer-framework/pull/53) → [#58](https://github.com/SK-la/ez2lazer-framework/pull/58) → [#60](https://github.com/SK-la/ez2lazer-framework/pull/60)。路线图 issue：[#57](https://github.com/SK-la/ez2lazer-framework/issues/57)。游戏注册核对提交 `1d1704bb03`，资源核对提交 `646f7d05`。
+核对日期 2026-12-05。字形数组主线：[PR #52](https://github.com/SK-la/ez2lazer-framework/pull/52) → [#53](https://github.com/SK-la/ez2lazer-framework/pull/53) → [#58](https://github.com/SK-la/ez2lazer-framework/pull/58) → [#60](https://github.com/SK-la/ez2lazer-framework/pull/60) → **#61**（`GlyphRenderingMode` / padding+mip 观感、帧末合并 mip）。路线图 issue：[#57](https://github.com/SK-la/ez2lazer-framework/issues/57)。游戏注册核对提交 `1d1704bb03`，资源核对提交 `646f7d05`。
 
 ## 目标与当前决策
 
@@ -38,7 +38,7 @@ ZWJ、肤色、旗帜及变体选择符需要按序列验证。[SpriteText](../o
 ### 为什么使用 TTF 仍会看到 atlas
 
 TTF 栅格化后的字形也需要 GPU 纹理。即时 Veldrid D3D11 默认将符合条件的单色 `SpriteText` 字形放到共享 R8 纹理数组。数组有
-8 个 2048×2048 层，逻辑纹理占用 32 MiB，首次上传创建整组资源。数组层编号随顶点提交，换层可共用同一个纹理绑定。回收复用发生在
+12 个 2048×2048 层（`DEFAULT_PAGE_COUNT`，2026-12 由 8 上调），逻辑 R8 载荷约 48 MiB 量级（含 mip 略高于此），首次上传创建整组资源。数组层编号随顶点提交，换层可共用同一个纹理绑定。分配失败时会即时尝试回收无引用的区域并在确实释放槽位后重试一次。回收复用发生在
 glyph region 没有布局、draw node 或缓存强引用之后，池自身的 GPU
 分配仍保留。[GlyphTexturePool](../osu.Framework/Graphics/Textures/GlyphTexturePool.cs) · [SpriteText 绘制](../osu.Framework/Graphics/Sprites/SpriteText.DrawNode.cs)
 
@@ -73,9 +73,16 @@ Windows D3D11，AMD Radeon RX 6800，Release，`ez2lazer.game.resources 2026.111
 
 ### 平台与正确性状态
 
-- **D3D11（Windows）**：`GlyphTextureArrayRenderingTest` 11/11；多层 Roboto 1,504 glyph coverage 与 framebuffer parity 见 [#57 2026-12-03](https://github.com/SK-la/ez2lazer-framework/issues/57#issuecomment)。历史 CI 失败（有色 BMFont fixture、Metal/Vulkan pipeline NRE）已在后续 PR 中部分修复；**PR #60 合入后**需在全后端矩阵重跑测试并更新本节，不能沿用 2026-11 的 TRX 结论。
-- **OpenGL / GLES / Deferred**：数组路径在 capability 满足时与即时 D3D11 相同；离屏读回与 CI 矩阵为下一检查点。
-- **Vulkan**：生产路径仍关闭；Metal 以目标机 CI/手测为准。
+核对日期 2026-12-05（#61 合入后，`codex/font-pipeline-bus` 增量）。
+
+- **D3D11（Windows）**：`GlyphTextureArrayRenderingTest` 11/11；`GlyphTextureArrayBackendMatrixTest` 覆盖 **Veldrid 即时**与 **Deferred** 离屏池分配 + 帧上传；`GlyphTextureArrayPolicyTest` 覆盖无 GPU 的策略否定路径。多层 Roboto coverage 与 framebuffer parity 见 [#57 2026-12-03](https://github.com/SK-la/ez2lazer-framework/issues/57#issuecomment)。
+- **Deferred（D3D11）**：与 Veldrid 共用 `VeldridGlyphTextureArray` 与 `FlushPendingMipmaps`（队列排空后生成 mip）；自动化仅冒烟，读回 parity 仍主要依赖 Veldrid 即时测试。
+- **OpenGL / GLES**：`GLGlyphTextureArray` 与帧末 mip 逻辑已对齐；缺稳定无头 GL 初始化时，矩阵项依赖带窗口的手测或 CI 机。
+- **Vulkan / Metal**：生产默认策略仍非 D3D11 Automatic 路径；以目标机 CI/手测为准。
+
+```powershell
+dotnet test osu.Framework.Tests/osu.Framework.Tests.csproj -c Release --filter FullyQualifiedName~GlyphTextureArray
+```
 
 ## 字体下线追踪
 
@@ -106,13 +113,13 @@ Windows D3D11，AMD Radeon RX 6800，Release，`ez2lazer.game.resources 2026.111
 3. **优先验证直出 R8。** 分别用 FreeType 单色覆盖和 BMFont alpha 缓存直接填充一次拥有明确生命周期的上传缓冲，测量能减少多少中间
    RGBA 分配与复制。保持彩色纹理语义。记录冷字形 p95/p99 和连续滚动遇到新字形时的峰值。**当前状态：** TTF 与 RawCaching
    BMFont
-   都实现了 alpha coverage 直出 R8；其他存储继续使用 RGBA 路径，彩色 outline 字体不进入直出路径。直接 alpha 对照测试通过。Debug
+   都实现了 alpha coverage 直出 R8；Outline 栅格覆盖已改为 `ArrayPool` 租用并在 `FontStore` 直出路径上 `Dispose` 归还。池内 padding 上传仍为自有缓冲。其他存储继续使用 RGBA 路径，彩色 outline 字体不进入直出路径。直接 alpha 对照测试通过。Debug
    离屏样本确认 R8
    模式下热滚动分配约 273–296 bytes/frame，传统路径约 43.8–44.0 KB/frame；样本量不足以形成性能结论，尚需 Release 多轮及冷字形
    p95/p99 基准。
 4. **按响应预算安排预热。** 先测首屏与窗口外字形各占多少时间，再对比可见字形优先、受预算约束的后台预热。验证多任务去重、字体切换、旧请求取消和首次完整显示。基于采样再决定是否缓存
    kerning、复用字体 face、增加持久字形缓存或调整固定数组容量。**当前状态：** `FontStore.PreloadGlyphsAsync()`
-   提供调用方排序、按时长分批让出线程及取消支持；单测验证重复输入去重和预取消。调用方应把可见字形排前，并在字体切换时取消旧令牌。尚未接入游戏默认启动或保存预热状态。
+   提供调用方排序、按时长分批让出线程及取消支持；单测验证重复输入去重和预取消。调用方应把可见字形排前，并在字体切换时取消旧令牌。尚未接入游戏默认启动或保存预热状态。旧 `font-pipeline-bus` 上的 `BenchmarkSpriteTextStartup` / `BenchmarkSpriteTextStorageComparison` 仍待按 #61 后 API（`GlyphRenderingMode`、无独立 mip 开关等）移植后再挂进 `Program.cs`。
 5. **逐族替换。** 先提交可分发且通过视觉验证的替代字体，然后切换默认注册，最后从发布包删除旧资产。每族记录首屏完整显示时间、滚动
    p95/p99、托管分配、进程 private bytes、字体 face 和流数量、纹理峰值、缺字、回退数与资源包体积。只有数据能解释变化且满足该场景延迟和内存预算时，才推进该族的切换。
    **Framework 状态：** 三套随包 FontAwesome BMFont 保持默认注册。已补上公开图标映射的字库覆盖和字体名回归测试；候选 OTF
@@ -120,6 +127,17 @@ Windows D3D11，AMD Radeon RX 6800，Release，`ez2lazer.game.resources 2026.111
 6. **独立跟踪文本对象重建。** `FPSCounterTooltip.Update()` 每 100 ms 清空并重建线程文本行，和 Drawable
    构造日志吻合。后续可对比复用文本控件和当前行为，记录 `OsuSpriteText`、`NewLineContainer` 构造次数及 Update 帧时。该问题属于游戏
    UI。[FPSCounterTooltip](https://github.com/SK-la/Ez2Lazer/blob/1d1704bb03/osu.Game/Graphics/UserInterface/FPSCounterTooltip.cs)
+
+### #57 分支改动性能门禁（合并前必跑）
+
+相对当前 `master` 同机 Debug、D3D11 离屏，下列任一指标 **p50 恶化超过 8 ms 或超过 50%** 则不得合并，须先回退或补数据说明。
+
+1. `dotnet test osu.Framework.Tests --filter FullyQualifiedName~GlyphTextureArray`
+2. `dotnet run --project osu.Framework.Benchmarks -- --sprite-text-roboto all r8`（记 Warm scroll / First-use 的 p50）
+3. `dotnet run … -- --sprite-text-roboto all rgba`（同上）
+4. `dotnet run … -- --sprite-text-glyph-storage-ab 6`（记配对 Δ 的 process-start / 首可见 draw p50）
+5. `dotnet run … -- --sprite-text-startup-visible embedded legacy 3` 与 `… r8 3`
+6. 游戏：`SongSelect` 进界面至 panel 动画结束后 **2 s** 内滚动/切歌无明显卡死（人工）
 
 每次更新追踪记录附上 Framework、游戏和资源版本、设备、后端、构建、缓存状态、样本或复现命令、进程次数及未覆盖项。首屏至少分别计时
 face 就绪、布局就绪和最后一个可见字形上传完成。连续滚动应报告热缓存阶段和首次遇到新字形阶段，避免把二者平均成一个数。

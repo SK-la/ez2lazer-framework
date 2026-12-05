@@ -260,7 +260,7 @@ namespace osu.Framework.Tests.Graphics
                 var variation = outlineFont.DecodeFontVariation(new FontVariation { NamedInstance = "Roboto-Regular" });
                 uint glyphIndex = outlineFont.GetGlyphIndex('a');
                 using TextureUpload rgbaGlyph = outlineFont.RasterizeGlyph(glyphIndex, variation)!;
-                GlyphCoverageUpload coverageGlyph = outlineFont.RasterizeGlyphCoverage(glyphIndex, variation)!;
+                using GlyphCoverageUpload coverageGlyph = outlineFont.RasterizeGlyphCoverage(glyphIndex, variation)!;
                 Assert.That(coverageGlyph.Width, Is.EqualTo(rgbaGlyph.Width));
                 Assert.That(coverageGlyph.Height, Is.EqualTo(rgbaGlyph.Height));
 
