@@ -1,6 +1,6 @@
 # 字体性能与 BMFont 迁移追踪
 
-核对日期 2026-12-05。字形数组主线：[PR #52](https://github.com/SK-la/ez2lazer-framework/pull/52) → [#53](https://github.com/SK-la/ez2lazer-framework/pull/53) → [#58](https://github.com/SK-la/ez2lazer-framework/pull/58) → [#60](https://github.com/SK-la/ez2lazer-framework/pull/60)。路线图 issue：[#57](https://github.com/SK-la/ez2lazer-framework/issues/57)。游戏注册核对提交 `1d1704bb03`，资源核对提交 `646f7d05`。
+核对日期 2026-12-05。字形数组主线：[PR #52](https://github.com/SK-la/ez2lazer-framework/pull/52) → [#53](https://github.com/SK-la/ez2lazer-framework/pull/53) → [#58](https://github.com/SK-la/ez2lazer-framework/pull/58) → [#60](https://github.com/SK-la/ez2lazer-framework/pull/60) → **#61**（`GlyphRenderingMode` / padding+mip 观感、帧末合并 mip）。路线图 issue：[#57](https://github.com/SK-la/ez2lazer-framework/issues/57)。游戏注册核对提交 `1d1704bb03`，资源核对提交 `646f7d05`。
 
 ## 目标与当前决策
 
@@ -106,7 +106,7 @@ Windows D3D11，AMD Radeon RX 6800，Release，`ez2lazer.game.resources 2026.111
 3. **优先验证直出 R8。** 分别用 FreeType 单色覆盖和 BMFont alpha 缓存直接填充一次拥有明确生命周期的上传缓冲，测量能减少多少中间
    RGBA 分配与复制。保持彩色纹理语义。记录冷字形 p95/p99 和连续滚动遇到新字形时的峰值。**当前状态：** TTF 与 RawCaching
    BMFont
-   都实现了 alpha coverage 直出 R8；其他存储继续使用 RGBA 路径，彩色 outline 字体不进入直出路径。直接 alpha 对照测试通过。Debug
+   都实现了 alpha coverage 直出 R8；Outline 栅格覆盖已改为 `ArrayPool` 租用并在 `FontStore` 直出路径上 `Dispose` 归还。池内 padding 上传仍为自有缓冲。其他存储继续使用 RGBA 路径，彩色 outline 字体不进入直出路径。直接 alpha 对照测试通过。Debug
    离屏样本确认 R8
    模式下热滚动分配约 273–296 bytes/frame，传统路径约 43.8–44.0 KB/frame；样本量不足以形成性能结论，尚需 Release 多轮及冷字形
    p95/p99 基准。
