@@ -7,6 +7,7 @@ using System.Linq;
 using osu.Framework.Graphics.Imaging;
 using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Rendering.Deferred.Events;
+using osu.Framework.Graphics.Rendering.Vertices;
 using osu.Framework.Graphics.Shaders;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Graphics.Veldrid;
@@ -22,7 +23,7 @@ using Texture = Veldrid.Texture;
 
 namespace osu.Framework.Graphics.Rendering.Deferred
 {
-    internal class DeferredRenderer : Renderer, IVeldridRenderer
+    internal class DeferredRenderer : Renderer, IVeldridRenderer, IGlyphTextureArrayRenderer
     {
         public VeldridDevice VeldridDevice { get; private set; } = null!;
         public DeferredContext Context { get; private set; } = null!;
@@ -31,6 +32,16 @@ namespace osu.Framework.Graphics.Rendering.Deferred
         private readonly HashSet<IVeldridUniformBuffer> uniformBufferResetList = new HashSet<IVeldridUniformBuffer>();
         private readonly Stack<DrawNode> drawNodeStack = new Stack<DrawNode>();
         private VeldridStagingTexturePool texturePool = null!;
+        private IVertexBatch<GlyphArrayVertex2D>? glyphArrayBatch;
+        private bool supportsGlyphTextureArrays;
+
+        bool IGlyphTextureArrayRenderer.SupportsGlyphTextureArrays => IsInitialised && supportsGlyphTextureArrays;
+
+        IVertexBatch<GlyphArrayVertex2D> IGlyphTextureArrayRenderer.GlyphArrayBatch
+            => glyphArrayBatch ??= CreateQuadBatch<GlyphArrayVertex2D>(100, 1000);
+
+        IGlyphTextureArray IGlyphTextureArrayRenderer.CreateGlyphTextureArray(int width, int height, uint layers)
+            => new VeldridGlyphTextureArray(this, width, height, layers);
 
         protected override void Initialise(IGraphicsSurface graphicsSurface)
         {
@@ -40,6 +51,7 @@ namespace osu.Framework.Graphics.Rendering.Deferred
             Context = new DeferredContext(this);
 
             MaxTextureSize = VeldridDevice.MaxTextureSize;
+            supportsGlyphTextureArrays = VeldridGlyphTextureArray.IsSupported(this);
         }
 
         protected internal override void BeginFrame(Vector2 windowSize)

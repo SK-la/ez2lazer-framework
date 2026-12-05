@@ -10,7 +10,6 @@ using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Rendering.Vertices;
 using osu.Framework.Graphics.Shaders;
 using osu.Framework.Graphics.Textures;
-using osu.Framework.Graphics.Veldrid;
 using osuTK;
 using osuTK.Graphics;
 
@@ -97,7 +96,8 @@ namespace osu.Framework.Graphics.Sprites
 
             private bool tryDrawGlyphArray(IRenderer renderer)
             {
-                if (!useGlyphTextureArray || renderer is not VeldridRenderer concrete || glyphArrayShader == null || parts == null || parts.Count == 0)
+                if (!useGlyphTextureArray || renderer is not IGlyphTextureArrayRenderer arrayRenderer || !arrayRenderer.SupportsGlyphTextureArrays
+                    || glyphArrayShader == null || parts == null || parts.Count == 0)
                     return false;
 
                 GlyphAtlasRegion? firstArrayGlyph = null;
@@ -116,7 +116,7 @@ namespace osu.Framework.Graphics.Sprites
                 glyphArrayShader.Bind();
                 BindUniformResources(glyphArrayShader, renderer);
                 firstArrayGlyph.ArrayTexture.Bind(0, WrapMode.None, WrapMode.None);
-                drawGlyphArrayParts(renderer, concrete.GlyphArrayBatch);
+                drawGlyphArrayParts(renderer, arrayRenderer.GlyphArrayBatch);
                 glyphArrayShader.Unbind();
                 return true;
             }

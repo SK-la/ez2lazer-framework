@@ -94,10 +94,10 @@ namespace osu.Framework.Tests.Graphics
 
                 bool r8Enabled = GlyphTexturePool.IsEnabled(renderer);
 
-                mode.Value = GlyphRenderingMode.Legacy;
+                mode.Value = GlyphRenderingMode.RGBAGlyph;
                 Assert.That(fontStore.UsesGlyphTextureArray, Is.False);
 
-                mode.Value = GlyphRenderingMode.R8GlyphArray;
+                mode.Value = GlyphRenderingMode.R8Glyph;
                 Assert.That(fontStore.UsesGlyphTextureArray, Is.EqualTo(r8Enabled));
 
                 mode.Value = GlyphRenderingMode.Automatic;

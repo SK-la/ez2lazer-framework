@@ -96,7 +96,7 @@ namespace osu.Framework.IO.Stores
         }
 
         internal bool UsesGlyphTextureArray
-            => (glyphTextureArrayForcedForVisualTest || currentGlyphRenderingMode != GlyphRenderingMode.Legacy)
+            => (glyphTextureArrayForcedForVisualTest || currentGlyphRenderingMode != GlyphRenderingMode.RGBAGlyph)
                && ensureGlyphTexturePool() != null;
 
         internal int GlyphTextureArrayFallbackCount => glyphTexturePool?.FallbackCount ?? 0;

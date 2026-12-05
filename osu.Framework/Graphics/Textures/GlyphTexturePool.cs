@@ -9,23 +9,24 @@ using osu.Framework.Graphics.Imaging;
 using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Veldrid;
-using osu.Framework.Graphics.Veldrid.Textures;
+using osu.Framework.Platform;
 
 namespace osu.Framework.Graphics.Textures
 {
     internal sealed class GlyphTexturePool : IDisposable
     {
-        private const int default_page_size = 2048;
-        private const int default_page_count = 8;
+        internal const int DEFAULT_PAGE_SIZE = 2048;
+        internal const int DEFAULT_PAGE_COUNT = 8;
         private const int glyph_padding = 4;
         private const int reclamation_retry_interval = 128;
 
         private static readonly bool env_allows_glyph_array = Environment.GetEnvironmentVariable("EZ2LAZER_GLYPH_TEXTURE_ARRAY") != "0";
+        private static readonly bool env_force_glyph_array = Environment.GetEnvironmentVariable("EZ2LAZER_GLYPH_TEXTURE_ARRAY") == "1";
         private static readonly Lock pool_lock = new Lock();
         private static readonly ConditionalWeakTable<IRenderer, GlyphTexturePool> pools = new ConditionalWeakTable<IRenderer, GlyphTexturePool>();
 
         private readonly Lock allocationLock = new Lock();
-        private readonly VeldridGlyphTextureArray nativeTexture;
+        private readonly IGlyphTextureArray nativeTexture;
         private readonly int pageSize;
         private readonly int pageCount;
         private readonly List<GlyphAllocation> allocations = new List<GlyphAllocation>();
@@ -64,15 +65,15 @@ namespace osu.Framework.Graphics.Textures
 
         private static bool supportsTextureArrays(IRenderer renderer)
         {
-            if (renderer is not VeldridRenderer veldridRenderer || !veldridRenderer.IsInitialised)
+            if (renderer.MaxTextureSize < DEFAULT_PAGE_SIZE || renderer is not IGlyphTextureArrayRenderer { SupportsGlyphTextureArrays: true })
                 return false;
 
-            return veldridRenderer.SurfaceType == Platform.GraphicsSurfaceType.Direct3D11;
+            return env_force_glyph_array || renderer is VeldridRenderer { SurfaceType: GraphicsSurfaceType.Direct3D11 };
         }
 
         private static GlyphTexturePool? create(IRenderer renderer, bool forceEnable)
         {
-            if ((!forceEnable && !IsEnabled(renderer)) || renderer is not IVeldridRenderer veldridRenderer)
+            if ((!forceEnable && !IsEnabled(renderer)) || renderer is not IGlyphTextureArrayRenderer arrayRenderer)
                 return null;
 
             lock (pool_lock)
@@ -83,7 +84,7 @@ namespace osu.Framework.Graphics.Textures
                     return existing;
                 }
 
-                var created = new GlyphTexturePool(veldridRenderer)
+                var created = new GlyphTexturePool(arrayRenderer)
                 {
                     referenceCount = 1
                 };
@@ -92,20 +93,20 @@ namespace osu.Framework.Graphics.Textures
             }
         }
 
-        private GlyphTexturePool(IVeldridRenderer renderer, int pageSize = default_page_size, int pageCount = default_page_count)
+        private GlyphTexturePool(IGlyphTextureArrayRenderer renderer, int pageSize = DEFAULT_PAGE_SIZE, int pageCount = DEFAULT_PAGE_COUNT)
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageCount);
 
             this.pageSize = pageSize;
             this.pageCount = pageCount;
-            nativeTexture = new VeldridGlyphTextureArray(renderer, pageSize, pageSize, (uint)pageCount);
+            nativeTexture = renderer.CreateGlyphTextureArray(pageSize, pageSize, (uint)pageCount);
             Texture = new Texture(nativeTexture, WrapMode.None, WrapMode.None);
             Texture.ScaleAdjust = 1;
         }
 
-        internal static GlyphTexturePool CreateForTesting(IVeldridRenderer renderer, int pageSize, int pageCount)
-            => new GlyphTexturePool(renderer, pageSize, pageCount) { referenceCount = 1 };
+        internal static GlyphTexturePool CreateForTesting(IRenderer renderer, int pageSize, int pageCount)
+            => new GlyphTexturePool((IGlyphTextureArrayRenderer)renderer, pageSize, pageCount) { referenceCount = 1 };
 
         public bool TryAdd(TextureUpload upload, out GlyphAtlasRegion? glyph)
         {
@@ -129,6 +130,8 @@ namespace osu.Framework.Graphics.Textures
                     for (int column = 0; column < upload.Width; column++)
                         coverage[targetRow + column] = pixels[sourceRow + column].A;
                 }
+
+                replicateCoveragePadding(coverage, uploadWidth, uploadHeight, upload.Width, upload.Height);
 
                 nativeTexture.SetRegionDataOwned((uint)layer, x, y, uploadWidth, uploadHeight, coverage);
                 glyph = new GlyphAtlasRegion(Texture, new RectangleI(x + glyph_padding, y + glyph_padding, upload.Width, upload.Height), layer);
@@ -155,11 +158,36 @@ namespace osu.Framework.Graphics.Textures
                 for (int row = 0; row < upload.Height; row++)
                     pixels.Slice(row * upload.Width, upload.Width).CopyTo(coverage.AsSpan((row + glyph_padding) * uploadWidth + glyph_padding, upload.Width));
 
+                replicateCoveragePadding(coverage, uploadWidth, uploadHeight, upload.Width, upload.Height);
+
                 nativeTexture.SetRegionDataOwned((uint)layer, x, y, uploadWidth, uploadHeight, coverage);
                 glyph = new GlyphAtlasRegion(Texture, new RectangleI(x + glyph_padding, y + glyph_padding, upload.Width, upload.Height), layer);
                 allocations.Add(new GlyphAllocation(x, y, uploadWidth, uploadHeight, layer, new WeakReference<GlyphAtlasRegion>(glyph)));
                 Interlocked.Increment(ref glyphCount);
                 return true;
+            }
+        }
+
+        private static void replicateCoveragePadding(Span<byte> coverage, int uploadWidth, int uploadHeight, int glyphWidth, int glyphHeight)
+        {
+            const int inner_x = glyph_padding;
+            const int inner_y = glyph_padding;
+
+            for (int y = 0; y < uploadHeight; y++)
+            {
+                int sampleY = Math.Clamp(y, inner_y, inner_y + glyphHeight - 1);
+                int sampleRow = sampleY * uploadWidth;
+                int destRow = y * uploadWidth;
+                byte left = coverage[sampleRow + inner_x];
+                byte right = coverage[sampleRow + inner_x + glyphWidth - 1];
+
+                coverage.Slice(destRow, inner_x).Fill(left);
+
+                int rightPaddingOffset = inner_x + glyphWidth;
+                int rightPaddingLength = uploadWidth - rightPaddingOffset;
+
+                if (rightPaddingLength > 0)
+                    coverage.Slice(destRow + rightPaddingOffset, rightPaddingLength).Fill(right);
             }
         }
 

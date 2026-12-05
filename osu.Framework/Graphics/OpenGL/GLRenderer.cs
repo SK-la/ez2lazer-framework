@@ -15,6 +15,7 @@ using osu.Framework.Graphics.OpenGL.Shaders;
 using osu.Framework.Graphics.OpenGL.Textures;
 using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Rendering;
+using osu.Framework.Graphics.Rendering.Vertices;
 using osu.Framework.Graphics.Shaders;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Logging;
@@ -27,14 +28,26 @@ using GL4 = osuTK.Graphics.OpenGL;
 
 namespace osu.Framework.Graphics.OpenGL
 {
-    internal class GLRenderer : Renderer
+    internal class GLRenderer : Renderer, IGlyphTextureArrayRenderer
     {
         private IOpenGLGraphicsSurface openGLSurface = null!;
 
         private bool desktopGl;
+        private bool supportsGlyphTextureArrays;
         private Vector2I backbufferPixels;
         private IFrameBuffer? acrylicHalf;
         private SharedBackbufferAcrylic? sharedAcrylic;
+        private IVertexBatch<GlyphArrayVertex2D>? glyphArrayBatch;
+
+        bool IGlyphTextureArrayRenderer.SupportsGlyphTextureArrays => IsInitialised && supportsGlyphTextureArrays;
+
+        internal int MaxGlyphTextureArrayLayers { get; private set; }
+
+        IVertexBatch<GlyphArrayVertex2D> IGlyphTextureArrayRenderer.GlyphArrayBatch
+            => glyphArrayBatch ??= CreateQuadBatch<GlyphArrayVertex2D>(100, 1000);
+
+        IGlyphTextureArray IGlyphTextureArrayRenderer.CreateGlyphTextureArray(int width, int height, uint layers)
+            => CreateGlyphTextureArray(width, height, layers);
 
         public override bool SupportsBackbufferRegionCopy => desktopGl;
 
@@ -100,6 +113,9 @@ namespace osu.Framework.Graphics.OpenGL
 
             MaxTextureSize = GL.GetInteger(GetPName.MaxTextureSize);
             MaxRenderBufferSize = GL.GetInteger(GetPName.MaxRenderbufferSize);
+            int majorVersion = GL.GetInteger(GetPName.MajorVersion);
+            MaxGlyphTextureArrayLayers = majorVersion >= 3 ? GL.GetInteger(GetPName.MaxArrayTextureLayers) : 0;
+            supportsGlyphTextureArrays = MaxGlyphTextureArrayLayers >= GlyphTexturePool.DEFAULT_PAGE_COUNT;
 
             // Program binaries are core in OpenGL ES 3.0 and OpenGL 4.1 (ARB_get_program_binary before that); drivers may still offer no formats.
             SupportsProgramBinaries = GL.GetInteger(GetPName.NumProgramBinaryFormats) > 0;
@@ -282,6 +298,8 @@ namespace osu.Framework.Graphics.OpenGL
             {
                 GL.ActiveTexture(TextureUnit.Texture0 + unit);
                 GL.BindTexture(TextureTarget.Texture2D, 0);
+                if (supportsGlyphTextureArrays)
+                    GL.BindTexture(TextureTarget.Texture2DArray, 0);
                 return true;
             }
 
@@ -305,6 +323,14 @@ namespace osu.Framework.Graphics.OpenGL
 
                     GL.ActiveTexture(TextureUnit.Texture0 + unit);
                     GL.BindTexture(TextureTarget.Texture2D, glTexture.TextureId);
+                    break;
+
+                case GLGlyphTextureArray glyphTextureArray:
+                    if (glyphTextureArray.TextureId <= 0)
+                        return false;
+
+                    GL.ActiveTexture(TextureUnit.Texture0 + unit);
+                    GL.BindTexture(TextureTarget.Texture2DArray, glyphTextureArray.TextureId);
                     break;
             }
 
@@ -560,6 +586,9 @@ namespace osu.Framework.Graphics.OpenGL
         protected override INativeTexture CreateNativeTexture(int width, int height, bool manualMipmaps = false, TextureFilteringMode filteringMode = TextureFilteringMode.Linear,
                                                               Color4? initialisationColour = null)
             => new GLTexture(this, width, height, TexturePixelFormat.R8G8B8A8Float, manualMipmaps, filteringMode, initialisationColour);
+
+        internal IGlyphTextureArray CreateGlyphTextureArray(int width, int height, uint layers)
+            => new GLGlyphTextureArray(this, width, height, layers);
 
         protected override INativeTexture CreateNativeVideoTexture(int width, int height) => new GLVideoTexture(this, width, height);
 
