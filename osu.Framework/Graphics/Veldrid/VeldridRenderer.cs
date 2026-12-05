@@ -81,7 +81,11 @@ namespace osu.Framework.Graphics.Veldrid
         IVertexBatch<GlyphArrayVertex2D> IGlyphTextureArrayRenderer.GlyphArrayBatch => GlyphArrayBatch;
 
         IGlyphTextureArray IGlyphTextureArrayRenderer.CreateGlyphTextureArray(int width, int height, uint layers)
-            => new VeldridGlyphTextureArray(this, width, height, layers);
+        {
+            var array = new VeldridGlyphTextureArray(this, width, height, layers);
+            RegisterGlyphTextureArray(array);
+            return array;
+        }
 
         private IFrameBuffer? backbufferRegionSnapshot;
         private Vector2I backbufferRegionSnapshotSize = Vector2I.One;

@@ -157,19 +157,20 @@ namespace osu.Framework.Graphics.OpenGL.Textures
                 GL.PixelStore(PixelStoreParameter.UnpackAlignment, unpackAlignment);
             }
 
-            bool uploadComplete = UploadComplete;
-
-            if (!BypassTextureUploadQueueing && !uploadComplete)
-                renderer.EnqueueTextureUpload(this);
-
-            if (uploaded && uploadComplete)
+            if (uploaded)
             {
                 renderer.BindTexture(this);
-                GL.Hint(HintTarget.GenerateMipmapHint, HintMode.Nicest);
                 GL.GenerateMipmap(TextureTarget.Texture2DArray);
             }
 
+            if (!BypassTextureUploadQueueing && !UploadComplete)
+                renderer.EnqueueTextureUpload(this);
+
             return uploaded;
+        }
+
+        public void FlushPendingMipmaps()
+        {
         }
 
         private bool tryTakeUpload([NotNullWhen(true)] out LayerUpload? upload)

@@ -32,6 +32,8 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             set => resourcesArray[0] = value;
         }
 
+        private bool mipmapsPending;
+
         public IRenderer Renderer => renderer;
 
         TextureFilteringMode INativeTexture.FilteringMode => filteringMode;
@@ -139,10 +141,25 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             if (!BypassTextureUploadQueueing && !uploadComplete)
                 renderer.EnqueueTextureUpload(this);
 
-            if (uploaded && uploadComplete)
-                renderer.GenerateMipmaps(resources!.Texture);
+            if (uploaded)
+                mipmapsPending = true;
 
             return uploaded;
+        }
+
+        public void FlushPendingMipmaps()
+        {
+            if (!mipmapsPending || !Available || !UploadComplete)
+                return;
+
+            ThreadSafety.EnsureDrawThread();
+            ensureResources();
+
+            if (resources == null)
+                return;
+
+            renderer.GenerateMipmaps(resources.Texture);
+            mipmapsPending = false;
         }
 
         private bool tryTakeUpload([NotNullWhen(true)] out LayerUpload? upload)

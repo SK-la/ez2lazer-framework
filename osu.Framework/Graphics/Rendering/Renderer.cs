@@ -168,6 +168,7 @@ namespace osu.Framework.Graphics.Rendering
         private readonly Queue<INativeTexture> textureUploadQueue = new Queue<INativeTexture>();
         private readonly HashSet<INativeTexture> textureUploadQueueMembership = new HashSet<INativeTexture>();
         private readonly Lock textureUploadQueueLock = new Lock();
+        private readonly List<IGlyphTextureArray> glyphTextureArraysForMipFlush = new List<IGlyphTextureArray>();
         private readonly RendererDisposalQueue disposalQueue = new RendererDisposalQueue();
 
         private readonly Scheduler resetScheduler = new Scheduler(() => ThreadSafety.IsDrawThread, new StopwatchClock(true)); // force no thread set until we are actually on the draw thread.
@@ -410,6 +411,8 @@ namespace osu.Framework.Graphics.Rendering
                 if (!HasRemainingTextureUploadBudget)
                     break;
             }
+
+            flushPendingGlyphTextureArrayMipmaps();
 
             lastBoundTexture.AsSpan().Clear();
             lastBoundTextureIsAtlas.AsSpan().Clear();
@@ -1124,6 +1127,27 @@ namespace osu.Framework.Graphics.Rendering
                 texture = textureUploadQueue.Dequeue();
                 textureUploadQueueMembership.Remove(texture);
                 return true;
+            }
+        }
+
+        private readonly Lock glyphTextureArraysLock = new Lock();
+
+        internal void RegisterGlyphTextureArray(IGlyphTextureArray array)
+        {
+            lock (glyphTextureArraysLock)
+            {
+                if (!glyphTextureArraysForMipFlush.Contains(array))
+                    glyphTextureArraysForMipFlush.Add(array);
+            }
+        }
+
+        private void flushPendingGlyphTextureArrayMipmaps()
+        {
+            lock (glyphTextureArraysLock)
+            {
+                glyphTextureArraysForMipFlush.RemoveAll(a => !a.Available);
+                foreach (var array in glyphTextureArraysForMipFlush)
+                    array.FlushPendingMipmaps();
             }
         }
 

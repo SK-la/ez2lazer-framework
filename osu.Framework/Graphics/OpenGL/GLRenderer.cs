@@ -588,7 +588,11 @@ namespace osu.Framework.Graphics.OpenGL
             => new GLTexture(this, width, height, TexturePixelFormat.R8G8B8A8Float, manualMipmaps, filteringMode, initialisationColour);
 
         internal IGlyphTextureArray CreateGlyphTextureArray(int width, int height, uint layers)
-            => new GLGlyphTextureArray(this, width, height, layers);
+        {
+            var array = new GLGlyphTextureArray(this, width, height, layers);
+            RegisterGlyphTextureArray(array);
+            return array;
+        }
 
         protected override INativeTexture CreateNativeVideoTexture(int width, int height) => new GLVideoTexture(this, width, height);
 
