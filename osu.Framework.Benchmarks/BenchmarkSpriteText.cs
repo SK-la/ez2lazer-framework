@@ -10,6 +10,7 @@ using System.Reflection;
 using BenchmarkDotNet.Attributes;
 using NUnit.Framework;
 using osu.Framework.Allocation;
+using osu.Framework.Configuration;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Colour;
 using osu.Framework.Graphics.Containers;
@@ -46,8 +47,10 @@ namespace osu.Framework.Benchmarks
 
         public static void Run(string[] args)
         {
+            (args, GlyphRenderingMode glyphRenderingMode) = consumeTrailingGlyphRenderingMode(args);
+
             if (args.Length is < 1 or > 3)
-                throw new ArgumentException("Usage: --sprite-text-cjk <osu.Game.Resources.dll> [preloaded glyph count] [UTF-8 titles file]");
+                throw new ArgumentException("Usage: --sprite-text-cjk <osu.Game.Resources.dll> [preloaded glyph count] [UTF-8 titles file] [automatic|r8|rgba]");
 
             using var resources = new ResourceStore<byte[]>(new DllResourceStore(Assembly.LoadFrom(Path.GetFullPath(args[0]))));
             int preloadCount = args.Length >= 2 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 0;
@@ -66,13 +69,15 @@ namespace osu.Framework.Benchmarks
 
             using var storage = new TemporaryNativeStorage($"cjk-sprite-text-{Guid.NewGuid():N}");
             using var host = new BenchmarkHost(storage.GetFullPath(string.Empty));
-            host.Run(new TitleListGame(host, resources, titles, preloadCount));
+            host.Run(new TitleListGame(host, resources, titles, preloadCount, glyphRenderingMode: glyphRenderingMode));
         }
 
         public static void RunRoboto(string[] args)
         {
+            (args, GlyphRenderingMode glyphRenderingMode) = consumeTrailingGlyphRenderingMode(args);
+
             if (args.Length is < 1 or > 3 || (args[0] != "outline" && args[0] != "bmfont"))
-                throw new ArgumentException("Usage: --sprite-text-roboto <outline|bmfont> [UTF-8 titles file] [none|visible|all]");
+                throw new ArgumentException("Usage: --sprite-text-roboto <outline|bmfont> [UTF-8 titles file] [none|visible|all] [automatic|r8|rgba]");
 
             bool useOutline = args[0] == "outline";
             string preloadMode = "all";
@@ -114,7 +119,42 @@ namespace osu.Framework.Benchmarks
 
             using var storage = new TemporaryNativeStorage($"roboto-sprite-text-{Guid.NewGuid():N}");
             using var host = new BenchmarkHost(storage.GetFullPath(string.Empty));
-            host.Run(new TitleListGame(host, resources, titles, 0, useRoboto: true, useOutline, storage, preloadMode));
+            host.Run(new TitleListGame(host, resources, titles, 0, useRoboto: true, useOutline, storage, preloadMode, glyphRenderingMode));
+        }
+
+        private static (string[] args, GlyphRenderingMode mode) consumeTrailingGlyphRenderingMode(string[] args)
+        {
+            if (args.Length == 0 || !tryParseGlyphRenderingMode(args[^1], out GlyphRenderingMode mode))
+                return (args, GlyphRenderingMode.Automatic);
+
+            return (args[..^1], mode);
+        }
+
+        private static bool tryParseGlyphRenderingMode(string value, out GlyphRenderingMode mode)
+        {
+            switch (value.ToLowerInvariant())
+            {
+                case "automatic":
+                case "auto":
+                    mode = GlyphRenderingMode.Automatic;
+                    return true;
+
+                case "r8":
+                case "r8glyph":
+                case "array":
+                    mode = GlyphRenderingMode.R8Glyph;
+                    return true;
+
+                case "rgba":
+                case "rgbaglyph":
+                case "legacy":
+                    mode = GlyphRenderingMode.RGBAGlyph;
+                    return true;
+
+                default:
+                    mode = default;
+                    return false;
+            }
         }
 
         public static void ReportRobotoMetrics(string[] args)
@@ -302,6 +342,7 @@ namespace osu.Framework.Benchmarks
             private readonly bool useOutline;
             private readonly TemporaryNativeStorage? cacheStorage;
             private readonly string robotoPreloadMode;
+            private readonly GlyphRenderingMode glyphRenderingMode;
             private readonly Container rows = new Container { RelativeSizeAxes = Axes.Both };
             private bool firstUseRecorded;
             private bool scrollRecordingStarted;
@@ -314,7 +355,8 @@ namespace osu.Framework.Benchmarks
                                  bool useRoboto = false,
                                  bool useOutline = false,
                                  TemporaryNativeStorage? cacheStorage = null,
-                                 string robotoPreloadMode = "all")
+                                 string robotoPreloadMode = "all",
+                                 GlyphRenderingMode glyphRenderingMode = GlyphRenderingMode.Automatic)
             {
                 this.host = host;
                 this.resources = resources;
@@ -324,11 +366,17 @@ namespace osu.Framework.Benchmarks
                 this.useOutline = useOutline;
                 this.cacheStorage = cacheStorage;
                 this.robotoPreloadMode = robotoPreloadMode;
+                this.glyphRenderingMode = glyphRenderingMode;
             }
+
+            [Resolved]
+            private FrameworkConfigManager config { get; set; } = null!;
 
             [BackgroundDependencyLoader]
             private void load()
             {
+                config.GetBindable<GlyphRenderingMode>(FrameworkSetting.GlyphRenderingMode).Value = glyphRenderingMode;
+
                 long start = Stopwatch.GetTimestamp();
                 long allocatedAtStart = GC.GetTotalAllocatedBytes();
                 bool useArray = Fonts.UsesGlyphTextureArray;
@@ -425,7 +473,7 @@ namespace osu.Framework.Benchmarks
                 int textureCount = textures.Select(texture => texture.NativeTexture).Distinct().Count();
                 int layerCount = textures.OfType<GlyphAtlasRegion>().Select(region => region.Layer).Distinct().Count();
                 Console.WriteLine(
-                    $"{host.DeviceDescription}; array={useArray}; preload={preloadedGlyphCount} glyphs; {workloadTitles.Length} workload strings / {codepoints.Length} unique scalars; {textureCount} native textures and {layerCount} array layers for visible glyphs.");
+                    $"{host.DeviceDescription}; glyphRenderingMode={glyphRenderingMode}; array={useArray}; preload={preloadedGlyphCount} glyphs; {workloadTitles.Length} workload strings / {codepoints.Length} unique scalars; {textureCount} native textures and {layerCount} array layers for visible glyphs.");
 
                 Add(rows);
 
