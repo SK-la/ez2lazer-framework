@@ -121,7 +121,7 @@ namespace osu.Framework.Configuration
         MapAbsoluteInputToWindow,
 
         /// <summary>
-        /// The glyph storage and rendering path used by text.
+        /// <see cref="GlyphRenderingMode"/> bound to framework font stores for <see cref="Graphics.Sprites.SpriteText"/>.
         /// </summary>
         GlyphRenderingMode,
     }

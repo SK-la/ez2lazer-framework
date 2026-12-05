@@ -6,5 +6,7 @@ namespace osu.Framework.Graphics.Rendering
     internal interface IGlyphTextureArray : INativeTexture
     {
         void SetRegionDataOwned(uint layer, int x, int y, int width, int height, byte[] coverage);
+
+        void FlushPendingMipmaps();
     }
 }

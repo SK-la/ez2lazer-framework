@@ -193,6 +193,9 @@ namespace osu.Framework.Graphics.Veldrid.Pipelines
                 Commands.GenerateMipmaps(resources[i].Texture);
         }
 
+        public void GenerateMipmaps(Texture texture)
+            => Commands.GenerateMipmaps(texture);
+
         public virtual void DisposeAfterGpuIdle()
         {
             Commands.Dispose();

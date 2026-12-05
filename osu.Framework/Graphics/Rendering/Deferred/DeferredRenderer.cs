@@ -41,7 +41,11 @@ namespace osu.Framework.Graphics.Rendering.Deferred
             => glyphArrayBatch ??= CreateQuadBatch<GlyphArrayVertex2D>(100, 1000);
 
         IGlyphTextureArray IGlyphTextureArrayRenderer.CreateGlyphTextureArray(int width, int height, uint layers)
-            => new VeldridGlyphTextureArray(this, width, height, layers);
+        {
+            var array = new VeldridGlyphTextureArray(this, width, height, layers);
+            RegisterGlyphTextureArray(array);
+            return array;
+        }
 
         protected override void Initialise(IGraphicsSurface graphicsSurface)
         {
@@ -151,6 +155,9 @@ namespace osu.Framework.Graphics.Rendering.Deferred
 
         void IVeldridRenderer.GenerateMipmaps(VeldridTexture texture)
             => Graphics.Commands.GenerateMipmaps(texture.GetResourceList().Single().Texture);
+
+        void IVeldridRenderer.GenerateMipmaps(Texture texture)
+            => Graphics.Commands.GenerateMipmaps(texture);
 
         public void RegisterUniformBufferForReset(IVeldridUniformBuffer veldridUniformBuffer)
             => uniformBufferResetList.Add(veldridUniformBuffer);

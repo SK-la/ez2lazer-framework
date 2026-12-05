@@ -59,8 +59,10 @@ namespace osu.Framework.Graphics.Sprites
 
         internal bool UsesDefaultTextureShader => ReferenceEquals(TextureShader, defaultTextureShader);
 
+        // Font-store policy plus default shader; does not imply every glyph in the line uses the array (see UsesGlyphTextureArrayLayout).
         internal bool ShouldUseGlyphTextureArray => UsesDefaultTextureShader && store?.UsesGlyphTextureArray == true;
 
+        // Entire laid-out line drew from GlyphAtlasRegion; draw node may batch into the R8 array shader path.
         internal bool UsesGlyphTextureArrayLayout { get; private set; }
 
         private bool glyphTextureArrayRequestedMode;

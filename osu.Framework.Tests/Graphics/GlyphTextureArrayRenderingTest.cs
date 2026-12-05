@@ -35,11 +35,8 @@ namespace osu.Framework.Tests.Graphics
         private const int layer_count = 2;
 
         [Test]
-        public void TestGlyphArrayUsesEnvironmentSettingCapturedAtFirstLookup()
+        public void TestGlyphArrayFollowsRendererCapability()
         {
-            const string environment_variable = "EZ2LAZER_GLYPH_TEXTURE_ARRAY";
-            string? previousSetting = Environment.GetEnvironmentVariable(environment_variable);
-            bool expectedEnabled = previousSetting != "0";
             bool wasDrawThread = ThreadSafety.IsDrawThread;
             ThreadSafety.IsDrawThread = true;
 
@@ -49,21 +46,19 @@ namespace osu.Framework.Tests.Graphics
 
             try
             {
-                firstFontStore = new FontStore(renderer, useAtlas: false);
-
                 if (!tryInitialiseRenderer(renderer, requireGlyphArraySupport: false))
                     return;
 
-                expectedEnabled &= GlyphTexturePool.SupportsArrayRendering(renderer);
+                bool expectedEnabled = GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.Automatic);
+
+                firstFontStore = new FontStore(renderer, useAtlas: false);
                 Assert.That(firstFontStore.UsesGlyphTextureArray, Is.EqualTo(expectedEnabled));
 
-                Environment.SetEnvironmentVariable(environment_variable, expectedEnabled ? "0" : null);
                 secondFontStore = new FontStore(renderer, useAtlas: false);
                 Assert.That(secondFontStore.UsesGlyphTextureArray, Is.EqualTo(expectedEnabled));
             }
             finally
             {
-                Environment.SetEnvironmentVariable(environment_variable, previousSetting);
                 secondFontStore?.Dispose();
                 firstFontStore?.Dispose();
 
@@ -92,7 +87,8 @@ namespace osu.Framework.Tests.Graphics
                 var mode = new Bindable<GlyphRenderingMode>();
                 fontStore.SetGlyphRenderingMode(mode);
 
-                bool r8Enabled = GlyphTexturePool.IsEnabled(renderer);
+                bool automaticEnabled = GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.Automatic);
+                bool r8Enabled = GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.R8Glyph);
 
                 mode.Value = GlyphRenderingMode.RGBAGlyph;
                 Assert.That(fontStore.UsesGlyphTextureArray, Is.False);
@@ -101,7 +97,7 @@ namespace osu.Framework.Tests.Graphics
                 Assert.That(fontStore.UsesGlyphTextureArray, Is.EqualTo(r8Enabled));
 
                 mode.Value = GlyphRenderingMode.Automatic;
-                Assert.That(fontStore.UsesGlyphTextureArray, Is.EqualTo(r8Enabled));
+                Assert.That(fontStore.UsesGlyphTextureArray, Is.EqualTo(automaticEnabled));
             }
             finally
             {
@@ -507,7 +503,7 @@ namespace osu.Framework.Tests.Graphics
                 if (!tryInitialiseRenderer(renderer))
                     return;
 
-                glyphPool = GlyphTexturePool.CreateForTesting(renderer, 32, 1);
+                glyphPool = GlyphTexturePool.CreateForTesting(renderer, 128, 1);
                 smallUpload = new TextureUpload(new RgbaImage(glyph_size / 2, glyph_size / 2, new Rgba32(255, 255, 255)));
                 largeUpload = new TextureUpload(new RgbaImage(24, 24, new Rgba32(255, 255, 255)));
 
@@ -566,7 +562,7 @@ namespace osu.Framework.Tests.Graphics
             {
                 renderer.InitialiseOffline(target_size, target_size);
 
-                if (requireGlyphArraySupport && !GlyphTexturePool.SupportsArrayRendering(renderer))
+                if (requireGlyphArraySupport && !GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.R8Glyph))
                 {
                     Assert.Ignore($"Glyph texture arrays are not enabled for the {renderer.SurfaceType} renderer.");
                     return false;

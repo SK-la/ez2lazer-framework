@@ -132,7 +132,7 @@ namespace osu.Framework.Tests.Visual.Ez
             AddLabel($"Glyph texture array test path active: {arrayEnabled}");
             AddLabel("R8 glyph arrays are supported by the immediate D3D11 renderer. This scene force-enables the array path.");
             AddLabel("The comparison grid renders identical TTF and BMFont samples through R8 arrays and legacy RGBA textures.");
-            AddLabel("Set EZ2LAZER_GLYPH_TEXTURE_ARRAY=0 before launch to disable the production array path outside this scene.");
+            AddLabel("Set Framework GlyphRenderingMode to RGBAGlyph to disable the production array path outside this scene.");
             AddLabel("The bundled outline fixture is Roboto Latin. This scene does not measure CJK font coverage or fallback shaping.");
 
             if (arrayEnabled)
