@@ -157,7 +157,7 @@ namespace osu.Framework.Tests.Ez
                                 weather.Fireflies = FirefliesSettings.Default with { Density = 0.8f, MovementRadius = 30, MinSize = 3, MaxSize = 10 };
                                 break;
                             case WeatherEffect.RainOnWater:
-                                weather.RainOnWater = RainOnWaterSettings.Default with { Density = 0.8f, RippleSize = 80, RefractionStrength = 0.8f };
+                                weather.RainOnWater = new RainOnWaterSettings(Density: 0.8f, RippleSize: 80, RefractionStrength: 0.8f);
                                 break;
                         }
                     }).ConfigureAwait(false);

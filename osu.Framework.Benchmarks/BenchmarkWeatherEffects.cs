@@ -174,7 +174,7 @@ namespace osu.Framework.Benchmarks
                         };
                         break;
                     case WeatherEffect.RainOnWater:
-                        weather.RainOnWater = RainOnWaterSettings.Default with { Density = 1, RippleSize = 80, RefractionStrength = 1 };
+                        weather.RainOnWater = new RainOnWaterSettings(Density: 1, RippleSize: 80, RefractionStrength: 1);
                         break;
                 }
 
