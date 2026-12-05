@@ -47,6 +47,12 @@ namespace osu.Framework.Benchmarks
                 return;
             }
 
+            if (Array.IndexOf(args, "--weather-effects") >= 0)
+            {
+                BenchmarkWeatherEffects.Run();
+                return;
+            }
+
             BenchmarkSwitcher
                 .FromAssembly(typeof(Program).Assembly)
                 .Run(args, DefaultConfig.Instance.WithOption(ConfigOptions.DisableOptimizationsValidator, true));

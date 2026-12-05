@@ -1,6 +1,8 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using osuTK.Graphics;
+
 namespace osu.Framework.Graphics.Containers
 {
     public enum WeatherEffect
@@ -10,6 +12,9 @@ namespace osu.Framework.Graphics.Containers
         Underwater,
         OvercastRain,
         UnderwaterLightCurtain,
+        RisingParticles,
+        Fireflies,
+        RainOnWater,
     }
 
     public enum WeatherEffectScope
@@ -20,7 +25,7 @@ namespace osu.Framework.Graphics.Containers
     }
 
     /// <summary>
-    /// Finite heat distortion in screen pixels and wave scale, with warm tint in the normalized range (0–1).
+    /// Heat distortion strength in screen pixels, caustic scale, and warm-channel mix weight.
     /// </summary>
     public readonly record struct DesertHeatSettings(float Amplitude, float Scale, float Tint)
     {
@@ -28,7 +33,7 @@ namespace osu.Framework.Graphics.Containers
     }
 
     /// <summary>
-    /// Finite caustic scale and light brightness, with underwater tint in the normalized range (0–1).
+    /// Caustic pattern scale, highlight brightness, and underwater colour mix weight.
     /// </summary>
     public readonly record struct UnderwaterSettings(float Scale, float Brightness, float Tint)
     {
@@ -36,7 +41,8 @@ namespace osu.Framework.Graphics.Containers
     }
 
     /// <summary>
-    /// Rain density and overcast darkening in the normalized range (0–1), with finite horizontal wind.
+    /// <see cref="Density"/> is a unit-interval spawn threshold for rain streaks.
+    /// <see cref="Wind"/> shifts streaks horizontally. <see cref="Cloudiness"/> scales desaturation and dimming.
     /// </summary>
     public readonly record struct OvercastRainSettings(float Density, float Wind, float Cloudiness)
     {
@@ -44,10 +50,38 @@ namespace osu.Framework.Graphics.Containers
     }
 
     /// <summary>
-    /// Finite light curtain fold scale and brightness, positive downward falloff, and sway amplitude in the normalized range (0–1).
+    /// Light curtain fold scale, brightness, downward <see cref="Falloff"/> exponent, and horizontal sway weight.
+    /// <see cref="Falloff"/> must be positive.
     /// </summary>
     public readonly record struct UnderwaterLightCurtainSettings(float Scale, float Brightness, float Falloff, float Sway)
     {
         public static UnderwaterLightCurtainSettings Default => new UnderwaterLightCurtainSettings(1, 0.5f, 2, 0.35f);
+    }
+
+    /// <summary>
+    /// <see cref="Density"/> is a unit-interval cell occupancy threshold.
+    /// <see cref="SwayAmplitude"/>, <see cref="MinSize"/> and <see cref="MaxSize"/> are in screen pixels.
+    /// <see cref="BreathingAmplitude"/> scales the breathing modulation. <see cref="ColourVariation"/> mixes <see cref="BaseColour"/> toward procedural variation.
+    /// </summary>
+    public readonly record struct RisingParticlesSettings(float Density, float SwayAmplitude, float MinSize, float MaxSize, float BreathingAmplitude, Color4 BaseColour, float ColourVariation)
+    {
+        public static RisingParticlesSettings Default => new RisingParticlesSettings(0.35f, 16, 1, 3.5f, 0.3f, new Color4(0.65f, 0.9f, 0.72f, 0.8f), 0.15f);
+    }
+
+    /// <summary>
+    /// <see cref="Density"/> is a unit-interval cell occupancy threshold.
+    /// <see cref="MovementRadius"/>, <see cref="MinSize"/> and <see cref="MaxSize"/> are in screen pixels.
+    /// </summary>
+    public readonly record struct FirefliesSettings(float Density, float MovementRadius, float MinSize, float MaxSize, float BreathingAmplitude, Color4 BaseColour, float ColourVariation)
+    {
+        public static FirefliesSettings Default => new FirefliesSettings(0.15f, 24, 1, 3.5f, 0.7f, new Color4(0.95f, 1, 0.45f, 1), 0.2f);
+    }
+
+    /// <summary>
+    /// <see cref="Density"/> is a unit-interval ripple spawn threshold. <see cref="RippleSize"/> is the expanding radius in screen pixels.
+    /// </summary>
+    public readonly record struct RainOnWaterSettings(float Density, float RippleSize, float RefractionStrength)
+    {
+        public static RainOnWaterSettings Default => new RainOnWaterSettings(0.35f, 60, 0.35f);
     }
 }

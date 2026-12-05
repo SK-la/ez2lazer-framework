@@ -20,7 +20,7 @@ using osuTK.Input;
 
 namespace osu.Framework.Tests.Visual.Ez
 {
-    [System.ComponentModel.Description("Weather effects: heat haze, underwater caustics, blue-cyan light curtains, rain, and live tuning")]
+    [System.ComponentModel.Description("Weather effects: heat haze, underwater caustics, light curtains, rain, particles, fireflies, and live tuning")]
     public partial class TestSceneWeatherEffects : ManualInputManagerTestScene
     {
         public override bool AutomaticallyRunFirstStep => false;
@@ -33,6 +33,10 @@ namespace osu.Framework.Tests.Visual.Ez
         private BasicButton foregroundButton = null!;
         private SpriteText? status;
         private StepSlider<float>? animationSpeedSlider;
+        private StepSlider<float>? risingParticleMinSizeSlider;
+        private StepSlider<float>? risingParticleMaxSizeSlider;
+        private StepSlider<float>? fireflyMinSizeSlider;
+        private StepSlider<float>? fireflyMaxSizeSlider;
         private int childClicks;
         private int foregroundClicks;
 
@@ -122,6 +126,8 @@ namespace osu.Framework.Tests.Visual.Ez
                 AddStep($"weather: {effect}", () => weather.Effect = effect);
             AddStep("preview heat", () => weather.Effect = WeatherEffect.DesertHeat);
             AddStep("preview underwater light curtain", ShowLightCurtainPreview);
+            AddStep("preview fireflies", ShowFirefliesPreview);
+            AddStep("preview rain on water", ShowRainOnWaterPreview);
             AddStep("wide light curtain preview", ShowWideLightCurtainPreview);
             AddStep("use comparison grid", () =>
             {
@@ -162,6 +168,27 @@ namespace osu.Framework.Tests.Visual.Ez
             AddSliderStep("rain: density", 0f, 1f, 0.45f, value => weather.OvercastRain = weather.OvercastRain with { Density = value });
             AddSliderStep("rain: wind", -2f, 2f, 0.2f, value => weather.OvercastRain = weather.OvercastRain with { Wind = value });
             AddSliderStep("rain: overcast", 0f, 1f, 0.4f, value => weather.OvercastRain = weather.OvercastRain with { Cloudiness = value });
+            AddSliderStep("particles: density", 0f, 1f, 0.35f, value => weather.RisingParticles = weather.RisingParticles with { Density = value });
+            AddSliderStep("particles: sway amplitude (px)", 0f, 32f, 16f, value => weather.RisingParticles = weather.RisingParticles with { SwayAmplitude = value });
+            AddSliderStep("particles: breathing", 0f, 1f, 0.3f, value => weather.RisingParticles = weather.RisingParticles with { BreathingAmplitude = value });
+            AddSliderStep("particles: base red", 0f, 1f, 0.65f, value => setRisingParticleColour(c => new Color4(value, c.G, c.B, c.A)));
+            AddSliderStep("particles: base green", 0f, 1f, 0.9f, value => setRisingParticleColour(c => new Color4(c.R, value, c.B, c.A)));
+            AddSliderStep("particles: base blue", 0f, 1f, 0.72f, value => setRisingParticleColour(c => new Color4(c.R, c.G, value, c.A)));
+            AddSliderStep("particles: base alpha", 0f, 1f, 0.8f, value => setRisingParticleColour(c => new Color4(c.R, c.G, c.B, value)));
+            AddSliderStep("particles: colour variation", 0f, 1f, 0.15f, value => weather.RisingParticles = weather.RisingParticles with { ColourVariation = value });
+            addParticleSizeSliders();
+            AddSliderStep("fireflies: density", 0f, 1f, 0.15f, value => weather.Fireflies = weather.Fireflies with { Density = value });
+            AddSliderStep("fireflies: movement radius (px)", 0f, 32f, 24f, value => weather.Fireflies = weather.Fireflies with { MovementRadius = value });
+            AddSliderStep("fireflies: breathing", 0f, 1f, 0.7f, value => weather.Fireflies = weather.Fireflies with { BreathingAmplitude = value });
+            AddSliderStep("fireflies: base red", 0f, 1f, 0.95f, value => setFireflyColour(c => new Color4(value, c.G, c.B, c.A)));
+            AddSliderStep("fireflies: base green", 0f, 1f, 1f, value => setFireflyColour(c => new Color4(c.R, value, c.B, c.A)));
+            AddSliderStep("fireflies: base blue", 0f, 1f, 0.45f, value => setFireflyColour(c => new Color4(c.R, c.G, value, c.A)));
+            AddSliderStep("fireflies: base alpha", 0f, 1f, 1f, value => setFireflyColour(c => new Color4(c.R, c.G, c.B, value)));
+            AddSliderStep("fireflies: colour variation", 0f, 1f, 0.2f, value => weather.Fireflies = weather.Fireflies with { ColourVariation = value });
+            addFireflySizeSliders();
+            AddSliderStep("water rain: density", 0f, 1f, 0.35f, value => weather.RainOnWater = weather.RainOnWater with { Density = value });
+            AddSliderStep("water rain: ripple size (px)", 1f, 80f, 60f, value => weather.RainOnWater = weather.RainOnWater with { RippleSize = value });
+            AddSliderStep("water rain: refraction", 0f, 1f, 0.35f, value => weather.RainOnWater = weather.RainOnWater with { RefractionStrength = value });
             AddToggleStep("rounded clipping", value => weather.CornerRadius = value ? 70 : 0);
             AddSliderStep("panel opacity", 0.1f, 1f, 1f, value => weather.Alpha = value);
             AddStep("reset all weather parameters", () =>
@@ -177,16 +204,114 @@ namespace osu.Framework.Tests.Visual.Ez
                 weather.Underwater = UnderwaterSettings.Default;
                 weather.UnderwaterLightCurtain = UnderwaterLightCurtainSettings.Default;
                 weather.OvercastRain = OvercastRainSettings.Default;
+                weather.RisingParticles = RisingParticlesSettings.Default;
+                weather.Fireflies = FirefliesSettings.Default;
+                weather.RainOnWater = RainOnWaterSettings.Default;
                 weather.CornerRadius = 24;
                 originalBackground.SetDeepWater(false);
                 effectBackground.SetDeepWater(false);
             });
         }
 
+        private void addParticleSizeSliders()
+        {
+            Scheduler.Add(() =>
+            {
+                StepsContainer.Add(risingParticleMinSizeSlider = new StepSlider<float>("particles: minimum size (px)", 0.5f, 32f, 1f)
+                {
+                    ValueChanged = _ => updateRisingParticleSizes(),
+                });
+                StepsContainer.Add(risingParticleMaxSizeSlider = new StepSlider<float>("particles: maximum size (px)", 0.5f, 32f, 3.5f)
+                {
+                    ValueChanged = _ => updateRisingParticleSizes(),
+                });
+            }, false);
+        }
+
+        private void addFireflySizeSliders()
+        {
+            Scheduler.Add(() =>
+            {
+                StepsContainer.Add(fireflyMinSizeSlider = new StepSlider<float>("fireflies: minimum size (px)", 0.5f, 32f, 1f)
+                {
+                    ValueChanged = _ => updateFireflySizes(),
+                });
+                StepsContainer.Add(fireflyMaxSizeSlider = new StepSlider<float>("fireflies: maximum size (px)", 0.5f, 32f, 3.5f)
+                {
+                    ValueChanged = _ => updateFireflySizes(),
+                });
+            }, false);
+        }
+
+        private void updateRisingParticleSizes()
+        {
+            if (risingParticleMinSizeSlider == null || risingParticleMaxSizeSlider == null)
+                return;
+
+            var settings = weather.RisingParticles;
+            float minSize = risingParticleMinSizeSlider.Current.Value;
+            float maxSize = risingParticleMaxSizeSlider.Current.Value;
+            if (minSize > maxSize)
+            {
+                maxSize = minSize;
+                setSliderValue(risingParticleMaxSizeSlider, maxSize);
+            }
+
+            weather.RisingParticles = settings with { MinSize = minSize, MaxSize = maxSize };
+        }
+
+        private void updateFireflySizes()
+        {
+            if (fireflyMinSizeSlider == null || fireflyMaxSizeSlider == null)
+                return;
+
+            var settings = weather.Fireflies;
+            float minSize = fireflyMinSizeSlider.Current.Value;
+            float maxSize = fireflyMaxSizeSlider.Current.Value;
+            if (minSize > maxSize)
+            {
+                maxSize = minSize;
+                setSliderValue(fireflyMaxSizeSlider, maxSize);
+            }
+
+            weather.Fireflies = settings with { MinSize = minSize, MaxSize = maxSize };
+        }
+
+        private void setSliderValue(StepSlider<float>? slider, float value)
+        {
+            if (slider != null && slider.Current.Value != value)
+                slider.Current.Value = value;
+        }
+
+        private void setRisingParticleColour(Func<Color4, Color4> update)
+        {
+            var settings = weather.RisingParticles;
+            weather.RisingParticles = settings with { BaseColour = update(settings.BaseColour) };
+        }
+
+        private void setFireflyColour(Func<Color4, Color4> update)
+        {
+            var settings = weather.Fireflies;
+            weather.Fireflies = settings with { BaseColour = update(settings.BaseColour) };
+        }
+
         public void ShowLightCurtainPreview()
         {
             restoreComparison();
             weather.Effect = WeatherEffect.UnderwaterLightCurtain;
+            resumeLiveAnimation();
+            originalBackground.SetDeepWater(true);
+            effectBackground.SetDeepWater(true);
+        }
+
+        public void ShowFirefliesPreview() => showWaterPreview(WeatherEffect.Fireflies);
+
+        public void ShowRainOnWaterPreview() => showWaterPreview(WeatherEffect.RainOnWater);
+
+        private void showWaterPreview(WeatherEffect effect)
+        {
+            restoreComparison();
+            weather.Effect = effect;
             resumeLiveAnimation();
             originalBackground.SetDeepWater(true);
             effectBackground.SetDeepWater(true);
@@ -238,6 +363,9 @@ namespace osu.Framework.Tests.Visual.Ez
         [TestCase(WeatherEffect.Underwater)]
         [TestCase(WeatherEffect.OvercastRain)]
         [TestCase(WeatherEffect.UnderwaterLightCurtain)]
+        [TestCase(WeatherEffect.RisingParticles)]
+        [TestCase(WeatherEffect.Fireflies)]
+        [TestCase(WeatherEffect.RainOnWater)]
         public void TestSwitchingPreservesChildrenAndInput(WeatherEffect effect)
         {
             Drawable[]? originalChildren = null;
