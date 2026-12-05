@@ -95,6 +95,23 @@ namespace osu.Framework.Tests.Ez
         }
 
         [Test]
+        public void TestFaceIndexNamedInstanceIsPreservedWithoutExplicitVariation()
+        {
+            using var faceIndexedFont = new OutlineFont(
+                new NamespacedResourceStore<byte[]>(
+                    new DllResourceStore(typeof(Game).Assembly), @"Resources"
+                ),
+                @"Fonts/Roboto/Roboto",
+                (2 << 16) | 1
+            );
+
+            RawFontVariation? variation = faceIndexedFont.DecodeFontVariation(null);
+
+            Assert.That(variation, Is.Not.Null);
+            Assert.That(variation!.NamedInstance, Is.EqualTo(2));
+        }
+
+        [Test]
         public void TestManyAxes()
         {
             var variation = new FontVariation
