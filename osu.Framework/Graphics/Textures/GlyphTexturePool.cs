@@ -17,7 +17,7 @@ namespace osu.Framework.Graphics.Textures
     {
         internal const int DEFAULT_PAGE_SIZE = 2048;
         internal const int DEFAULT_PAGE_COUNT = 8;
-        private const int glyph_padding = 4;
+        private const int glyph_padding = TextureAtlas.PADDING;
         private const int reclamation_retry_interval = 128;
 
         private static readonly Lock pool_lock = new Lock();

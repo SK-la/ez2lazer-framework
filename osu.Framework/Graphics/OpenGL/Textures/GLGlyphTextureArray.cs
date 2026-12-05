@@ -17,6 +17,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
         private readonly GLRenderer renderer;
         private readonly uint layerCount;
         private readonly TextureFilteringMode filteringMode;
+        private readonly long byteSize;
         private readonly Queue<LayerUpload> uploads = new Queue<LayerUpload>();
 
         private int textureId;
@@ -79,6 +80,8 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             this.renderer = renderer;
             layerCount = layers;
             this.filteringMode = filteringMode;
+            uint mipLevelCount1 = (uint)calculateMipLevelCount(width, height);
+            byteSize = calculateByteSize(width, height, layers, mipLevelCount1);
             Width = width;
             Height = height;
         }
@@ -114,6 +117,8 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
             ThreadSafety.EnsureDrawThread();
 
+            bool uploaded = false;
+
             if (!tryTakeUpload(out LayerUpload? upload))
             {
                 if (!BypassTextureUploadQueueing && !UploadComplete)
@@ -142,6 +147,8 @@ namespace osu.Framework.Graphics.OpenGL.Textures
                                 upload.Width, upload.Height, 1, PixelFormat.Red, PixelType.UnsignedByte, (IntPtr)coverage);
                         }
                     }
+
+                    uploaded = true;
                 } while (tryTakeUpload(out upload));
             }
             finally
@@ -150,10 +157,19 @@ namespace osu.Framework.Graphics.OpenGL.Textures
                 GL.PixelStore(PixelStoreParameter.UnpackAlignment, unpackAlignment);
             }
 
-            if (!BypassTextureUploadQueueing && !UploadComplete)
+            bool uploadComplete = UploadComplete;
+
+            if (!BypassTextureUploadQueueing && !uploadComplete)
                 renderer.EnqueueTextureUpload(this);
 
-            return true;
+            if (uploaded && uploadComplete)
+            {
+                renderer.BindTexture(this);
+                GL.Hint(HintTarget.GenerateMipmapHint, HintMode.Nicest);
+                GL.GenerateMipmap(TextureTarget.Texture2DArray);
+            }
+
+            return uploaded;
         }
 
         private bool tryTakeUpload([NotNullWhen(true)] out LayerUpload? upload)
@@ -182,17 +198,18 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
             renderer.BindTexture(this);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureBaseLevel, 0);
-            GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMaxLevel, 0);
-            int filter = (int)(filteringMode == TextureFilteringMode.Linear ? All.Linear : All.Nearest);
-            GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, filter);
-            GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMagFilter, filter);
+            GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMaxLevel, IRenderer.MAX_MIPMAP_LEVELS);
+            int minFilter = (int)(filteringMode == TextureFilteringMode.Linear ? All.LinearMipmapLinear : All.Nearest);
+            int magFilter = (int)(filteringMode == TextureFilteringMode.Linear ? All.Linear : All.Nearest);
+            GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, minFilter);
+            GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMagFilter, magFilter);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapR, (int)TextureWrapMode.ClampToEdge);
             GL.TexImage3D(TextureTarget3d.Texture2DArray, 0, TextureComponentCount.R8, Width, Height, (int)layerCount, 0,
                 PixelFormat.Red, PixelType.UnsignedByte, IntPtr.Zero);
 
-            memoryLease = NativeMemoryTracker.AddMemory(this, (long)Width * Height * layerCount);
+            memoryLease = NativeMemoryTracker.AddMemory(this, byteSize);
         }
 
         public void FlushUploads()
@@ -201,7 +218,26 @@ namespace osu.Framework.Graphics.OpenGL.Textures
                 uploads.Clear();
         }
 
-        public int GetByteSize() => checked((int)((long)Width * Height * layerCount));
+        public int GetByteSize() => checked((int)byteSize);
+
+        private static int calculateMipLevelCount(int width, int height)
+            => 1 + (int)Math.Floor(Math.Log(Math.Max(width, height), 2));
+
+        private static long calculateByteSize(int width, int height, uint layers, uint mipLevels)
+        {
+            long bytes = 0;
+            int mipWidth = width;
+            int mipHeight = height;
+
+            for (uint level = 0; level < mipLevels; level++)
+            {
+                bytes += (long)mipWidth * mipHeight * layers;
+                mipWidth = Math.Max(1, mipWidth / 2);
+                mipHeight = Math.Max(1, mipHeight / 2);
+            }
+
+            return bytes;
+        }
 
         public void Dispose()
         {

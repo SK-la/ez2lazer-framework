@@ -503,7 +503,7 @@ namespace osu.Framework.Tests.Graphics
                 if (!tryInitialiseRenderer(renderer))
                     return;
 
-                glyphPool = GlyphTexturePool.CreateForTesting(renderer, 32, 1);
+                glyphPool = GlyphTexturePool.CreateForTesting(renderer, 128, 1);
                 smallUpload = new TextureUpload(new RgbaImage(glyph_size / 2, glyph_size / 2, new Rgba32(255, 255, 255)));
                 largeUpload = new TextureUpload(new RgbaImage(24, 24, new Rgba32(255, 255, 255)));
 

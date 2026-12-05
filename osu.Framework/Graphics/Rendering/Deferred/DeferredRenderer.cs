@@ -152,6 +152,9 @@ namespace osu.Framework.Graphics.Rendering.Deferred
         void IVeldridRenderer.GenerateMipmaps(VeldridTexture texture)
             => Graphics.Commands.GenerateMipmaps(texture.GetResourceList().Single().Texture);
 
+        void IVeldridRenderer.GenerateMipmaps(Texture texture)
+            => Graphics.Commands.GenerateMipmaps(texture);
+
         public void RegisterUniformBufferForReset(IVeldridUniformBuffer veldridUniformBuffer)
             => uniformBufferResetList.Add(veldridUniformBuffer);
 
