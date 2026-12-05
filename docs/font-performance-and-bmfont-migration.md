@@ -73,9 +73,16 @@ Windows D3D11，AMD Radeon RX 6800，Release，`ez2lazer.game.resources 2026.111
 
 ### 平台与正确性状态
 
-- **D3D11（Windows）**：`GlyphTextureArrayRenderingTest` 11/11；多层 Roboto 1,504 glyph coverage 与 framebuffer parity 见 [#57 2026-12-03](https://github.com/SK-la/ez2lazer-framework/issues/57#issuecomment)。历史 CI 失败（有色 BMFont fixture、Metal/Vulkan pipeline NRE）已在后续 PR 中部分修复；**PR #60 合入后**需在全后端矩阵重跑测试并更新本节，不能沿用 2026-11 的 TRX 结论。
-- **OpenGL / GLES / Deferred**：数组路径在 capability 满足时与即时 D3D11 相同；离屏读回与 CI 矩阵为下一检查点。
-- **Vulkan**：生产路径仍关闭；Metal 以目标机 CI/手测为准。
+核对日期 2026-12-05（#61 合入后，`codex/font-pipeline-bus` 增量）。
+
+- **D3D11（Windows）**：`GlyphTextureArrayRenderingTest` 11/11；`GlyphTextureArrayBackendMatrixTest` 覆盖 **Veldrid 即时**与 **Deferred** 离屏池分配 + 帧上传；`GlyphTextureArrayPolicyTest` 覆盖无 GPU 的策略否定路径。多层 Roboto coverage 与 framebuffer parity 见 [#57 2026-12-03](https://github.com/SK-la/ez2lazer-framework/issues/57#issuecomment)。
+- **Deferred（D3D11）**：与 Veldrid 共用 `VeldridGlyphTextureArray` 与 `FlushPendingMipmaps`（队列排空后生成 mip）；自动化仅冒烟，读回 parity 仍主要依赖 Veldrid 即时测试。
+- **OpenGL / GLES**：`GLGlyphTextureArray` 与帧末 mip 逻辑已对齐；缺稳定无头 GL 初始化时，矩阵项依赖带窗口的手测或 CI 机。
+- **Vulkan / Metal**：生产默认策略仍非 D3D11 Automatic 路径；以目标机 CI/手测为准。
+
+```powershell
+dotnet test osu.Framework.Tests/osu.Framework.Tests.csproj -c Release --filter FullyQualifiedName~GlyphTextureArray
+```
 
 ## 字体下线追踪
 
