@@ -163,7 +163,11 @@ namespace osu.Framework.IO.Stores
                 if (activeStore != null
                     && string.Equals(selectedFamily, familyName, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(selectedStyle, styleName, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Cancel any pending selection that would otherwise replace the reaffirmed font.
+                    selectionVersion++;
                     return true;
+                }
 
                 version = ++selectionVersion;
             }
