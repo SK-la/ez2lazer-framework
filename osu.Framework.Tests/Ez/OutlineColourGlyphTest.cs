@@ -180,7 +180,7 @@ namespace osu.Framework.Tests.Ez
             private void load(FrameworkConfigManager config)
             {
                 this.config = config;
-                config.SetValue(FrameworkSetting.GlyphRenderingMode, GlyphRenderingMode.Legacy);
+                config.SetValue(FrameworkSetting.GlyphRenderingMode, GlyphRenderingMode.RGBAGlyph);
                 Fonts.AddTextureSource(new OutlineGlyphStore(font, nameOverride: font_family));
                 Add(text);
             }
@@ -204,14 +204,15 @@ namespace osu.Framework.Tests.Ez
 
                 using RgbaImage image = capture.GetAwaiter().GetResult();
                 bool requestedArray = text.ShouldUseGlyphTextureArray;
-                var glyph = Fonts.GetForSpriteText(font_family, colour_glyph, requestedArray) as TexturedCharacterGlyph;
+                char renderedGlyph = text.Text.ToString()[0];
+                var glyph = Fonts.GetForSpriteText(font_family, renderedGlyph, requestedArray) as TexturedCharacterGlyph;
                 bool preservedColour = glyph is { HasColour: true, Texture: not GlyphAtlasRegion };
                 var frame = new ColourFrame(requestedArray, text.UsesGlyphTextureArrayLayout, preservedColour, image.PixelSpan.ToArray());
 
                 if (LegacyFrame == null)
                 {
                     LegacyFrame = frame;
-                    config.SetValue(FrameworkSetting.GlyphRenderingMode, GlyphRenderingMode.R8GlyphArray);
+                    config.SetValue(FrameworkSetting.GlyphRenderingMode, GlyphRenderingMode.R8Glyph);
                     framesInMode = 0;
                     capture = null;
                 }
