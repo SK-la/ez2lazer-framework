@@ -49,12 +49,12 @@ namespace osu.Framework.Tests.Configuration
             {
                 using (var configManager = new FrameworkConfigManager(storage))
                 {
-                    configManager.GetBindable<GlyphRenderingMode>(FrameworkSetting.GlyphRenderingMode).Value = GlyphRenderingMode.Legacy;
+                    configManager.GetBindable<GlyphRenderingMode>(FrameworkSetting.GlyphRenderingMode).Value = GlyphRenderingMode.RGBAGlyph;
                 }
 
                 using (var configManager = new FrameworkConfigManager(storage))
                 {
-                    Assert.IsTrue(configManager.GetBindable<GlyphRenderingMode>(FrameworkSetting.GlyphRenderingMode).Value == GlyphRenderingMode.Legacy);
+                    Assert.IsTrue(configManager.GetBindable<GlyphRenderingMode>(FrameworkSetting.GlyphRenderingMode).Value == GlyphRenderingMode.RGBAGlyph);
                 }
             }
         }
