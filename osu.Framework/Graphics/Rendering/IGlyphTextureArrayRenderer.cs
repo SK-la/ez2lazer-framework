@@ -5,6 +5,7 @@ using osu.Framework.Graphics.Rendering.Vertices;
 
 namespace osu.Framework.Graphics.Rendering
 {
+    // Renderer capability for the shared SpriteText R8 glyph texture array.
     internal interface IGlyphTextureArrayRenderer : IRenderer
     {
         bool SupportsGlyphTextureArrays { get; }
