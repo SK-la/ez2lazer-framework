@@ -131,6 +131,8 @@ namespace osu.Framework.Graphics.Textures
                         coverage[targetRow + column] = pixels[sourceRow + column].A;
                 }
 
+                replicateCoveragePadding(coverage, uploadWidth, uploadHeight, upload.Width, upload.Height);
+
                 nativeTexture.SetRegionDataOwned((uint)layer, x, y, uploadWidth, uploadHeight, coverage);
                 glyph = new GlyphAtlasRegion(Texture, new RectangleI(x + glyph_padding, y + glyph_padding, upload.Width, upload.Height), layer);
                 allocations.Add(new GlyphAllocation(x, y, uploadWidth, uploadHeight, layer, new WeakReference<GlyphAtlasRegion>(glyph)));
@@ -156,11 +158,36 @@ namespace osu.Framework.Graphics.Textures
                 for (int row = 0; row < upload.Height; row++)
                     pixels.Slice(row * upload.Width, upload.Width).CopyTo(coverage.AsSpan((row + glyph_padding) * uploadWidth + glyph_padding, upload.Width));
 
+                replicateCoveragePadding(coverage, uploadWidth, uploadHeight, upload.Width, upload.Height);
+
                 nativeTexture.SetRegionDataOwned((uint)layer, x, y, uploadWidth, uploadHeight, coverage);
                 glyph = new GlyphAtlasRegion(Texture, new RectangleI(x + glyph_padding, y + glyph_padding, upload.Width, upload.Height), layer);
                 allocations.Add(new GlyphAllocation(x, y, uploadWidth, uploadHeight, layer, new WeakReference<GlyphAtlasRegion>(glyph)));
                 Interlocked.Increment(ref glyphCount);
                 return true;
+            }
+        }
+
+        private static void replicateCoveragePadding(Span<byte> coverage, int uploadWidth, int uploadHeight, int glyphWidth, int glyphHeight)
+        {
+            const int inner_x = glyph_padding;
+            const int inner_y = glyph_padding;
+
+            for (int y = 0; y < uploadHeight; y++)
+            {
+                int sampleY = Math.Clamp(y, inner_y, inner_y + glyphHeight - 1);
+                int sampleRow = sampleY * uploadWidth;
+                int destRow = y * uploadWidth;
+                byte left = coverage[sampleRow + inner_x];
+                byte right = coverage[sampleRow + inner_x + glyphWidth - 1];
+
+                coverage.Slice(destRow, inner_x).Fill(left);
+
+                int rightPaddingOffset = inner_x + glyphWidth;
+                int rightPaddingLength = uploadWidth - rightPaddingOffset;
+
+                if (rightPaddingLength > 0)
+                    coverage.Slice(destRow + rightPaddingOffset, rightPaddingLength).Fill(right);
             }
         }
 
