@@ -96,8 +96,19 @@ namespace osu.Framework.IO.Stores
         }
 
         internal bool UsesGlyphTextureArray
-            => (glyphTextureArrayForcedForVisualTest || currentGlyphRenderingMode != GlyphRenderingMode.RGBAGlyph)
-               && ensureGlyphTexturePool() != null;
+        {
+            get
+            {
+                if (glyphTextureArrayForcedForVisualTest)
+                    return ensureGlyphTexturePool() != null;
+
+                if (currentGlyphRenderingMode == GlyphRenderingMode.RGBAGlyph)
+                    return false;
+
+                return GlyphTextureArrayPolicy.ShouldUseSharedPool(glyphRenderer, currentGlyphRenderingMode)
+                       && ensureGlyphTexturePool() != null;
+            }
+        }
 
         internal int GlyphTextureArrayFallbackCount => glyphTexturePool?.FallbackCount ?? 0;
 
@@ -123,13 +134,13 @@ namespace osu.Framework.IO.Stores
         {
             if (glyphTexturePool != null
                 || Volatile.Read(ref glyphTexturePoolReleased) != 0
-                || !GlyphTexturePool.SupportsArrayRendering(glyphRenderer))
+                || !GlyphTextureArrayPolicy.ShouldUseSharedPool(glyphRenderer, currentGlyphRenderingMode))
                 return glyphTexturePool;
 
             lock (arrayGlyphCacheLock)
             {
                 if (glyphTexturePool == null && glyphTexturePoolReleased == 0)
-                    glyphTexturePool = GlyphTexturePool.Create(glyphRenderer);
+                    glyphTexturePool = GlyphTexturePool.Create(glyphRenderer, currentGlyphRenderingMode);
 
                 return glyphTexturePool;
             }

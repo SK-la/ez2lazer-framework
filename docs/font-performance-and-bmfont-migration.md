@@ -6,7 +6,7 @@
 
 - 以可分发的 TTF/OTF/TTC 作为游戏 UI 主字体。待替代字体的覆盖、观感、内存和响应延迟通过验证后，移除 Torus、Torus
   Alternate、Venera 及其他授权敏感的随包 BMFont。最终保留 1–2 套许可明确的 BMFont 作为末级兜底，具体字库待覆盖测试选定。
-- 现阶段继续通过 R8 字形纹理数组降低跨页绘制和纹理占用。D3D11 上已有跨页绘制/绑定与分配/载荷证据（见 [#57](https://github.com/SK-la/ez2lazer-framework/issues/57)）。**PR #60** 起各声明 `SupportsGlyphTextureArrays` 的 renderer 在 `Automatic` 下按能力启用数组；`RGBAGlyph` 强制 legacy。TTF 与 BMFont 的同源性能比较仍待完成。
+- 现阶段继续通过 R8 字形纹理数组降低跨页绘制和纹理占用。D3D11 上已有跨页绘制/绑定与分配/载荷证据（见 [#57](https://github.com/SK-la/ez2lazer-framework/issues/57)）。**PR #60** 起 renderer 上报资源探测 `SupportsGlyphTextureArrays`；`Automatic` / `R8Glyph` 由 `GlyphTextureArrayPolicy` 解析；`RGBAGlyph` 强制 legacy。TTF 与 BMFont 的同源性能比较仍待完成。
 - 游戏字体注册、资源包和 Framework API 分别追踪。随包 BMFont 下线后，皮肤和下游调用仍可能使用 `AddFont`、`GlyphStore`
   或自定义位图字形存储。
 
@@ -44,9 +44,9 @@ glyph region 没有布局、draw node 或缓存强引用之后，池自身的 GP
 
 以下情况会产生传统字形纹理，使用图集的 store 会把它们放入 atlas。
 
-`FrameworkSetting.GlyphRenderingMode`：`Automatic` 在 renderer 支持时使用 R8 数组；`RGBAGlyph` 强制 RGBA/传统字形纹理与 atlas；`R8Glyph` 与 `Automatic` 在池可创建时均请求数组。`Legacy` / `R8GlyphArray` 为 `[Obsolete]` 别名。
+`FrameworkSetting.GlyphRenderingMode`：`Automatic` 由框架为当前 renderer 选择默认 SpriteText 单色路径；`R8Glyph` 在资源探测通过时优先共享 R8 池；`RGBAGlyph` 强制传统字形纹理与 atlas。`Legacy` / `R8GlyphArray` 为 `[Obsolete]` 别名。
 
-各 renderer 在初始化时探测 R8 sampled format、纹理尺寸与 array layer；`GlyphTexturePool.SupportsArrayRendering` 为唯一启用条件（见 `IGlyphTextureArrayRenderer`）。
+各 renderer 仅在初始化时上报 `SupportsGlyphTextureArrays`（当前 GPU/API 能否支撑共享 R8 池）。`GlyphRenderingMode` 与默认放量由内部 `GlyphTextureArrayPolicy` 统一解析：`Automatic` 走框架认定的默认路径，`R8Glyph` 在探测通过时即建池，`RGBAGlyph` 永不建池。
 
 - 彩色 face、容量不足、上传像素不符合单色筛选、自定义文字 shader 及 `SpriteIcon` 等传统查找入口都可产生旧纹理。最新代码会检查非
   outline store 提供的上传像素，拒绝 RGB 分量不相等的样本。
@@ -96,7 +96,7 @@ Windows D3D11，AMD Radeon RX 6800，Release，`ez2lazer.game.resources 2026.111
 
 ## 优先级与测量计划
 
-1. **全后端正确性矩阵（接 #60）。** 在 OpenGL、GLES、Deferred、D3D11、可用时的 Vulkan/Metal 上跑 `GlyphTextureArrayRenderingTest` 与必要读回；灰度/有色 BMFont fixture、彩色回退、池满回退、运行时 `GlyphRenderingMode` 切换。通过后再决定 `Automatic` / `R8Glyph` 是否接线 `SupportsArrayRendering` 扩大默认启用范围。
+1. **全后端正确性矩阵（接 #60）。** 在 OpenGL、GLES、Deferred、D3D11、可用时的 Vulkan/Metal 上跑 `GlyphTextureArrayRenderingTest` 与必要读回；灰度/有色 BMFont fixture、彩色回退、池满回退、运行时 `GlyphRenderingMode` 切换。
 2. **隔离字体来源成本。** 首选同一份许可明确的轮廓源，生成对应 BMFont 做对照。固定同一 GPU
    后端与图集模式、同样字形集合和回退链，匹配字重、可见高度与基线。以独立进程交替运行，区分冷应用缓存、BMFont 的热磁盘缓存和暖
    GPU 字形缓存。再对实际替代 Torus/Venera 的字体做独立视觉对照。**当前状态：** Roboto 字符覆盖与度量/栅格诊断已完成；现有
@@ -191,13 +191,15 @@ dotnet build osu.Framework.Benchmarks/osu.Framework.Benchmarks.csproj -c Release
 $fontResources = '<path-to-osu.Game.Resources.dll>'
 $fontBenchmark = 'osu.Framework.Benchmarks/bin/Release/net11.0/osu.Framework.Benchmarks.dll'
 foreach ($fontPreload in @(4000, 0)) {
-    dotnet $fontBenchmark --sprite-text-cjk $fontResources $fontPreload
+    foreach ($glyphMode in @('r8', 'rgba', 'rgba', 'r8')) {
+        dotnet $fontBenchmark --sprite-text-cjk $fontResources $fontPreload $glyphMode
+    }
 }
 ```
 
-数组与 legacy 对照：在两个独立进程中分别将 `FrameworkSetting.GlyphRenderingMode` 设为 `Automatic`/`R8Glyph` 与 `RGBAGlyph` 后运行上述命令。
+最后一参为 `automatic`、`r8` 或 `rgba`（默认 `automatic`）。对照时在同一 renderer 下交替 `r8` 与 `rgba` 进程。
 
-检查输出中的原生纹理数、数组层数和容量回退数。开关在进程首次初始化时读取。4000 个预热字形是压力输入，只有确认可见标题用到多个存储页时才能用来解释跨页性能。
+检查输出中的 `glyphRenderingMode`、原生纹理数、数组层数和容量回退数。4000 个预热字形是压力输入，只有确认可见标题用到多个存储页时才能用来解释跨页性能。
 
 ## 复跑 Roboto 字体来源对照
 
@@ -207,14 +209,15 @@ px、Roboto Regular、离屏窗口及帧采样；自定义语料可传入相同�
 ```powershell
 dotnet build osu.Framework.Benchmarks/osu.Framework.Benchmarks.csproj -c Release
 $benchmark = 'osu.Framework.Benchmarks/bin/Release/net11.0/osu.Framework.Benchmarks.dll'
-foreach ($fontSource in @('outline', 'bmfont', 'bmfont', 'outline')) {
-    dotnet $benchmark --sprite-text-roboto $fontSource
+foreach ($glyphMode in @('r8', 'rgba')) {
+    foreach ($fontSource in @('outline', 'bmfont', 'bmfont', 'outline')) {
+        dotnet $benchmark --sprite-text-roboto $fontSource $glyphMode
+    }
 }
 ```
 
 `outline` 从 Framework 资源加载 variable TTF 的 `Roboto-Regular` named instance；`bmfont` 使用 `osu.Framework.Tests`
-中的预栅格化字形页。基准在启动时逐码点验证两者都覆盖语料，并报告字体存储设置与行构造、首次布局、热滚动、托管分配、纹理和批次指标。比较时固定同一
-GPU、图形后端和 `GlyphRenderingMode`（`Automatic`/`R8Glyph` 对 `RGBAGlyph`）；数组与传统路径应分开成组测量。该基准用于观察来源管线成本，不替代字形视觉、字宽和基线等价性验证。
+中的预栅格化字形页。可选末参 `automatic` / `r8` / `rgba` 写入 `FrameworkSetting.GlyphRenderingMode` 后再加载字形。基准在启动时逐码点验证两者都覆盖语料，并报告字体存储设置与行构造、首次布局、热滚动、托管分配、纹理和批次指标。比较时固定同一 GPU、图形后端，数组与传统路径分进程测量。该基准用于观察来源管线成本，不替代字形视觉、字宽和基线等价性验证。
 
 响应预算诊断可以在字体来源后追加 `none`、`visible` 或 `all`；默认值为 `all`。不传标题文件时，三种模式共享 28 行、80
 个唯一拉丁字符的语料，`visible` 预热前 24 行。例：
@@ -223,6 +226,7 @@ GPU、图形后端和 `GlyphRenderingMode`（`Automatic`/`R8Glyph` 对 `RGBAGlyp
 dotnet $benchmark --sprite-text-roboto outline none
 dotnet $benchmark --sprite-text-roboto outline visible
 dotnet $benchmark --sprite-text-roboto outline all
+dotnet $benchmark --sprite-text-roboto outline none rgba
 ```
 
 ### Roboto 首轮烟测

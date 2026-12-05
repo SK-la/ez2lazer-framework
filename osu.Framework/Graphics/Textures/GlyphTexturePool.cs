@@ -5,12 +5,14 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using osu.Framework.Configuration;
 using osu.Framework.Graphics.Imaging;
 using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Rendering;
 
 namespace osu.Framework.Graphics.Textures
 {
+    // Shared R8 texture array backing store for SpriteText. One pool per renderer.
     internal sealed class GlyphTexturePool : IDisposable
     {
         internal const int DEFAULT_PAGE_SIZE = 2048;
@@ -45,22 +47,11 @@ namespace osu.Framework.Graphics.Textures
 
         public int GlyphCount => Volatile.Read(ref glyphCount);
 
-        public static bool IsEnabled(IRenderer renderer)
-            => SupportsArrayRendering(renderer);
-
-        internal static bool SupportsArrayRendering(IRenderer renderer)
-        {
-            if (renderer.MaxTextureSize < DEFAULT_PAGE_SIZE)
-                return false;
-
-            return renderer is IGlyphTextureArrayRenderer { SupportsGlyphTextureArrays: true };
-        }
-
-        public static GlyphTexturePool? Create(IRenderer renderer)
-            => SupportsArrayRendering(renderer) ? create(renderer) : null;
+        internal static GlyphTexturePool? Create(IRenderer renderer, GlyphRenderingMode mode)
+            => GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, mode) ? create(renderer) : null;
 
         internal static GlyphTexturePool? CreateForVisualTest(IRenderer renderer)
-            => SupportsArrayRendering(renderer) ? create(renderer) : null;
+            => GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.R8Glyph) ? create(renderer) : null;
 
         private static GlyphTexturePool? create(IRenderer renderer)
         {
@@ -432,6 +423,7 @@ namespace osu.Framework.Graphics.Textures
         }
     }
 
+    // Sub-rectangle and layer within GlyphTexturePool.Texture, not a FontStore texture-atlas page.
     internal sealed class GlyphAtlasRegion : TextureRegion
     {
         internal int Layer { get; }

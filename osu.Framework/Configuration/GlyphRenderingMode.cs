@@ -6,22 +6,25 @@ using System;
 namespace osu.Framework.Configuration
 {
     /// <summary>
-    /// Controls how glyphs used by <see cref="Graphics.Sprites.SpriteText"/> are stored and rendered.
+    /// Selects how <see cref="Graphics.Sprites.SpriteText"/> stores glyph coverage in its <see cref="IO.Stores.FontStore"/>.
+    /// Only applies when <see cref="Graphics.Sprites.SpriteText"/> uses the default texture shader.
     /// </summary>
     public enum GlyphRenderingMode
     {
         /// <summary>
-        /// Uses the renderer's default glyph rendering path.
+        /// Let the framework choose the default <see cref="Graphics.Sprites.SpriteText"/> monochrome glyph path for the active renderer.
+        /// When the shared R8 glyph pool is not used, glyphs are stored through the traditional font-store texture path.
+        /// Eligible monochrome glyphs may still fall back per glyph when the pool is full or the glyph is ineligible.
         /// </summary>
         Automatic,
 
         /// <summary>
-        /// Uses the existing per-glyph texture path, including texture atlases where configured.
+        /// Always store glyphs through the font store texture path (per-glyph textures or texture atlas pages according to <see cref="IO.Stores.FontStore"/> construction).
         /// </summary>
         RGBAGlyph,
 
         /// <summary>
-        /// Requests the shared R8 glyph texture array where supported.
+        /// Prefer the shared R8 glyph texture array whenever the active renderer can support it, including before it becomes the <see cref="Automatic"/> default on a backend.
         /// </summary>
         R8Glyph,
 

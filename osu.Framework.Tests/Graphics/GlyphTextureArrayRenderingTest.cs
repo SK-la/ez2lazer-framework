@@ -49,7 +49,7 @@ namespace osu.Framework.Tests.Graphics
                 if (!tryInitialiseRenderer(renderer, requireGlyphArraySupport: false))
                     return;
 
-                bool expectedEnabled = GlyphTexturePool.SupportsArrayRendering(renderer);
+                bool expectedEnabled = GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.Automatic);
 
                 firstFontStore = new FontStore(renderer, useAtlas: false);
                 Assert.That(firstFontStore.UsesGlyphTextureArray, Is.EqualTo(expectedEnabled));
@@ -87,7 +87,8 @@ namespace osu.Framework.Tests.Graphics
                 var mode = new Bindable<GlyphRenderingMode>();
                 fontStore.SetGlyphRenderingMode(mode);
 
-                bool r8Enabled = GlyphTexturePool.IsEnabled(renderer);
+                bool automaticEnabled = GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.Automatic);
+                bool r8Enabled = GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.R8Glyph);
 
                 mode.Value = GlyphRenderingMode.RGBAGlyph;
                 Assert.That(fontStore.UsesGlyphTextureArray, Is.False);
@@ -96,7 +97,7 @@ namespace osu.Framework.Tests.Graphics
                 Assert.That(fontStore.UsesGlyphTextureArray, Is.EqualTo(r8Enabled));
 
                 mode.Value = GlyphRenderingMode.Automatic;
-                Assert.That(fontStore.UsesGlyphTextureArray, Is.EqualTo(r8Enabled));
+                Assert.That(fontStore.UsesGlyphTextureArray, Is.EqualTo(automaticEnabled));
             }
             finally
             {
@@ -561,7 +562,7 @@ namespace osu.Framework.Tests.Graphics
             {
                 renderer.InitialiseOffline(target_size, target_size);
 
-                if (requireGlyphArraySupport && !GlyphTexturePool.SupportsArrayRendering(renderer))
+                if (requireGlyphArraySupport && !GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.R8Glyph))
                 {
                     Assert.Ignore($"Glyph texture arrays are not enabled for the {renderer.SurfaceType} renderer.");
                     return false;
