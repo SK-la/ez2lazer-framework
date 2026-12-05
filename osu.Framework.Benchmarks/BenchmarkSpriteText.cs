@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -45,6 +46,8 @@ namespace osu.Framework.Benchmarks
             "abcdefghijklmnopqrstuvwxyz", "Symbols: !?.,:;+-=*/()[]{}"
         };
 
+        private const string noto_sans_sc_variable = "Fonts/Noto/NotoSansSC-VF";
+
         public static void Run(string[] args)
         {
             (args, GlyphRenderingMode glyphRenderingMode) = consumeTrailingGlyphRenderingMode(args);
@@ -59,9 +62,10 @@ namespace osu.Framework.Benchmarks
                 ? File.ReadAllLines(args[2]).Where(title => !string.IsNullOrWhiteSpace(title)).ToArray()
                 : new[]
                 {
-                    "星空のメロディー  夜空の彼方", "风起云涌  万物生长", "달빛 아래  별이 빛나는 밤", "終末の旅  静かな街",
-                    "青空と夏の記憶", "繁星落在孤岛  纯白之境", "은하수 여행  기억의 조각", "紅蓮の光  水鏡の世界",
-                    "海阔天空  追逐梦想", "花鳥風月  春の足音", "새벽의 노래  희망의 빛", "風の向こうへ  銀河鉄道",
+                    // Bundled ez2lazer resources ship NotoSansSC-VF only (no Hangul); keep workload to Han + kana.
+                    "星空のメロディー  夜空の彼方", "风起云涌  万物生长", "終末の旅  静かな街", "青空と夏の記憶",
+                    "繁星落在孤岛  纯白之境", "紅蓮の光  水鏡の世界", "海阔天空  追逐梦想", "花鳥風月  春の足音",
+                    "風の向こうへ  銀河鉄道", "万里山河  长河落日", "雪落无声  梅香满径", "星河滚烫  人间理想",
                 };
 
             if (titles.Length == 0)
@@ -76,31 +80,31 @@ namespace osu.Framework.Benchmarks
         {
             (args, GlyphRenderingMode glyphRenderingMode) = consumeTrailingGlyphRenderingMode(args);
 
-            if (args.Length is < 1 or > 3 || (args[0] != "outline" && args[0] != "bmfont"))
-                throw new ArgumentException("Usage: --sprite-text-roboto <outline|bmfont> [UTF-8 titles file] [none|visible|all] [automatic|r8|rgba]");
+            if (args.Length > 0 && args[0] is "outline" or "bmfont")
+            {
+                if (args[0] == "bmfont")
+                    throw new ArgumentException("BMFont fixtures were removed; use variable TTF (omit the legacy source argument).");
 
-            bool useOutline = args[0] == "outline";
+                args = args[1..];
+            }
+
+            if (args.Length > 2)
+                throw new ArgumentException("Usage: --sprite-text-roboto [UTF-8 titles file] [none|visible|all] [automatic|r8|rgba]");
+
             string preloadMode = "all";
             string? titlesFile = null;
 
-            for (int i = 1; i < args.Length; i++)
+            foreach (string arg in args)
             {
-                if (args[i] is "none" or "visible" or "all")
-                    preloadMode = args[i];
+                if (arg is "none" or "visible" or "all")
+                    preloadMode = arg;
                 else if (titlesFile == null)
-                    titlesFile = args[i];
+                    titlesFile = arg;
                 else
                     throw new ArgumentException("Only one titles file and one preload mode may be provided.");
             }
 
-            Assembly resourceAssembly = useOutline
-                ? typeof(Game).Assembly
-                : Assembly.LoadFrom(Path.Combine(AppContext.BaseDirectory, "osu.Framework.Tests.dll"));
-            IResourceStore<byte[]> fontResources = new DllResourceStore(resourceAssembly);
-            fontResources = new NamespacedResourceStore<byte[]>(fontResources,
-                useOutline ? "Resources" : "Resources.Fonts.Roboto");
-
-            using var resources = new ResourceStore<byte[]>(fontResources);
+            using var resources = new ResourceStore<byte[]>(new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), "Resources"));
             string[] titles = titlesFile != null
                 ? File.ReadAllLines(titlesFile).Where(title => !string.IsNullOrWhiteSpace(title)).ToArray()
                 : default_roboto_titles;
@@ -119,7 +123,31 @@ namespace osu.Framework.Benchmarks
 
             using var storage = new TemporaryNativeStorage($"roboto-sprite-text-{Guid.NewGuid():N}");
             using var host = new BenchmarkHost(storage.GetFullPath(string.Empty));
-            host.Run(new TitleListGame(host, resources, titles, 0, useRoboto: true, useOutline, storage, preloadMode, glyphRenderingMode));
+            host.Run(new TitleListGame(host, resources, titles, 0, useRoboto: true, storage, preloadMode, glyphRenderingMode));
+        }
+
+        private static bool resourcesContainFont(ResourceStore<byte[]> resources, string assetName)
+        {
+            foreach (string extension in new[] { ".ttf", ".otf", ".ttc" })
+            {
+                if (resources.Get(assetName + extension) != null)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static List<int> collectBmpHanCodepoints(OutlineGlyphStore store, int desiredCount)
+        {
+            var result = new List<int>(desiredCount);
+
+            for (int codepoint = 0x4e00; codepoint <= 0x9fff && result.Count < desiredCount; codepoint++)
+            {
+                if (store.HasGlyph(codepoint))
+                    result.Add(codepoint);
+            }
+
+            return result;
         }
 
         private static (string[] args, GlyphRenderingMode mode) consumeTrailingGlyphRenderingMode(string[] args)
@@ -339,8 +367,6 @@ namespace osu.Framework.Benchmarks
             private readonly string[] titles;
             private readonly int preloadCount;
             private readonly bool useRoboto;
-            private readonly bool useOutline;
-            private readonly TemporaryNativeStorage? cacheStorage;
             private readonly string robotoPreloadMode;
             private readonly GlyphRenderingMode glyphRenderingMode;
             private readonly Container rows = new Container { RelativeSizeAxes = Axes.Both };
@@ -353,7 +379,6 @@ namespace osu.Framework.Benchmarks
                                  string[] titles,
                                  int preloadCount,
                                  bool useRoboto = false,
-                                 bool useOutline = false,
                                  TemporaryNativeStorage? cacheStorage = null,
                                  string robotoPreloadMode = "all",
                                  GlyphRenderingMode glyphRenderingMode = GlyphRenderingMode.Automatic)
@@ -363,8 +388,6 @@ namespace osu.Framework.Benchmarks
                 this.titles = titles;
                 this.preloadCount = preloadCount;
                 this.useRoboto = useRoboto;
-                this.useOutline = useOutline;
-                this.cacheStorage = cacheStorage;
                 this.robotoPreloadMode = robotoPreloadMode;
                 this.glyphRenderingMode = glyphRenderingMode;
             }
@@ -381,29 +404,19 @@ namespace osu.Framework.Benchmarks
                 long allocatedAtStart = GC.GetTotalAllocatedBytes();
                 bool useArray = Fonts.UsesGlyphTextureArray;
                 string[] workloadTitles = titles;
-                FontUsage fontUsage = FrameworkFont.Regular.With(size: 21);
+                FontUsage fontUsage = new FontUsage(string.Empty, 21);
                 int[] codepoints;
                 int[] observedCodepoints;
                 int preloadedGlyphCount = 0;
+                string glyphLookupFontName = string.Empty;
 
                 if (useRoboto)
                 {
-                    IResourceStore<TextureUpload> robotoTextureStore;
-
-                    if (useOutline)
-                    {
-                        var outlineFont = new OutlineFont(resources, "Fonts/Roboto/Roboto") { Resolution = 100 };
-                        var outlineGlyphStore = new OutlineGlyphStore(outlineFont, new FontVariation { NamedInstance = "Roboto-Regular" }, "Roboto-Regular");
-                        robotoTextureStore = outlineGlyphStore;
-                    }
-                    else
-                    {
-                        var bitmapGlyphStore = new RawCachingGlyphStore(resources, "Roboto-Regular") { CacheStorage = cacheStorage };
-                        robotoTextureStore = bitmapGlyphStore;
-                    }
-
-                    Fonts.AddTextureSource(robotoTextureStore);
+                    var outlineFont = new OutlineFont(resources, "Fonts/Roboto/Roboto") { Resolution = 100 };
+                    var outlineGlyphStore = new OutlineGlyphStore(outlineFont, new FontVariation { NamedInstance = "Roboto-Regular" }, "Roboto-Regular");
+                    Fonts.AddTextureSource(outlineGlyphStore);
                     fontUsage = new FontUsage("Roboto", 21, "Regular");
+                    glyphLookupFontName = fontUsage.FontName;
                     codepoints = workloadTitles.SelectMany(title => title.EnumerateRunes().ToArray()).Select(rune => rune.Value).Distinct().ToArray();
 
                     int[] preloadCodepoints = robotoPreloadMode switch
@@ -418,43 +431,42 @@ namespace osu.Framework.Benchmarks
                     };
 
                     foreach (int codepoint in preloadCodepoints)
-                        Fonts.GetForSpriteText(fontUsage.FontName, codepoint, useArray);
+                        Fonts.GetForSpriteText(glyphLookupFontName, codepoint, useArray);
 
                     observedCodepoints = preloadCodepoints;
                     Console.WriteLine(
-                        $"Roboto source: {(useOutline ? "variable TTF" : "pre-rasterized BMFont")}; glyphs: {codepoints.Length}; preloaded={preloadCodepoints.Length} ({robotoPreloadMode}); array={useArray}.");
+                        $"Roboto source: variable TTF; glyphs: {codepoints.Length}; preloaded={preloadCodepoints.Length} ({robotoPreloadMode}); array={useArray}.");
                 }
                 else
                 {
-                    var cjk = new RawCachingGlyphStore(resources, "Fonts/Noto/Noto-CJK-Basic");
-                    var hangul = new RawCachingGlyphStore(resources, "Fonts/Noto/Noto-Hangul");
-                    var basic = new RawCachingGlyphStore(resources, "Fonts/Noto/Noto-Basic");
-                    Fonts.AddTextureSource(cjk);
-                    Fonts.AddTextureSource(hangul);
-                    Fonts.AddTextureSource(basic);
-                    if (!cjk.HasGlyph('一') || !hangul.HasGlyph('가') || !basic.HasGlyph('é'))
-                        throw new InvalidOperationException("The bundled Noto CJK, Hangul, or Basic glyph fixture is incomplete.");
+                    if (!resourcesContainFont(resources, noto_sans_sc_variable))
+                        throw new InvalidOperationException($"{noto_sans_sc_variable} is missing from the resources assembly.");
 
-                    char[] cjkCharacters = cjk.GetAvailableResources()
-                                              .Where(name => name.Length == cjk.FontName.Length + 2)
-                                              .Select(name => name[^1])
-                                              .Where(character => character >= '\u4e00' && character <= '\u9fff')
-                                              .Distinct()
-                                              .Order()
-                                              .ToArray();
-                    char[] preloadedCharacters = cjkCharacters.Take(preloadCount).ToArray();
-                    preloadedGlyphCount = preloadedCharacters.Length;
+                    var notoOutlineFont = new OutlineFont(resources, noto_sans_sc_variable) { Resolution = 100 };
+                    var notoStore = new OutlineGlyphStore(notoOutlineFont);
+                    Fonts.AddTextureSource(notoStore);
+                    if (!notoStore.HasGlyph('一'))
+                        throw new InvalidOperationException("Noto Sans SC variable font cannot render BMP Han.");
 
-                    if (preloadedCharacters.Length != preloadCount)
-                        throw new InvalidOperationException($"Noto CJK contains {preloadedCharacters.Length} BMP Han glyphs, fewer than the requested {preloadCount}.");
+                    List<int> preloadedCodepoints = preloadCount > 0
+                        ? collectBmpHanCodepoints(notoStore, preloadCount)
+                        : new List<int>();
+                    preloadedGlyphCount = preloadedCodepoints.Count;
 
-                    foreach (char character in preloadedCharacters)
-                        Fonts.GetForSpriteText(string.Empty, character, useArray);
-
-                    if (preloadedCharacters.Length >= 32)
+                    if (preloadCount > 0 && preloadedCodepoints.Count != preloadCount)
                     {
-                        // Use the same glyph sequence in both processes regardless of how the renderer packs it.
-                        string spreadTitle = new string(Enumerable.Range(0, 32).Select(i => preloadedCharacters[i * (preloadedCharacters.Length - 1) / 31]).ToArray());
+                        throw new InvalidOperationException(
+                            $"Noto Sans SC exposes {preloadedCodepoints.Count} BMP Han glyphs in U+4E00..U+9FFF, fewer than the requested {preloadCount}.");
+                    }
+
+                    foreach (int codepoint in preloadedCodepoints)
+                        Fonts.GetForSpriteText(glyphLookupFontName, codepoint, useArray);
+
+                    if (preloadedCodepoints.Count >= 32)
+                    {
+                        string spreadTitle = new string(Enumerable.Range(0, 32)
+                            .Select(i => (char)preloadedCodepoints[i * (preloadedCodepoints.Count - 1) / 31])
+                            .ToArray());
                         workloadTitles = titles.Append(spreadTitle).ToArray();
                     }
 
@@ -462,14 +474,16 @@ namespace osu.Framework.Benchmarks
 
                     foreach (int codepoint in codepoints)
                     {
-                        if (!cjk.HasGlyph(codepoint) && !hangul.HasGlyph(codepoint) && !basic.HasGlyph(codepoint))
-                            throw new InvalidOperationException($"Noto fixtures do not cover U+{codepoint:X}.");
+                        if (Fonts.GetForSpriteText(glyphLookupFontName, codepoint, useArray) == null)
+                            throw new InvalidOperationException($"Workload is not covered by {noto_sans_sc_variable} (missing U+{codepoint:X}).");
                     }
 
                     observedCodepoints = codepoints;
+                    Console.WriteLine(
+                        $"CJK source: {noto_sans_sc_variable} TTF; Han preload={preloadedGlyphCount}; workload scalars={codepoints.Length}; array={useArray}.");
                 }
 
-                var textures = observedCodepoints.Select(codepoint => Fonts.GetForSpriteText(fontUsage.FontName, codepoint, useArray)!.Texture).ToArray();
+                var textures = observedCodepoints.Select(codepoint => Fonts.GetForSpriteText(glyphLookupFontName, codepoint, useArray)!.Texture).ToArray();
                 int textureCount = textures.Select(texture => texture.NativeTexture).Distinct().Count();
                 int layerCount = textures.OfType<GlyphAtlasRegion>().Select(region => region.Layer).Distinct().Count();
                 Console.WriteLine(
