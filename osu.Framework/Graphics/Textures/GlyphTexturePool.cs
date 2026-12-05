@@ -152,24 +152,25 @@ namespace osu.Framework.Graphics.Textures
 
         private static void replicateCoveragePadding(Span<byte> coverage, int uploadWidth, int uploadHeight, int glyphWidth, int glyphHeight)
         {
-            const int inner_x = glyph_padding;
-            const int inner_y = glyph_padding;
+            int innerX = glyph_padding;
+            int innerY = glyph_padding;
+            int innerRight = innerX + glyphWidth - 1;
+            int innerBottom = innerY + glyphHeight - 1;
 
             for (int y = 0; y < uploadHeight; y++)
             {
-                int sampleY = Math.Clamp(y, inner_y, inner_y + glyphHeight - 1);
+                int sampleY = Math.Clamp(y, innerY, innerBottom);
                 int sampleRow = sampleY * uploadWidth;
                 int destRow = y * uploadWidth;
-                byte left = coverage[sampleRow + inner_x];
-                byte right = coverage[sampleRow + inner_x + glyphWidth - 1];
 
-                coverage.Slice(destRow, inner_x).Fill(left);
+                for (int x = 0; x < uploadWidth; x++)
+                {
+                    if ((uint)(x - innerX) < (uint)glyphWidth && (uint)(y - innerY) < (uint)glyphHeight)
+                        continue;
 
-                int rightPaddingOffset = inner_x + glyphWidth;
-                int rightPaddingLength = uploadWidth - rightPaddingOffset;
-
-                if (rightPaddingLength > 0)
-                    coverage.Slice(destRow + rightPaddingOffset, rightPaddingLength).Fill(right);
+                    int sampleX = Math.Clamp(x, innerX, innerRight);
+                    coverage[destRow + x] = coverage[sampleRow + sampleX];
+                }
             }
         }
 
