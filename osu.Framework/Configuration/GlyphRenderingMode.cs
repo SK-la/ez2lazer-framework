@@ -16,17 +16,17 @@ namespace osu.Framework.Configuration
         /// When the shared R8 glyph pool is not used, glyphs are stored through the traditional font-store texture path.
         /// Eligible monochrome glyphs may still fall back per glyph when the pool is full or the glyph is ineligible.
         /// </summary>
-        Automatic,
+        Automatic = 0,
 
         /// <summary>
         /// Always store glyphs through the font store texture path (per-glyph textures or texture atlas pages according to <see cref="IO.Stores.FontStore"/> construction).
         /// </summary>
-        RGBAGlyph,
+        RGBAGlyph = 1,
 
         /// <summary>
         /// Prefer the shared R8 glyph texture array whenever the active renderer can support it, including before it becomes the <see cref="Automatic"/> default on a backend.
         /// </summary>
-        R8Glyph,
+        R8Glyph = 2,
 
         [Obsolete("Use RGBAGlyph.")]
         Legacy = RGBAGlyph,
