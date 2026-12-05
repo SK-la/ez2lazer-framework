@@ -35,11 +35,8 @@ namespace osu.Framework.Tests.Graphics
         private const int layer_count = 2;
 
         [Test]
-        public void TestGlyphArrayUsesEnvironmentSettingCapturedAtFirstLookup()
+        public void TestGlyphArrayFollowsRendererCapability()
         {
-            const string environment_variable = "EZ2LAZER_GLYPH_TEXTURE_ARRAY";
-            string? previousSetting = Environment.GetEnvironmentVariable(environment_variable);
-            bool expectedEnabled = previousSetting != "0";
             bool wasDrawThread = ThreadSafety.IsDrawThread;
             ThreadSafety.IsDrawThread = true;
 
@@ -49,21 +46,19 @@ namespace osu.Framework.Tests.Graphics
 
             try
             {
-                firstFontStore = new FontStore(renderer, useAtlas: false);
-
                 if (!tryInitialiseRenderer(renderer, requireGlyphArraySupport: false))
                     return;
 
-                expectedEnabled &= GlyphTexturePool.SupportsArrayRendering(renderer);
+                bool expectedEnabled = GlyphTexturePool.SupportsArrayRendering(renderer);
+
+                firstFontStore = new FontStore(renderer, useAtlas: false);
                 Assert.That(firstFontStore.UsesGlyphTextureArray, Is.EqualTo(expectedEnabled));
 
-                Environment.SetEnvironmentVariable(environment_variable, expectedEnabled ? "0" : null);
                 secondFontStore = new FontStore(renderer, useAtlas: false);
                 Assert.That(secondFontStore.UsesGlyphTextureArray, Is.EqualTo(expectedEnabled));
             }
             finally
             {
-                Environment.SetEnvironmentVariable(environment_variable, previousSetting);
                 secondFontStore?.Dispose();
                 firstFontStore?.Dispose();
 

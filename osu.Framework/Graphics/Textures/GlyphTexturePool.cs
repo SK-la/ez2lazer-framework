@@ -8,8 +8,6 @@ using System.Threading;
 using osu.Framework.Graphics.Imaging;
 using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Rendering;
-using osu.Framework.Graphics.Veldrid;
-using osu.Framework.Platform;
 
 namespace osu.Framework.Graphics.Textures
 {
@@ -20,8 +18,6 @@ namespace osu.Framework.Graphics.Textures
         private const int glyph_padding = 4;
         private const int reclamation_retry_interval = 128;
 
-        private static readonly bool env_allows_glyph_array = Environment.GetEnvironmentVariable("EZ2LAZER_GLYPH_TEXTURE_ARRAY") != "0";
-        private static readonly bool env_force_glyph_array = Environment.GetEnvironmentVariable("EZ2LAZER_GLYPH_TEXTURE_ARRAY") == "1";
         private static readonly Lock pool_lock = new Lock();
         private static readonly ConditionalWeakTable<IRenderer, GlyphTexturePool> pools = new ConditionalWeakTable<IRenderer, GlyphTexturePool>();
 
@@ -50,30 +46,25 @@ namespace osu.Framework.Graphics.Textures
         public int GlyphCount => Volatile.Read(ref glyphCount);
 
         public static bool IsEnabled(IRenderer renderer)
-            => env_allows_glyph_array && supportsTextureArrays(renderer);
+            => SupportsArrayRendering(renderer);
 
         internal static bool SupportsArrayRendering(IRenderer renderer)
-            => supportsTextureArrays(renderer);
-
-        public static GlyphTexturePool? Create(IRenderer renderer)
-            => create(renderer, forceEnable: false);
-
-        internal static GlyphTexturePool? CreateForVisualTest(IRenderer renderer)
-            => supportsTextureArrays(renderer)
-                ? create(renderer, forceEnable: true)
-                : null;
-
-        private static bool supportsTextureArrays(IRenderer renderer)
         {
-            if (renderer.MaxTextureSize < DEFAULT_PAGE_SIZE || renderer is not IGlyphTextureArrayRenderer { SupportsGlyphTextureArrays: true })
+            if (renderer.MaxTextureSize < DEFAULT_PAGE_SIZE)
                 return false;
 
-            return env_force_glyph_array || renderer is VeldridRenderer { SurfaceType: GraphicsSurfaceType.Direct3D11 };
+            return renderer is IGlyphTextureArrayRenderer { SupportsGlyphTextureArrays: true };
         }
 
-        private static GlyphTexturePool? create(IRenderer renderer, bool forceEnable)
+        public static GlyphTexturePool? Create(IRenderer renderer)
+            => SupportsArrayRendering(renderer) ? create(renderer) : null;
+
+        internal static GlyphTexturePool? CreateForVisualTest(IRenderer renderer)
+            => SupportsArrayRendering(renderer) ? create(renderer) : null;
+
+        private static GlyphTexturePool? create(IRenderer renderer)
         {
-            if ((!forceEnable && !IsEnabled(renderer)) || renderer is not IGlyphTextureArrayRenderer arrayRenderer)
+            if (renderer is not IGlyphTextureArrayRenderer arrayRenderer)
                 return null;
 
             lock (pool_lock)

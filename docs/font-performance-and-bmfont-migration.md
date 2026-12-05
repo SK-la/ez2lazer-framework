@@ -1,14 +1,12 @@
 # 字体性能与 BMFont 迁移追踪
 
-核对日期 2026-11-24。Framework 实测提交 `fb9ce02c5`，游戏注册核对提交 `1d1704bb03`，资源核对提交
-`646f7d05`。[Framework PR #52](https://github.com/SK-la/ez2lazer-framework/pull/52)
+核对日期 2026-12-05。字形数组主线：[PR #52](https://github.com/SK-la/ez2lazer-framework/pull/52) → [#53](https://github.com/SK-la/ez2lazer-framework/pull/53) → [#58](https://github.com/SK-la/ez2lazer-framework/pull/58) → [#60](https://github.com/SK-la/ez2lazer-framework/pull/60)。路线图 issue：[#57](https://github.com/SK-la/ez2lazer-framework/issues/57)。游戏注册核对提交 `1d1704bb03`，资源核对提交 `646f7d05`。
 
 ## 目标与当前决策
 
 - 以可分发的 TTF/OTF/TTC 作为游戏 UI 主字体。待替代字体的覆盖、观感、内存和响应延迟通过验证后，移除 Torus、Torus
   Alternate、Venera 及其他授权敏感的随包 BMFont。最终保留 1–2 套许可明确的 BMFont 作为末级兜底，具体字库待覆盖测试选定。
-- 现阶段继续通过 R8 字形纹理数组降低跨页绘制和纹理占用。Windows D3D11 已测得收益。最新跨平台 CI 仍有失败，TTF 与 BMFont
-  的同源性能比较也待完成。
+- 现阶段继续通过 R8 字形纹理数组降低跨页绘制和纹理占用。D3D11 上已有跨页绘制/绑定与分配/载荷证据（见 [#57](https://github.com/SK-la/ez2lazer-framework/issues/57)）。**PR #60** 起各声明 `SupportsGlyphTextureArrays` 的 renderer 在 `Automatic` 下按能力启用数组；`RGBAGlyph` 强制 legacy。TTF 与 BMFont 的同源性能比较仍待完成。
 - 游戏字体注册、资源包和 Framework API 分别追踪。随包 BMFont 下线后，皮肤和下游调用仍可能使用 `AddFont`、`GlyphStore`
   或自定义位图字形存储。
 
@@ -46,13 +44,9 @@ glyph region 没有布局、draw node 或缓存强引用之后，池自身的 GP
 
 以下情况会产生传统字形纹理，使用图集的 store 会把它们放入 atlas。
 
-- 即时 Vulkan/Metal、遗留 OpenGL/GLES 和 Deferred 当前使用传统路径。进程启动前设置 `EZ2LAZER_GLYPH_TEXTURE_ARRAY=0`
-  同样使用传统路径。
+`FrameworkSetting.GlyphRenderingMode`：`Automatic` 在 renderer 支持时使用 R8 数组；`RGBAGlyph` 强制 RGBA/传统字形纹理与 atlas；`R8Glyph` 与 `Automatic` 在池可创建时均请求数组。`Legacy` / `R8GlyphArray` 为 `[Obsolete]` 别名。
 
-`FrameworkSetting.GlyphRenderingMode` 为调用方提供可持久化的路径选择：`Automatic` 保持现有 renderer 策略，`Legacy`
-强制走现有字形纹理/atlas 路径，`R8GlyphArray` 在当前后端支持时请求 R8 数组，不支持时回退到传统路径。该配置是增量 API，不要求现有
-`Game` 或 `FontStore` 调用方修改。当前 R8 能力门槛仍只允许即时 D3D11；新增配置本身不会启用 Vulkan、Metal、Deferred 或 OpenGL
-的数组绘制。
+各 renderer 在初始化时探测 R8 sampled format、纹理尺寸与 array layer；`GlyphTexturePool.SupportsArrayRendering` 为唯一启用条件（见 `IGlyphTextureArrayRenderer`）。
 
 - 彩色 face、容量不足、上传像素不符合单色筛选、自定义文字 shader 及 `SpriteIcon` 等传统查找入口都可产生旧纹理。最新代码会检查非
   outline store 提供的上传像素，拒绝 RGB 分量不相等的样本。
@@ -79,12 +73,9 @@ Windows D3D11，AMD Radeon RX 6800，Release，`ez2lazer.game.resources 2026.111
 
 ### 平台与正确性状态
 
-- PR head `fb9ce02c5` 的 Code Style、Sonar 和 Android/iOS 构建成功；Windows、macOS、Linux 桌面测试任务均失败。TRX 显示
-  Windows `TestBitmapGlyphStoreUsesArrayCoverage` 预期样本进入数组，实际取得普通纹理。测试 PNG 有 744,561/1,048,576 个像素
-  RGB 为 `(71,112,76)`，是有色 fixture，不应满足 R8 灰度筛选；需换真正灰度 BMFont 样本，同时保留有色图回退检查。
-- 同一 PR head 的 macOS 与 Linux TRX 在 `TestGlyphArrayLayerSample` 两个参数用例中报告 graphics pipeline 创建时
-  NullReferenceException。测试已补绑第二 sampler，但跨后端故障仍未解决。Vulkan 生产路径关闭；Metal 虽默认启用，但 CI
-  失败，目前不能视为已验证支持。[CI 运行 45323853842](https://github.com/SK-la/ezlazer-framework/actions/runs/45323853842)
+- **D3D11（Windows）**：`GlyphTextureArrayRenderingTest` 11/11；多层 Roboto 1,504 glyph coverage 与 framebuffer parity 见 [#57 2026-12-03](https://github.com/SK-la/ez2lazer-framework/issues/57#issuecomment)。历史 CI 失败（有色 BMFont fixture、Metal/Vulkan pipeline NRE）已在后续 PR 中部分修复；**PR #60 合入后**需在全后端矩阵重跑测试并更新本节，不能沿用 2026-11 的 TRX 结论。
+- **OpenGL / GLES / Deferred**：数组路径在 capability 满足时与即时 D3D11 相同；离屏读回与 CI 矩阵为下一检查点。
+- **Vulkan**：生产路径仍关闭；Metal 以目标机 CI/手测为准。
 
 ## 字体下线追踪
 
@@ -105,9 +96,7 @@ Windows D3D11，AMD Radeon RX 6800，Release，`ez2lazer.game.resources 2026.111
 
 ## 优先级与测量计划
 
-1. **修复并重跑当前 CI。** 新建真正灰度 BMFont fixture 与有色 fixture，分别比对数组和 RGBA 像素。单色 coverage 转 R8
-   前验证视觉等价；有色 RGB 不相同必须保留 RGBA。定位 Vulkan/Metal 的离屏 pipeline NullReference。再验证单页与跨页、裁剪阴影、混合彩色
-   glyph、切字体和池满回退。后端默认范围由每个平台通过结果决定。
+1. **全后端正确性矩阵（接 #60）。** 在 OpenGL、GLES、Deferred、D3D11、可用时的 Vulkan/Metal 上跑 `GlyphTextureArrayRenderingTest` 与必要读回；灰度/有色 BMFont fixture、彩色回退、池满回退、运行时 `GlyphRenderingMode` 切换。通过后再决定 `Automatic` / `R8Glyph` 是否接线 `SupportsArrayRendering` 扩大默认启用范围。
 2. **隔离字体来源成本。** 首选同一份许可明确的轮廓源，生成对应 BMFont 做对照。固定同一 GPU
    后端与图集模式、同样字形集合和回退链，匹配字重、可见高度与基线。以独立进程交替运行，区分冷应用缓存、BMFont 的热磁盘缓存和暖
    GPU 字形缓存。再对实际替代 Torus/Venera 的字体做独立视觉对照。**当前状态：** Roboto 字符覆盖与度量/栅格诊断已完成；现有
@@ -202,12 +191,11 @@ dotnet build osu.Framework.Benchmarks/osu.Framework.Benchmarks.csproj -c Release
 $fontResources = '<path-to-osu.Game.Resources.dll>'
 $fontBenchmark = 'osu.Framework.Benchmarks/bin/Release/net11.0/osu.Framework.Benchmarks.dll'
 foreach ($fontPreload in @(4000, 0)) {
-    foreach ($fontMode in @('0', '1', '1', '0')) {
-        $env:EZ2LAZER_GLYPH_TEXTURE_ARRAY = $fontMode
-        dotnet $fontBenchmark --sprite-text-cjk $fontResources $fontPreload
-    }
+    dotnet $fontBenchmark --sprite-text-cjk $fontResources $fontPreload
 }
 ```
+
+数组与 legacy 对照：在两个独立进程中分别将 `FrameworkSetting.GlyphRenderingMode` 设为 `Automatic`/`R8Glyph` 与 `RGBAGlyph` 后运行上述命令。
 
 检查输出中的原生纹理数、数组层数和容量回退数。开关在进程首次初始化时读取。4000 个预热字形是压力输入，只有确认可见标题用到多个存储页时才能用来解释跨页性能。
 
@@ -219,23 +207,14 @@ px、Roboto Regular、离屏窗口及帧采样；自定义语料可传入相同�
 ```powershell
 dotnet build osu.Framework.Benchmarks/osu.Framework.Benchmarks.csproj -c Release
 $benchmark = 'osu.Framework.Benchmarks/bin/Release/net11.0/osu.Framework.Benchmarks.dll'
-$previousGlyphMode = $env:EZ2LAZER_GLYPH_TEXTURE_ARRAY
-foreach ($arrayMode in @('1', '0')) {
-    $env:EZ2LAZER_GLYPH_TEXTURE_ARRAY = $arrayMode
-    foreach ($fontSource in @('outline', 'bmfont', 'bmfont', 'outline')) {
-        dotnet $benchmark --sprite-text-roboto $fontSource
-    }
-}
-if ($null -eq $previousGlyphMode) {
-    Remove-Item Env:EZ2LAZER_GLYPH_TEXTURE_ARRAY
-} else {
-    $env:EZ2LAZER_GLYPH_TEXTURE_ARRAY = $previousGlyphMode
+foreach ($fontSource in @('outline', 'bmfont', 'bmfont', 'outline')) {
+    dotnet $benchmark --sprite-text-roboto $fontSource
 }
 ```
 
 `outline` 从 Framework 资源加载 variable TTF 的 `Roboto-Regular` named instance；`bmfont` 使用 `osu.Framework.Tests`
 中的预栅格化字形页。基准在启动时逐码点验证两者都覆盖语料，并报告字体存储设置与行构造、首次布局、热滚动、托管分配、纹理和批次指标。比较时固定同一
-GPU、图形后端和 `EZ2LAZER_GLYPH_TEXTURE_ARRAY` 设置；数组与传统路径应分开成组测量。该基准用于观察来源管线成本，不替代字形视觉、字宽和基线等价性验证。
+GPU、图形后端和 `GlyphRenderingMode`（`Automatic`/`R8Glyph` 对 `RGBAGlyph`）；数组与传统路径应分开成组测量。该基准用于观察来源管线成本，不替代字形视觉、字宽和基线等价性验证。
 
 响应预算诊断可以在字体来源后追加 `none`、`visible` 或 `all`；默认值为 `all`。不传标题文件时，三种模式共享 28 行、80
 个唯一拉丁字符的语料，`visible` 预热前 24 行。例：
@@ -316,6 +295,11 @@ HEAD）；每种来源和场景各运行 5 个独立进程，交替运行两个�
 中位数也略升，但各指标的进程范围均重叠，不能据此判定帧性能回归或提升。每个版本使用相同的 TTF 和 BMFont 资源；两种来源的
 fixture 彼此并不等价，不应横向比较。
 
+## PR #60 跨渲染器 R8（2026-12-05 合入）
+
+- **交付**：`IGlyphTextureArrayRenderer`；Veldrid immediate/deferred + OpenGL/GLES 的 R8 array 纹理、上传、`SpriteText` 数组绘制；`RGBAGlyph` / `R8Glyph` 配置名；padding 边缘复制。
+- **验证门槛**：PR 内以 Windows D3D11 测试为主；合入后首要工作是各后端测试矩阵 + 配对性能，再动默认策略。
+
 ## PR #53 验证覆盖
 
 以下命令定向运行自动化测试：
@@ -335,8 +319,7 @@ dotnet test osu.Framework.Tests/osu.Framework.Tests.csproj -c Release --filter F
   `TestBudgetedGlyphPreloadSkipsMissingGlyphsAndSupportsRepeatedBatches` 覆盖去重、开始前/批次间取消、缺字、短批次预算、重复调用和非法预算。
 - `TestSceneSpriteTextGlyphTextureArray` 提供真实 SpriteText/滚动的交互场景，并在同屏并排显示 Roboto TTF 与测试用
   RobotoCondensed BMFont 的 R8 数组、legacy RGBA 两条路径，字号为 8、10、12、16、20、24 px。R8 列使用默认 shader；RGBA 列使用相同纹理
-  shader 的独立实例以强制 legacy 路径。该场景强制启用数组路径，因此 `EZ2LAZER_GLYPH_TEXTURE_ARRAY=0` 不会关闭 R8
-  对照列。样本只覆盖拉丁字形，不代表 CJK 字体或 shaping 覆盖；场景也不自动断言帧延迟或 GPU 完成时间。
+  shader 的独立实例以强制 legacy 路径。该场景通过 `EnableGlyphTextureArrayForVisualTest` 强制数组列。样本只覆盖拉丁字形，不代表 CJK 字体或 shaping 覆盖；场景也不自动断言帧延迟或 GPU 完成时间。
 - 低层 Veldrid 自动化测试需要可用的图形设备；无设备时测试会标记为 Ignore，不能把忽略记作通过。
 - FontAwesome 冷/热测量通过上述独立进程脚本复跑；它只支持 glyph-store 路径的对比。当前仍没有自动化的真实应用端到端
   TTF/BMFont 帧性能胜负判定。

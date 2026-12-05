@@ -123,7 +123,7 @@ namespace osu.Framework.IO.Stores
         {
             if (glyphTexturePool != null
                 || Volatile.Read(ref glyphTexturePoolReleased) != 0
-                || !GlyphTexturePool.IsEnabled(glyphRenderer))
+                || !GlyphTexturePool.SupportsArrayRendering(glyphRenderer))
                 return glyphTexturePool;
 
             lock (arrayGlyphCacheLock)
