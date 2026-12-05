@@ -893,6 +893,31 @@ namespace osu.Framework.Text
             return (int)kerning.x.Value / 64;
         }
 
+        internal unsafe int GetKerningByCodepoint(int leftCodepoint, int rightCodepoint, RawFontVariation? variation)
+        {
+            if (face is null)
+                return 0;
+
+            FT_Vector_ kerning;
+            FT_Error error;
+
+            lock (faceLock)
+            {
+                if (Volatile.Read(ref isDisposed) != 0)
+                    return 0;
+
+                setVariation(face, variation);
+                uint left = FT_Get_Char_Index(face, new CULong((uint)leftCodepoint));
+                uint right = FT_Get_Char_Index(face, new CULong((uint)rightCodepoint));
+                error = FT_Get_Kerning(face, left, right, FT_KERNING_DEFAULT, &kerning);
+            }
+
+            if (error != 0)
+                return 0;
+
+            return (int)kerning.x.Value / 64;
+        }
+
         /// <summary>
         /// Rasterize a glyph.
         /// </summary>

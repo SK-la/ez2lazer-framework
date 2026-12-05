@@ -85,6 +85,76 @@ namespace osu.Framework.Tests.Ez
         }
 
         [Test]
+        public void TestGlyphStoreKerningMatchesGlyphIndexLookup()
+        {
+            using var regular = new OutlineGlyphStore(outlineFont, "Roboto-Regular");
+            regular.LoadFontAsync().WaitSafely();
+
+            foreach ((char left, char right) in new[] { ('A', 'V'), ('T', 'o'), ('W', 'A') })
+            {
+                int expected = outlineFont.GetKerning(outlineFont.GetGlyphIndex(left), outlineFont.GetGlyphIndex(right), variation);
+
+                Assert.AreEqual(expected, regular.GetKerning(left, right), $"First lookup for {left}/{right}.");
+                Assert.AreEqual(expected, regular.GetKerning(left, right), $"Cached lookup for {left}/{right}.");
+            }
+        }
+
+        [Test]
+        public void TestKerningQueriedBeforeFontLoadIsNotCached()
+        {
+            using var font = new OutlineFont(
+                new NamespacedResourceStore<byte[]>(
+                    new DllResourceStore(typeof(Game).Assembly), @"Resources"
+                ),
+                @"Fonts/Roboto/Roboto"
+            );
+            using var regular = new OutlineGlyphStore(font, @"Roboto-Regular");
+
+            Assert.AreEqual(0, regular.GetKerning('A', 'V'));
+            Assert.AreEqual(0, regular.KerningCacheEntries);
+
+            regular.LoadFontAsync().WaitSafely();
+
+            int expected = font.GetKerning(font.GetGlyphIndex('A'), font.GetGlyphIndex('V'), font.DecodeFontVariation(new FontVariation
+            {
+                NamedInstance = @"Roboto-Regular",
+            }));
+
+            Assert.AreEqual(expected, regular.GetKerning('A', 'V'));
+            Assert.AreEqual(1, regular.KerningCacheEntries);
+        }
+
+        [Test]
+        public void TestKerningCacheRemainsBoundedAfterHighCardinalityQueries()
+        {
+            using var regular = new OutlineGlyphStore(outlineFont, @"Roboto-Regular");
+            regular.LoadFontAsync().WaitSafely();
+
+            int pairCount = 0;
+            const int pair_count_to_attempt = OutlineGlyphStore.DEFAULT_KERNING_CACHE_ENTRY_LIMIT + 1;
+
+            for (int left = 32; left < 32 + 200 && pairCount < pair_count_to_attempt; left++)
+            {
+                for (int right = 32; right < 32 + 200 && pairCount < pair_count_to_attempt; right++)
+                {
+                    _ = regular.GetKerning(left, right);
+                    pairCount++;
+                }
+            }
+
+            Assert.That(pairCount, Is.EqualTo(pair_count_to_attempt));
+            Assert.That(regular.KerningCacheEntries, Is.EqualTo(OutlineGlyphStore.DEFAULT_KERNING_CACHE_ENTRY_LIMIT));
+
+            const int codepoint_outside_filled_pairs = 0x100;
+            int expected = outlineFont.GetKerning(
+                outlineFont.GetGlyphIndex(codepoint_outside_filled_pairs),
+                outlineFont.GetGlyphIndex(codepoint_outside_filled_pairs),
+                variation);
+            Assert.That(regular.GetKerning(codepoint_outside_filled_pairs, codepoint_outside_filled_pairs), Is.EqualTo(expected));
+            Assert.That(regular.KerningCacheEntries, Is.EqualTo(OutlineGlyphStore.DEFAULT_KERNING_CACHE_ENTRY_LIMIT));
+        }
+
+        [Test]
         public void TestDirectCoverageMatchesRgbaAlpha()
         {
             uint glyphIndex = outlineFont.GetGlyphIndex('A');
