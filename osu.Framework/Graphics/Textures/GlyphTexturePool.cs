@@ -17,7 +17,7 @@ namespace osu.Framework.Graphics.Textures
     internal sealed class GlyphTexturePool : IDisposable
     {
         internal const int DEFAULT_PAGE_SIZE = 2048;
-        internal const int DEFAULT_PAGE_COUNT = 8;
+        internal const int DEFAULT_PAGE_COUNT = 12;
         private const int glyph_padding = TextureAtlas.PADDING;
         private const int reclamation_retry_interval = 128;
 
@@ -216,10 +216,17 @@ namespace osu.Framework.Graphics.Textures
 
             if (!allocated && !disposed && attempt >= nextReclamationAttempt)
             {
+                int allocationCount = allocations.Count;
                 reclaimUnusedRegions();
                 nextReclamationAttempt = attempt + reclamation_retry_interval;
-                allocated = tryAllocateFromFreeRegions(width + glyph_padding * 2, height + glyph_padding * 2, out x, out y, out layer)
-                            || tryAllocate(width, height, out x, out y, out layer);
+
+                if (allocations.Count < allocationCount)
+                {
+                    int paddedWidth = width + glyph_padding * 2;
+                    int paddedHeight = height + glyph_padding * 2;
+                    allocated = tryAllocateFromFreeRegions(paddedWidth, paddedHeight, out x, out y, out layer)
+                                || tryAllocate(width, height, out x, out y, out layer);
+                }
             }
 
             if (!allocated)

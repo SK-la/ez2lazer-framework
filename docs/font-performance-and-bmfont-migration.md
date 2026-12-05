@@ -38,7 +38,7 @@ ZWJ、肤色、旗帜及变体选择符需要按序列验证。[SpriteText](../o
 ### 为什么使用 TTF 仍会看到 atlas
 
 TTF 栅格化后的字形也需要 GPU 纹理。即时 Veldrid D3D11 默认将符合条件的单色 `SpriteText` 字形放到共享 R8 纹理数组。数组有
-8 个 2048×2048 层，逻辑纹理占用 32 MiB，首次上传创建整组资源。数组层编号随顶点提交，换层可共用同一个纹理绑定。回收复用发生在
+12 个 2048×2048 层（`DEFAULT_PAGE_COUNT`，2026-12 由 8 上调），逻辑 R8 载荷约 48 MiB 量级（含 mip 略高于此），首次上传创建整组资源。数组层编号随顶点提交，换层可共用同一个纹理绑定。分配失败时会即时尝试回收无引用的区域并在确实释放槽位后重试一次。回收复用发生在
 glyph region 没有布局、draw node 或缓存强引用之后，池自身的 GPU
 分配仍保留。[GlyphTexturePool](../osu.Framework/Graphics/Textures/GlyphTexturePool.cs) · [SpriteText 绘制](../osu.Framework/Graphics/Sprites/SpriteText.DrawNode.cs)
 
@@ -119,7 +119,7 @@ dotnet test osu.Framework.Tests/osu.Framework.Tests.csproj -c Release --filter F
    p95/p99 基准。
 4. **按响应预算安排预热。** 先测首屏与窗口外字形各占多少时间，再对比可见字形优先、受预算约束的后台预热。验证多任务去重、字体切换、旧请求取消和首次完整显示。基于采样再决定是否缓存
    kerning、复用字体 face、增加持久字形缓存或调整固定数组容量。**当前状态：** `FontStore.PreloadGlyphsAsync()`
-   提供调用方排序、按时长分批让出线程及取消支持；单测验证重复输入去重和预取消。调用方应把可见字形排前，并在字体切换时取消旧令牌。尚未接入游戏默认启动或保存预热状态。
+   提供调用方排序、按时长分批让出线程及取消支持；单测验证重复输入去重和预取消。调用方应把可见字形排前，并在字体切换时取消旧令牌。尚未接入游戏默认启动或保存预热状态。旧 `font-pipeline-bus` 上的 `BenchmarkSpriteTextStartup` / `BenchmarkSpriteTextStorageComparison` 仍待按 #61 后 API（`GlyphRenderingMode`、无独立 mip 开关等）移植后再挂进 `Program.cs`。
 5. **逐族替换。** 先提交可分发且通过视觉验证的替代字体，然后切换默认注册，最后从发布包删除旧资产。每族记录首屏完整显示时间、滚动
    p95/p99、托管分配、进程 private bytes、字体 face 和流数量、纹理峰值、缺字、回退数与资源包体积。只有数据能解释变化且满足该场景延迟和内存预算时，才推进该族的切换。
    **Framework 状态：** 三套随包 FontAwesome BMFont 保持默认注册。已补上公开图标映射的字库覆盖和字体名回归测试；候选 OTF
@@ -127,6 +127,17 @@ dotnet test osu.Framework.Tests/osu.Framework.Tests.csproj -c Release --filter F
 6. **独立跟踪文本对象重建。** `FPSCounterTooltip.Update()` 每 100 ms 清空并重建线程文本行，和 Drawable
    构造日志吻合。后续可对比复用文本控件和当前行为，记录 `OsuSpriteText`、`NewLineContainer` 构造次数及 Update 帧时。该问题属于游戏
    UI。[FPSCounterTooltip](https://github.com/SK-la/Ez2Lazer/blob/1d1704bb03/osu.Game/Graphics/UserInterface/FPSCounterTooltip.cs)
+
+### #57 分支改动性能门禁（合并前必跑）
+
+相对当前 `master` 同机 Debug、D3D11 离屏，下列任一指标 **p50 恶化超过 8 ms 或超过 50%** 则不得合并，须先回退或补数据说明。
+
+1. `dotnet test osu.Framework.Tests --filter FullyQualifiedName~GlyphTextureArray`
+2. `dotnet run --project osu.Framework.Benchmarks -- --sprite-text-roboto all r8`（记 Warm scroll / First-use 的 p50）
+3. `dotnet run … -- --sprite-text-roboto all rgba`（同上）
+4. `dotnet run … -- --sprite-text-glyph-storage-ab 6`（记配对 Δ 的 process-start / 首可见 draw p50）
+5. `dotnet run … -- --sprite-text-startup-visible embedded legacy 3` 与 `… r8 3`
+6. 游戏：`SongSelect` 进界面至 panel 动画结束后 **2 s** 内滚动/切歌无明显卡死（人工）
 
 每次更新追踪记录附上 Framework、游戏和资源版本、设备、后端、构建、缓存状态、样本或复现命令、进程次数及未覆盖项。首屏至少分别计时
 face 就绪、布局就绪和最后一个可见字形上传完成。连续滚动应报告热缓存阶段和首次遇到新字形阶段，避免把二者平均成一个数。
