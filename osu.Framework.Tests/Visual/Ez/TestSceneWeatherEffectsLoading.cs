@@ -7,6 +7,7 @@ using osu.Framework.Bindables;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Testing;
 using osu.Framework.Testing.Drawables.Steps;
+using osuTK.Graphics;
 
 namespace osu.Framework.Tests.Visual.Ez
 {
@@ -36,7 +37,7 @@ namespace osu.Framework.Tests.Visual.Ez
 
                 AddUntilStep("all parameter sliders are loaded", () =>
                     browser.CurrentTest is TestSceneWeatherEffects loaded
-                    && loaded.StepsContainer.OfType<StepSlider<float>>().Count(s => s.IsLoaded) == 17);
+                    && loaded.StepsContainer.OfType<StepSlider<float>>().Count(s => s.IsLoaded) == 40);
                 AddStep("pause automatic test steps", () =>
                 {
                     scene = (TestSceneWeatherEffects)browser.CurrentTest;
@@ -61,7 +62,10 @@ namespace osu.Framework.Tests.Visual.Ez
                         && weather.DesertHeat == new DesertHeatSettings(0, 0.1f, 0)
                         && weather.Underwater == new UnderwaterSettings(0.1f, 0, 0)
                         && weather.UnderwaterLightCurtain == new UnderwaterLightCurtainSettings(0.1f, 0, 0.1f, 0)
-                        && weather.OvercastRain == new OvercastRainSettings(0, -2, 0));
+                        && weather.OvercastRain == new OvercastRainSettings(0, -2, 0)
+                        && weather.RisingParticles == new RisingParticlesSettings(0, 0, 0.5f, 0.5f, 0, new Color4(0, 0, 0, 0), 0)
+                        && weather.Fireflies == new FirefliesSettings(0, 0, 0.5f, 0.5f, 0, new Color4(0, 0, 0, 0), 0)
+                        && weather.RainOnWater == new RainOnWaterSettings(0, 1, 0));
                     AddStep("restore slider defaults", () =>
                     {
                         foreach (var slider in scene.StepsContainer.OfType<StepSlider<float>>())
@@ -73,6 +77,9 @@ namespace osu.Framework.Tests.Visual.Ez
                         && weather.Underwater == UnderwaterSettings.Default
                         && weather.UnderwaterLightCurtain == UnderwaterLightCurtainSettings.Default
                         && weather.OvercastRain == OvercastRainSettings.Default);
+                    AddAssert("rising particle sliders restore defaults", () => weather.RisingParticles, () => Is.EqualTo(RisingParticlesSettings.Default));
+                    AddAssert("firefly sliders restore defaults", () => weather.Fireflies, () => Is.EqualTo(FirefliesSettings.Default));
+                    AddAssert("water rain sliders restore defaults", () => weather.RainOnWater, () => Is.EqualTo(RainOnWaterSettings.Default));
                 }
             }
 
