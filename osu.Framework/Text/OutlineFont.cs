@@ -139,8 +139,8 @@ namespace osu.Framework.Text
                         if (!isUnusableFamilyName(sfnt))
                             return sfnt;
 
-                        string? ascii = face -> family_name != null
-                            ? Marshal.PtrToStringUTF8((nint)face -> family_name)
+                        string? ascii = face->family_name != null
+                            ? Marshal.PtrToStringUTF8((nint)face->family_name)
                             : null;
 
                         if (!isUnusableFamilyName(ascii))
@@ -419,10 +419,10 @@ namespace osu.Framework.Text
                 throw;
             }
 
-            ftStream -> size = new CULong((nuint)s.Length);
-            ftStream -> descriptor.pointer = (void*)(nint)handle;
-            ftStream -> read = &streamReadCallback;
-            ftStream -> close = &streamCloseCallback;
+            ftStream->size = new CULong((nuint)s.Length);
+            ftStream->descriptor.pointer = (void*)(nint)handle;
+            ftStream->read = &streamReadCallback;
+            ftStream->close = &streamCloseCallback;
 
             // open the font
             var openArgs = new FT_Open_Args_
@@ -453,13 +453,13 @@ namespace osu.Framework.Text
 
                 if (error != 0) throw new FreeTypeException(error);
 
-                var faceFlags = (FT_FACE_FLAG)native -> face_flags.Value;
+                var faceFlags = (FT_FACE_FLAG)native->face_flags.Value;
                 HasColourGlyphs = faceFlags.HasFlagFast(FT_FACE_FLAG_COLOR) || faceFlags.HasFlagFast(FT_FACE_FLAG_SVG);
 
                 if (faceFlags.HasFlagFast(FT_FACE_FLAG_SVG))
                     ensurePlutoSvgHooksRegistered();
 
-                if (((FT_FACE_FLAG)native -> face_flags.Value).HasFlagFast(FT_FACE_FLAG_MULTIPLE_MASTERS))
+                if (((FT_FACE_FLAG)native->face_flags.Value).HasFlagFast(FT_FACE_FLAG_MULTIPLE_MASTERS))
                 {
                     loadVariableFontData(native);
                 }
@@ -491,7 +491,7 @@ namespace osu.Framework.Text
         {
             try
             {
-                var s = (Stream)((GCHandle)(nint)ftStream -> descriptor.pointer).Target!;
+                var s = (Stream)((GCHandle)(nint)ftStream->descriptor.pointer).Target!;
 
                 s.Seek((long)offset.Value, SeekOrigin.Begin);
 
@@ -521,7 +521,7 @@ namespace osu.Framework.Text
         [UnmanagedCallersOnly]
         private static unsafe void streamCloseCallback(FT_StreamRec_* ftStream)
         {
-            var handle = (GCHandle)(nint)ftStream -> descriptor.pointer;
+            var handle = (GCHandle)(nint)ftStream->descriptor.pointer;
 
             var s = (Stream?)handle.Target;
 
@@ -542,17 +542,17 @@ namespace osu.Framework.Text
             Span<byte> tag = stackalloc byte[4];
 
             // enumerate variable axes
-            for (uint i = 0; i < amaster -> num_axis; ++i)
+            for (uint i = 0; i < amaster->num_axis; ++i)
             {
-                FT_Var_Axis_* axis = &amaster -> axis[i];
-                nuint t = axis -> tag.Value;
+                FT_Var_Axis_* axis = &amaster->axis[i];
+                nuint t = axis->tag.Value;
                 tag[0] = (byte)(t >> 24);
                 tag[1] = (byte)(t >> 16);
                 tag[2] = (byte)(t >> 8);
                 tag[3] = (byte)t;
                 string axisName = Encoding.ASCII.GetString(tag);
                 axes.Add(axisName, i);
-                axisDefaults[axisName] = axis -> def;
+                axisDefaults[axisName] = axis->def;
             }
 
             // load SFNT names
@@ -575,20 +575,20 @@ namespace osu.Framework.Text
             string fontName = nameRecords.GetValueOrDefault(16u) ?? nameRecords[1];
 
             // get names for named styles
-            for (uint i = 0; i < amaster -> num_namedstyles; ++i)
+            for (uint i = 0; i < amaster->num_namedstyles; ++i)
             {
-                FT_Var_Named_Style_* namedStyle = &amaster -> namedstyle[i];
+                FT_Var_Named_Style_* namedStyle = &amaster->namedstyle[i];
 
-                if (namedStyle -> psid != 0xffff)
+                if (namedStyle->psid != 0xffff)
                 {
                     // try to get the instance's PostScript name first
-                    namedInstances.Add(nameRecords[namedStyle -> psid], i);
+                    namedInstances.Add(nameRecords[namedStyle->psid], i);
                 }
                 else
                 {
                     // failing that, generate one according to
                     // <https://download.macromedia.com/pub/developer/opentype/tech-notes/5902.AdobePSNameGeneration.html>.
-                    string s = alphanumerify(nameRecords[namedStyle -> strid]);
+                    string s = alphanumerify(nameRecords[namedStyle->strid]);
                     namedInstances.Add($@"{alphanumerify(fontName)}-{s}", i);
                 }
             }
@@ -623,9 +623,9 @@ namespace osu.Framework.Text
         /// <seealso href="https://learn.microsoft.com/en-us/typography/opentype/spec/name"/>
         private static unsafe string? decodeNameEntry(FT_SfntName_* nameEntry)
         {
-            var span = new ReadOnlySpan<byte>(nameEntry -> @string, (int)nameEntry -> string_len);
+            var span = new ReadOnlySpan<byte>(nameEntry->@string, (int)nameEntry->string_len);
 
-            switch (nameEntry -> platform_id)
+            switch (nameEntry->platform_id)
             {
                 case TT_PLATFORM_APPLE_UNICODE:
                     // > Strings for the Unicode platform must be encoded
@@ -644,7 +644,7 @@ namespace osu.Framework.Text
                     // supported.
                     try
                     {
-                        switch (nameEntry -> encoding_id)
+                        switch (nameEntry->encoding_id)
                         {
                             case 3: // GBK
                                 return Encoding.GetEncoding(936).GetString(span);
@@ -809,7 +809,7 @@ namespace osu.Framework.Text
             if (variation is null)
             {
                 // This check is needed to support non-variable fonts.
-                if (((FT_FACE_FLAG)face -> face_flags.Value).HasFlagFast(FT_FACE_FLAG_MULTIPLE_MASTERS))
+                if (((FT_FACE_FLAG)face->face_flags.Value).HasFlagFast(FT_FACE_FLAG_MULTIPLE_MASTERS))
                 {
                     uint defaultInstance;
                     var error = FT_Get_Default_Named_Instance(face, &defaultInstance);
@@ -887,9 +887,9 @@ namespace osu.Framework.Text
                     return null;
                 }
 
-                horiBearingX = currentFace -> glyph -> metrics.horiBearingX.Value;
-                horiBearingY = currentFace -> glyph -> metrics.horiBearingY.Value;
-                horiAdvance = currentFace -> glyph -> metrics.horiAdvance.Value;
+                horiBearingX = currentFace->glyph->metrics.horiBearingX.Value;
+                horiBearingY = currentFace->glyph->metrics.horiBearingY.Value;
+                horiAdvance = currentFace->glyph->metrics.horiAdvance.Value;
             }
 
             // FreeType outputs metric data in 26.6 fixed point. Convert to floating point accordingly.
@@ -1041,9 +1041,9 @@ namespace osu.Framework.Text
                 if (error != 0)
                     throw new FreeTypeException(error);
 
-                var bitmap = &currentFace -> glyph -> bitmap;
-                int width = bitmap -> width != 0 ? (int)bitmap -> width : 1;
-                int height = bitmap -> rows != 0 ? (int)bitmap -> rows : 1;
+                var bitmap = &currentFace->glyph->bitmap;
+                int width = bitmap->width != 0 ? (int)bitmap->width : 1;
+                int height = bitmap->rows != 0 ? (int)bitmap->rows : 1;
                 GlyphCoverageUpload coverage = useArrayPool
                     ? GlyphCoverageUpload.Rent(width, height)
                     : new GlyphCoverageUpload(width, height, new byte[checked(width * height)]);
@@ -1053,28 +1053,28 @@ namespace osu.Framework.Text
                 {
                     Span<byte> coverageData = coverage.GetWritableData();
 
-                    if (bitmap -> buffer == null || bitmap -> width == 0 || bitmap -> rows == 0)
+                    if (bitmap->buffer == null || bitmap->width == 0 || bitmap->rows == 0)
                     {
                         coverageData.Clear();
                         ownershipTransferred = true;
                         return coverage;
                     }
 
-                    if (bitmap -> pixel_mode != (byte)FT_PIXEL_MODE_GRAY && bitmap -> pixel_mode != (byte)FT_PIXEL_MODE_MONO)
+                    if (bitmap->pixel_mode != (byte)FT_PIXEL_MODE_GRAY && bitmap->pixel_mode != (byte)FT_PIXEL_MODE_MONO)
                         return null;
 
-                    int pitch = bitmap -> pitch;
-                    byte* baseBuffer = bitmap -> buffer;
+                    int pitch = bitmap->pitch;
+                    byte* baseBuffer = bitmap->buffer;
 
-                    for (int y = 0; y < bitmap -> rows; y++)
+                    for (int y = 0; y < bitmap->rows; y++)
                     {
                         byte* rowPointer = pitch >= 0
                             ? baseBuffer + y * pitch
-                            : baseBuffer + (bitmap -> rows - 1 - y) * -pitch;
+                            : baseBuffer + (bitmap->rows - 1 - y) * -pitch;
                         ReadOnlySpan<byte> sourceRow = new ReadOnlySpan<byte>(rowPointer, Math.Abs(pitch));
                         Span<byte> destinationRow = coverageData.Slice(y * width, width);
 
-                        if (bitmap -> pixel_mode == (byte)FT_PIXEL_MODE_GRAY)
+                        if (bitmap->pixel_mode == (byte)FT_PIXEL_MODE_GRAY)
                             sourceRow[..width].CopyTo(destinationRow);
                         else
                         {
@@ -1107,7 +1107,7 @@ namespace osu.Framework.Text
                 var native = (FT_FaceRec_*)intPtr;
                 setVariation(native, variation);
 
-                if (((FT_FACE_FLAG)native -> face_flags.Value).HasFlagFast(FT_FACE_FLAG_SVG))
+                if (((FT_FACE_FLAG)native->face_flags.Value).HasFlagFast(FT_FACE_FLAG_SVG))
                     ensurePlutoSvgHooksRegistered();
 
                 // Prefer colour bitmap / OT-SVG. Fall back to outline rasterization.
@@ -1125,30 +1125,30 @@ namespace osu.Framework.Text
                 if (error != 0) throw new FreeTypeException(error);
 
                 // copy to TextureUpload
-                var ftBitmap = &native -> glyph -> bitmap;
-                int width = ftBitmap -> width != 0 ? (int)ftBitmap -> width : 1;
-                int height = ftBitmap -> rows != 0 ? (int)ftBitmap -> rows : 1;
+                var ftBitmap = &native->glyph->bitmap;
+                int width = ftBitmap->width != 0 ? (int)ftBitmap->width : 1;
+                int height = ftBitmap->rows != 0 ? (int)ftBitmap->rows : 1;
                 image = new RgbaImage(width, height);
 
-                if (ftBitmap -> buffer == null || ftBitmap -> width == 0 || ftBitmap -> rows == 0)
+                if (ftBitmap->buffer == null || ftBitmap->width == 0 || ftBitmap->rows == 0)
                     return new TextureUpload(image);
 
-                int pitch = ftBitmap -> pitch;
-                byte* baseBuffer = ftBitmap -> buffer;
+                int pitch = ftBitmap->pitch;
+                byte* baseBuffer = ftBitmap->buffer;
 
-                for (int y = 0; y < ftBitmap -> rows; ++y)
+                for (int y = 0; y < ftBitmap->rows; ++y)
                 {
                     byte* rowPtr = pitch >= 0
                         ? baseBuffer + y * pitch
-                        : baseBuffer + (ftBitmap -> rows - 1 - y) * (-pitch);
+                        : baseBuffer + (ftBitmap->rows - 1 - y) * (-pitch);
 
                     int rowBytes = Math.Abs(pitch);
                     var srcRow = new ReadOnlySpan<byte>(rowPtr, rowBytes);
                     var dstRow = image.GetPixelRowSpan(y);
 
-                    if (ftBitmap -> pixel_mode == (byte)FT_PIXEL_MODE_BGRA)
+                    if (ftBitmap->pixel_mode == (byte)FT_PIXEL_MODE_BGRA)
                     {
-                        for (int x = 0; x < ftBitmap -> width; ++x)
+                        for (int x = 0; x < ftBitmap->width; ++x)
                         {
                             int i = x * 4;
                             byte alpha = srcRow[i + 3];
@@ -1161,7 +1161,7 @@ namespace osu.Framework.Text
                     }
                     else
                     {
-                        for (int x = 0; x < ftBitmap -> width; ++x)
+                        for (int x = 0; x < ftBitmap->width; ++x)
                             dstRow[x] = new Rgba32(byte.MaxValue, byte.MaxValue, byte.MaxValue, srcRow[x]);
                     }
                 }
