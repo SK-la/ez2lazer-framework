@@ -14,7 +14,7 @@ using Texture = Veldrid.Texture;
 
 namespace osu.Framework.Graphics.Veldrid.Textures
 {
-    internal sealed class VeldridGlyphTextureArray : IVeldridTexture
+    internal sealed class VeldridGlyphTextureArray : IVeldridTexture, IGlyphTextureArray
     {
         private readonly IVeldridRenderer renderer;
         private readonly uint layerCount;
@@ -63,6 +63,13 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             }
         }
 
+        internal static bool IsSupported(IVeldridRenderer renderer)
+            => renderer.Device.GetPixelFormatSupport(PixelFormat.R8UNorm, TextureType.Texture2D, TextureUsage.Sampled,
+                   out PixelFormatProperties properties)
+               && properties.MaxWidth >= GlyphTexturePool.DEFAULT_PAGE_SIZE
+               && properties.MaxHeight >= GlyphTexturePool.DEFAULT_PAGE_SIZE
+               && properties.MaxArrayLayers >= GlyphTexturePool.DEFAULT_PAGE_COUNT;
+
         public VeldridGlyphTextureArray(IVeldridRenderer renderer, int width, int height, uint layers, TextureFilteringMode filteringMode = TextureFilteringMode.Linear)
         {
             if (width <= 0 || width > renderer.MaxTextureSize)
@@ -83,7 +90,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
         public void SetRegionData(uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> coverage)
             => SetRegionDataOwned(layer, x, y, width, height, coverage.ToArray());
 
-        internal void SetRegionDataOwned(uint layer, int x, int y, int width, int height, byte[] coverage)
+        public void SetRegionDataOwned(uint layer, int x, int y, int width, int height, byte[] coverage)
         {
             ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(layer, layerCount);
             if (x < 0 || y < 0 || width <= 0 || height <= 0 || x > Width - width || y > Height - height)
@@ -91,10 +98,9 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             if (coverage.Length != checked(width * height))
                 throw new ArgumentException("Coverage data length must match the update region.", nameof(coverage));
 
-            ObjectDisposedException.ThrowIf(!Available, this);
-
             lock (uploads)
             {
+                ObjectDisposedException.ThrowIf(disposed || !Available, this);
                 bool enqueue = uploads.Count == 0;
 
                 uploads.Enqueue(new LayerUpload(layer, x, y, width, height, coverage));
@@ -110,7 +116,9 @@ namespace osu.Framework.Graphics.Veldrid.Textures
 
         public bool Upload()
         {
-            ObjectDisposedException.ThrowIf(!Available, this);
+            if (!Available)
+                return false;
+
             ThreadSafety.EnsureDrawThread();
 
             bool uploaded = false;
@@ -187,10 +195,14 @@ namespace osu.Framework.Graphics.Veldrid.Textures
 
         public void Dispose()
         {
-            if (disposed)
-                return;
+            lock (uploads)
+            {
+                if (disposed)
+                    return;
 
-            disposed = true;
+                disposed = true;
+            }
+
             renderer.ScheduleDisposal(static array =>
             {
                 array.FlushUploads();

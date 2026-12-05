@@ -25,7 +25,7 @@ using PrimitiveTopology = osu.Framework.Graphics.Rendering.PrimitiveTopology;
 
 namespace osu.Framework.Graphics.Veldrid
 {
-    internal class VeldridRenderer : Renderer, IVeldridRenderer
+    internal class VeldridRenderer : Renderer, IVeldridRenderer, IGlyphTextureArrayRenderer
     {
         protected internal override bool VerticalSync
         {
@@ -72,8 +72,16 @@ namespace osu.Framework.Graphics.Veldrid
         private VeldridIndexBuffer? linearIndexBuffer;
         private VeldridIndexBuffer? quadIndexBuffer;
         private IVertexBatch<GlyphArrayVertex2D>? glyphArrayBatch;
+        private bool supportsGlyphTextureArrays;
 
         internal IVertexBatch<GlyphArrayVertex2D> GlyphArrayBatch => glyphArrayBatch ??= CreateQuadBatch<GlyphArrayVertex2D>(100, 1000);
+
+        bool IGlyphTextureArrayRenderer.SupportsGlyphTextureArrays => IsInitialised && supportsGlyphTextureArrays;
+
+        IVertexBatch<GlyphArrayVertex2D> IGlyphTextureArrayRenderer.GlyphArrayBatch => GlyphArrayBatch;
+
+        IGlyphTextureArray IGlyphTextureArrayRenderer.CreateGlyphTextureArray(int width, int height, uint layers)
+            => new VeldridGlyphTextureArray(this, width, height, layers);
 
         private IFrameBuffer? backbufferRegionSnapshot;
         private Vector2I backbufferRegionSnapshotSize = Vector2I.One;
@@ -196,6 +204,7 @@ namespace osu.Framework.Graphics.Veldrid
             stagingTexturePool = new VeldridStagingTexturePool(graphicsPipeline);
 
             MaxTextureSize = veldridDevice.MaxTextureSize;
+            supportsGlyphTextureArrays = VeldridGlyphTextureArray.IsSupported(this);
         }
 
         protected internal override void BeginFrame(Vector2 windowSize)

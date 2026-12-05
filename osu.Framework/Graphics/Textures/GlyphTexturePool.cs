@@ -9,23 +9,24 @@ using osu.Framework.Graphics.Imaging;
 using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Veldrid;
-using osu.Framework.Graphics.Veldrid.Textures;
+using osu.Framework.Platform;
 
 namespace osu.Framework.Graphics.Textures
 {
     internal sealed class GlyphTexturePool : IDisposable
     {
-        private const int default_page_size = 2048;
-        private const int default_page_count = 8;
+        internal const int DEFAULT_PAGE_SIZE = 2048;
+        internal const int DEFAULT_PAGE_COUNT = 8;
         private const int glyph_padding = 4;
         private const int reclamation_retry_interval = 128;
 
         private static readonly bool env_allows_glyph_array = Environment.GetEnvironmentVariable("EZ2LAZER_GLYPH_TEXTURE_ARRAY") != "0";
+        private static readonly bool env_force_glyph_array = Environment.GetEnvironmentVariable("EZ2LAZER_GLYPH_TEXTURE_ARRAY") == "1";
         private static readonly Lock pool_lock = new Lock();
         private static readonly ConditionalWeakTable<IRenderer, GlyphTexturePool> pools = new ConditionalWeakTable<IRenderer, GlyphTexturePool>();
 
         private readonly Lock allocationLock = new Lock();
-        private readonly VeldridGlyphTextureArray nativeTexture;
+        private readonly IGlyphTextureArray nativeTexture;
         private readonly int pageSize;
         private readonly int pageCount;
         private readonly List<GlyphAllocation> allocations = new List<GlyphAllocation>();
@@ -64,15 +65,15 @@ namespace osu.Framework.Graphics.Textures
 
         private static bool supportsTextureArrays(IRenderer renderer)
         {
-            if (renderer is not VeldridRenderer veldridRenderer || !veldridRenderer.IsInitialised)
+            if (renderer.MaxTextureSize < DEFAULT_PAGE_SIZE || renderer is not IGlyphTextureArrayRenderer { SupportsGlyphTextureArrays: true })
                 return false;
 
-            return veldridRenderer.SurfaceType == Platform.GraphicsSurfaceType.Direct3D11;
+            return env_force_glyph_array || renderer is VeldridRenderer { SurfaceType: GraphicsSurfaceType.Direct3D11 };
         }
 
         private static GlyphTexturePool? create(IRenderer renderer, bool forceEnable)
         {
-            if ((!forceEnable && !IsEnabled(renderer)) || renderer is not IVeldridRenderer veldridRenderer)
+            if ((!forceEnable && !IsEnabled(renderer)) || renderer is not IGlyphTextureArrayRenderer arrayRenderer)
                 return null;
 
             lock (pool_lock)
@@ -83,7 +84,7 @@ namespace osu.Framework.Graphics.Textures
                     return existing;
                 }
 
-                var created = new GlyphTexturePool(veldridRenderer)
+                var created = new GlyphTexturePool(arrayRenderer)
                 {
                     referenceCount = 1
                 };
@@ -92,20 +93,20 @@ namespace osu.Framework.Graphics.Textures
             }
         }
 
-        private GlyphTexturePool(IVeldridRenderer renderer, int pageSize = default_page_size, int pageCount = default_page_count)
+        private GlyphTexturePool(IGlyphTextureArrayRenderer renderer, int pageSize = DEFAULT_PAGE_SIZE, int pageCount = DEFAULT_PAGE_COUNT)
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageCount);
 
             this.pageSize = pageSize;
             this.pageCount = pageCount;
-            nativeTexture = new VeldridGlyphTextureArray(renderer, pageSize, pageSize, (uint)pageCount);
+            nativeTexture = renderer.CreateGlyphTextureArray(pageSize, pageSize, (uint)pageCount);
             Texture = new Texture(nativeTexture, WrapMode.None, WrapMode.None);
             Texture.ScaleAdjust = 1;
         }
 
-        internal static GlyphTexturePool CreateForTesting(IVeldridRenderer renderer, int pageSize, int pageCount)
-            => new GlyphTexturePool(renderer, pageSize, pageCount) { referenceCount = 1 };
+        internal static GlyphTexturePool CreateForTesting(IRenderer renderer, int pageSize, int pageCount)
+            => new GlyphTexturePool((IGlyphTextureArrayRenderer)renderer, pageSize, pageCount) { referenceCount = 1 };
 
         public bool TryAdd(TextureUpload upload, out GlyphAtlasRegion? glyph)
         {
