@@ -114,6 +114,7 @@ namespace osu.Framework.Graphics.Textures
                 }
 
                 replicateCoveragePadding(coverage, uploadWidth, uploadHeight, upload.Width, upload.Height);
+                softenCoveragePadding(coverage, uploadWidth, uploadHeight, upload.Width, upload.Height);
 
                 nativeTexture.SetRegionDataOwned((uint)layer, x, y, uploadWidth, uploadHeight, coverage);
                 glyph = new GlyphAtlasRegion(Texture, new RectangleI(x + glyph_padding, y + glyph_padding, upload.Width, upload.Height), layer);
@@ -141,6 +142,7 @@ namespace osu.Framework.Graphics.Textures
                     pixels.Slice(row * upload.Width, upload.Width).CopyTo(coverage.AsSpan((row + glyph_padding) * uploadWidth + glyph_padding, upload.Width));
 
                 replicateCoveragePadding(coverage, uploadWidth, uploadHeight, upload.Width, upload.Height);
+                softenCoveragePadding(coverage, uploadWidth, uploadHeight, upload.Width, upload.Height);
 
                 nativeTexture.SetRegionDataOwned((uint)layer, x, y, uploadWidth, uploadHeight, coverage);
                 glyph = new GlyphAtlasRegion(Texture, new RectangleI(x + glyph_padding, y + glyph_padding, upload.Width, upload.Height), layer);
@@ -152,24 +154,54 @@ namespace osu.Framework.Graphics.Textures
 
         private static void replicateCoveragePadding(Span<byte> coverage, int uploadWidth, int uploadHeight, int glyphWidth, int glyphHeight)
         {
-            int innerX = glyph_padding;
-            int innerY = glyph_padding;
-            int innerRight = innerX + glyphWidth - 1;
-            int innerBottom = innerY + glyphHeight - 1;
+            const int inner_x = glyph_padding;
+            const int inner_y = glyph_padding;
+            int innerRight = inner_x + glyphWidth - 1;
+            int innerBottom = inner_y + glyphHeight - 1;
 
             for (int y = 0; y < uploadHeight; y++)
             {
-                int sampleY = Math.Clamp(y, innerY, innerBottom);
+                int sampleY = Math.Clamp(y, inner_y, innerBottom);
                 int sampleRow = sampleY * uploadWidth;
                 int destRow = y * uploadWidth;
 
                 for (int x = 0; x < uploadWidth; x++)
                 {
-                    if ((uint)(x - innerX) < (uint)glyphWidth && (uint)(y - innerY) < (uint)glyphHeight)
+                    if ((uint)(x - inner_x) < (uint)glyphWidth && (uint)(y - inner_y) < (uint)glyphHeight)
                         continue;
 
-                    int sampleX = Math.Clamp(x, innerX, innerRight);
+                    int sampleX = Math.Clamp(x, inner_x, innerRight);
                     coverage[destRow + x] = coverage[sampleRow + sampleX];
+                }
+            }
+        }
+
+        private static void softenCoveragePadding(Span<byte> coverage, int uploadWidth, int uploadHeight, int glyphWidth, int glyphHeight)
+        {
+            const int inner_x = glyph_padding;
+            const int inner_y = glyph_padding;
+            int innerRight = inner_x + glyphWidth;
+            int innerBottom = inner_y + glyphHeight;
+
+            for (int y = 0; y < uploadHeight; y++)
+            {
+                int destRow = y * uploadWidth;
+                int dy = y < inner_y ? inner_y - y : y >= innerBottom ? y - innerBottom + 1 : 0;
+
+                for (int x = 0; x < uploadWidth; x++)
+                {
+                    if ((uint)(x - inner_x) < (uint)glyphWidth && (uint)(y - inner_y) < (uint)glyphHeight)
+                        continue;
+
+                    int dx = x < inner_x ? inner_x - x : x >= innerRight ? x - innerRight + 1 : 0;
+                    int distance = Math.Max(dx, dy);
+
+                    if (distance <= 0 || distance > glyph_padding)
+                        continue;
+
+                    ref byte pixel = ref coverage[destRow + x];
+                    float feather = 1f - distance / (float)(glyph_padding + 1);
+                    pixel = (byte)(pixel * feather);
                 }
             }
         }
