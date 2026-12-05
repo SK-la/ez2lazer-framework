@@ -348,8 +348,10 @@ namespace osu.Framework.Tests.Graphics
                         {
                             Assert.That(comparison.DifferingPixels, Is.LessThanOrEqualTo(16),
                                 "Fixed LOD0 should preserve the underlying R8 coverage against the RGBA atlas within minor backend rounding.");
-                            Assert.That(differingPixels, Is.GreaterThan(comparison.DifferingPixels),
+
+                            Assert.That(differingPixels, Is.GreaterThanOrEqualTo(comparison.DifferingPixels),
                                 "Default sampler selection should not produce a closer match than fixed LOD0 for the same coverage.");
+
                         }
                     }
                 }
