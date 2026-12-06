@@ -32,6 +32,7 @@ namespace osu.Framework.Graphics.Rendering.Deferred
         private readonly HashSet<IVeldridUniformBuffer> uniformBufferResetList = new HashSet<IVeldridUniformBuffer>();
         private readonly Stack<DrawNode> drawNodeStack = new Stack<DrawNode>();
         private VeldridStagingTexturePool texturePool = null!;
+        private VeldridGlyphStagingRing glyphStagingRing = null!;
         private IVertexBatch<GlyphArrayVertex2D>? glyphArrayBatch;
         private bool supportsGlyphTextureArrays;
 
@@ -65,6 +66,7 @@ namespace osu.Framework.Graphics.Rendering.Deferred
             glyphArrayBatch?.Dispose();
             Graphics.DisposeAfterGpuIdle();
             texturePool.DisposeAfterGpuIdle();
+            glyphStagingRing.Dispose();
             VeldridDevice.DisposeOffline();
         }
 
@@ -73,6 +75,7 @@ namespace osu.Framework.Graphics.Rendering.Deferred
             VeldridDevice = device;
             Graphics = new GraphicsPipeline(VeldridDevice);
             texturePool = new VeldridStagingTexturePool(Graphics);
+            glyphStagingRing = new VeldridGlyphStagingRing(Graphics);
             Context = new DeferredContext(this);
 
             MaxTextureSize = VeldridDevice.MaxTextureSize;
@@ -171,8 +174,11 @@ namespace osu.Framework.Graphics.Rendering.Deferred
         void IVeldridRenderer.EnqueueTextureUpload(IVeldridTexture texture)
             => EnqueueTextureUpload(texture);
 
+        protected override void BeginGlyphPageUploads()
+            => glyphStagingRing.BeginFrame(FrameIndex);
+
         void IVeldridRenderer.UpdateTextureArrayLayer(Texture texture, uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> data)
-            => Graphics.UpdateTextureArrayLayer(texturePool, texture, layer, x, y, width, height, data);
+            => Graphics.UpdateTextureArrayLayer(glyphStagingRing.Get(width, height, texture.Format), texture, layer, x, y, width, height, data);
 
         void IVeldridRenderer.GenerateMipmaps(VeldridTexture texture)
             => Graphics.Commands.GenerateMipmaps(texture.GetResourceList().Single().Texture);

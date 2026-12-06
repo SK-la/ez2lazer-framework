@@ -96,7 +96,7 @@ namespace osu.Framework.Graphics.OpenGL
 
         private readonly Dictionary<string, IGLUniformBuffer> boundUniformBuffers = new Dictionary<string, IGLUniformBuffer>();
         private bool? lastBlendingEnabledState;
-        private int lastBoundVertexArray;
+        private int lastBoundVertexArray = -1;
 
         protected override void Initialise(IGraphicsSurface graphicsSurface)
         {
@@ -159,7 +159,7 @@ namespace osu.Framework.Graphics.OpenGL
         protected internal override void BeginFrame(Vector2 windowSize)
         {
             lastBlendingEnabledState = null;
-            lastBoundVertexArray = 0;
+            lastBoundVertexArray = -1;
             boundUniformBuffers.Clear();
 
             backbufferPixels = new Vector2I(Math.Max(1, (int)windowSize.X), Math.Max(1, (int)windowSize.Y));
@@ -245,6 +245,14 @@ namespace osu.Framework.Graphics.OpenGL
             return true;
         }
 
+        internal void InvalidateVertexArrayBinding() => lastBoundVertexArray = -1;
+
+        private void unbindUnusedTextureArrayTarget()
+        {
+            if (supportsGlyphTextureArrays)
+                GL.BindTexture(TextureTarget.Texture2DArray, 0);
+        }
+
         protected override void SetShaderImplementation(IShader shader) => GL.UseProgram((GLShader)shader);
 
         protected override void SetUniformImplementation<T>(IUniformWithValue<T> uniform)
@@ -313,6 +321,7 @@ namespace osu.Framework.Graphics.OpenGL
                     {
                         GL.ActiveTexture(TextureUnit.Texture0 + unit + i);
                         GL.BindTexture(TextureTarget.Texture2D, glVideo.TextureIds[i]);
+                        unbindUnusedTextureArrayTarget();
                     }
 
                     break;
@@ -323,6 +332,7 @@ namespace osu.Framework.Graphics.OpenGL
 
                     GL.ActiveTexture(TextureUnit.Texture0 + unit);
                     GL.BindTexture(TextureTarget.Texture2D, glTexture.TextureId);
+                    unbindUnusedTextureArrayTarget();
                     break;
 
                 case GLGlyphTextureArray glyphTextureArray:
@@ -331,6 +341,7 @@ namespace osu.Framework.Graphics.OpenGL
 
                     GL.ActiveTexture(TextureUnit.Texture0 + unit);
                     GL.BindTexture(TextureTarget.Texture2DArray, glyphTextureArray.TextureId);
+                    GL.BindTexture(TextureTarget.Texture2D, 0);
                     break;
             }
 

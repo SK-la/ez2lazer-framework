@@ -100,22 +100,21 @@ namespace osu.Framework.Graphics.Sprites
                     || glyphArrayShader == null || parts == null || parts.Count == 0)
                     return false;
 
-                GlyphAtlasRegion? firstArrayGlyph = null;
+                bool anyArrayGlyph = false;
 
                 foreach (ScreenSpaceCharacterPart part in parts)
                 {
-                    if (part.Texture is not GlyphAtlasRegion { IsArrayGlyph: true } region)
+                    if (part.Texture is not GlyphAtlasRegion { IsArrayGlyph: true })
                         return false;
 
-                    firstArrayGlyph ??= region;
+                    anyArrayGlyph = true;
                 }
 
-                if (firstArrayGlyph == null)
+                if (!anyArrayGlyph)
                     return false;
 
                 glyphArrayShader.Bind();
                 BindUniformResources(glyphArrayShader, renderer);
-                firstArrayGlyph.ArrayTexture.Bind(0, WrapMode.None, WrapMode.None);
                 drawGlyphArrayParts(renderer, arrayRenderer.GlyphArrayBatch);
                 glyphArrayShader.Unbind();
                 return true;

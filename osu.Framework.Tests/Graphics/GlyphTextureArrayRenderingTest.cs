@@ -365,7 +365,7 @@ namespace osu.Framework.Tests.Graphics
                 stores[^1].LoadFontAsync().GetAwaiter().GetResult();
 
                 int glyphCount = 0;
-                int highestLayer = -1;
+                var pages = new HashSet<Texture>();
 
                 foreach (OutlineGlyphStore store in stores)
                 {
@@ -375,14 +375,14 @@ namespace osu.Framework.Tests.Graphics
                         Assert.That(glyph, Is.Not.Null);
                         Assert.That(glyph!.Texture, Is.TypeOf<GlyphAtlasRegion>());
 
-                        highestLayer = Math.Max(highestLayer, ((GlyphAtlasRegion)glyph.Texture).Layer);
+                        pages.Add(((GlyphAtlasRegion)glyph.Texture).ArrayTexture);
                         glyphCount++;
                     }
                 }
 
                 Assert.That(glyphCount, Is.EqualTo(alias_count * glyphs.Length));
-                Assert.That(highestLayer, Is.GreaterThan(0), "The workload should cross at least one array layer.");
-                Assert.That(fontStore.GlyphTextureArrayFallbackCount, Is.Zero, "The configured workload should fit the fixed layer capacity.");
+                Assert.That(pages.Count, Is.GreaterThan(1), "The workload should cross at least one glyph page.");
+                Assert.That(fontStore.GlyphTextureArrayFallbackCount, Is.Zero, "The configured workload should fit the fixed page capacity.");
             }
             finally
             {

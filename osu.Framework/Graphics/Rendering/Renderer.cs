@@ -369,6 +369,9 @@ namespace osu.Framework.Graphics.Rendering
             PushDepthInfo(DepthInfo.Default);
             PushStencilInfo(StencilInfo.Default);
 
+            // Coverage copies on the graphics list must happen before Clear starts a pass.
+            flushPendingGlyphTextureArrayMipmaps();
+
             Clear(new ClearInfo(Color4.Black));
 
             freeUnusedVertexBuffers();
@@ -414,8 +417,6 @@ namespace osu.Framework.Graphics.Rendering
                 if (!HasRemainingTextureUploadBudget)
                     break;
             }
-
-            flushPendingGlyphTextureArrayMipmaps();
 
             lastBoundTexture.AsSpan().Clear();
             lastBoundTextureIsAtlas.AsSpan().Clear();
@@ -1038,7 +1039,10 @@ namespace osu.Framework.Graphics.Rendering
                 return true;
             }
 
-            texture.NativeTexture.Upload();
+            // Glyph coverage is drained in BeginFrame. Uploading here races the update thread's
+            // SetRegionDataOwned against draws that already sample the same array.
+            if (texture.NativeTexture is not IGlyphTextureArray)
+                texture.NativeTexture.Upload();
 
             bool didBind = BindTexture(texture.NativeTexture, unit, wrapModeS ?? texture.WrapModeS, wrapModeT ?? texture.WrapModeT);
             lastBoundTextureIsAtlas[unit] = texture.IsAtlasTexture;
@@ -1056,6 +1060,9 @@ namespace osu.Framework.Graphics.Rendering
         /// <returns>Whether the texture was successfully bound.</returns>
         public bool BindTexture(INativeTexture texture, int unit = 0, WrapMode wrapModeS = WrapMode.None, WrapMode wrapModeT = WrapMode.None)
         {
+            if (texture is IGlyphTextureArray glyphArray)
+                glyphArray.MarkSampled(FrameIndex);
+
             if (lastActiveTextureUnit == unit && lastBoundTexture[unit] == texture)
             {
                 setWrapMode(wrapModeS, wrapModeT);
@@ -1144,13 +1151,23 @@ namespace osu.Framework.Graphics.Rendering
             }
         }
 
+        protected virtual void BeginGlyphPageUploads()
+        {
+        }
+
         private void flushPendingGlyphTextureArrayMipmaps()
         {
+            BeginGlyphPageUploads();
+
             lock (glyphTextureArraysLock)
             {
                 glyphTextureArraysForMipFlush.RemoveAll(a => !a.Available);
+
                 foreach (var array in glyphTextureArraysForMipFlush)
+                {
+                    array.Upload();
                     array.FlushPendingMipmaps();
+                }
             }
         }
 
