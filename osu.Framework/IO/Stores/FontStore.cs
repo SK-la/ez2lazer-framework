@@ -534,6 +534,7 @@ namespace osu.Framework.IO.Stores
             if (removedGlyphStore)
             {
                 var glyphStore = (IGlyphStore)store;
+                removeColourEmojiGlyphStore(glyphStore);
                 removeCachedEntriesForSource(glyphStore.FontName, glyphStore, this, removedPriority, removedPriority);
                 shiftCachedLookupPriorities(removedPriority, -1);
                 ClearCachedTexturesForResourcePrefix($"{glyphStore.FontName}/");
@@ -690,12 +691,16 @@ namespace osu.Framework.IO.Stores
 
             IGlyphStore[] currentGlyphStores = glyphStoresSnapshot;
             string glyphLookupFontName = resolveSystemFontGlyphLookupName(fontName);
+            bool preferColourEmojiFromDedicatedStores = shouldPreferColourEmojiFromDedicatedStores(fontName, glyphLookupFontName, codepoint);
 
             for (int storeIndex = 0; storeIndex < currentGlyphStores.Length; storeIndex++)
             {
                 IGlyphStore store = currentGlyphStores[storeIndex];
 
-                if (store.FontName.EndsWith(glyphLookupFontName ?? string.Empty, StringComparison.Ordinal) && store.HasGlyph(codepoint))
+                bool fontNameMatches = store.FontName.EndsWith(glyphLookupFontName ?? string.Empty, StringComparison.Ordinal);
+                bool useColourEmojiStore = preferColourEmojiFromDedicatedStores && isColourEmojiGlyphStore(store);
+
+                if ((fontNameMatches || useColourEmojiStore) && store.HasGlyph(codepoint))
                 {
                     string textureName = codepoint <= char.MaxValue && shouldUseLiteralGlyphKey((char)codepoint)
                         ? $"{store.FontName}/{(char)codepoint}"

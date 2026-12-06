@@ -295,6 +295,18 @@ namespace osu.Framework
             => (target ?? Fonts).AddTextureSource(new OutlineGlyphStore(filePath, fontName, faceIndex));
 
         /// <summary>
+        /// Add a colour-emoji outline font that can override monochrome emoji from UI typefaces.
+        /// </summary>
+        public void AddColourEmojiOutlineFontFromFile(string filePath, string fontName, int faceIndex = 0, FontStore target = null)
+            => (target ?? Fonts).AddColourEmojiGlyphStore(new OutlineGlyphStore(filePath, fontName, faceIndex));
+
+        /// <summary>
+        /// Add a colour-emoji outline font from game resources.
+        /// </summary>
+        public void AddColourEmojiOutlineFont(ResourceStore<byte[]> store, string assetName, FontStore target = null)
+            => (target ?? Fonts).AddColourEmojiGlyphStore(new OutlineGlyphStore(store, assetName));
+
+        /// <summary>
         /// Add a variable font to be globally accessible to the game.
         /// </summary>
         /// <remarks>
