@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -11,6 +12,8 @@ using osu.Framework.IO.Stores;
 using osu.Framework.Text;
 using Veldrid;
 using Veldrid.SPIRV;
+using GlyphTextureArrayMipmaps = osu.Framework.Graphics.Textures.GlyphTextureArrayMipmaps;
+using GlyphTexturePool = osu.Framework.Graphics.Textures.GlyphTexturePool;
 
 namespace osu.Framework.Benchmarks
 {
@@ -26,6 +29,8 @@ namespace osu.Framework.Benchmarks
         private const int vertices_per_glyph = 6;
         private const int warmup_count = 4;
         private const int sample_count = 30;
+        private const int mip_page_size = GlyphTexturePool.DEFAULT_PAGE_SIZE;
+        private const int mip_page_count = GlyphTexturePool.DEFAULT_PAGE_COUNT;
 
         private const string vertex_shader = """
                                              #version 450
@@ -111,6 +116,7 @@ namespace osu.Framework.Benchmarks
                 }
 
                 uploadCoverage(device, pages, pageTextures, arrayTexture);
+                measureMipGeneration(device, factory, pages);
 
                 using var pageShaders = new GlyphShaders(factory, array: false);
                 using var arrayShaders = new GlyphShaders(factory, array: true);
@@ -279,6 +285,82 @@ namespace osu.Framework.Benchmarks
                 device.UpdateTexture<byte>(arrayTexture, pages[i].AsSpan(), 0, 0, 0, page_size, page_size, 1, 0, (uint)i);
             device.WaitForIdle();
             Console.WriteLine($"First coverage upload + wait: separate pages {separateTime:F3} ms, texture array {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F3} ms.");
+        }
+
+        private static void measureMipGeneration(GraphicsDevice device, ResourceFactory factory, byte[][] pages)
+        {
+            if (!device.GetPixelFormatSupport(PixelFormat.R8UNorm, TextureType.Texture2D, TextureUsage.Sampled | TextureUsage.GenerateMipmaps, out _))
+            {
+                Console.WriteLine("R8 mip generation is not supported by this device.");
+                return;
+            }
+
+            uint mipLevelCount = GlyphTextureArrayMipmaps.GetLevelCount(mip_page_size, mip_page_size);
+            long mipByteSize = GlyphTextureArrayMipmaps.GetByteSize(mip_page_size, mip_page_size, mip_page_count, mipLevelCount);
+            byte[] mipPageData = new byte[checked(mip_page_size * mip_page_size)];
+
+            for (int row = 0; row < mip_page_size; row++)
+            {
+                ReadOnlySpan<byte> sourceRow = pages[0].AsSpan((row % page_size) * page_size, page_size);
+
+                for (int x = 0; x < mip_page_size; x += page_size)
+                    sourceRow.CopyTo(mipPageData.AsSpan(row * mip_page_size + x, page_size));
+            }
+
+            var mipTextures = new List<Texture>(mip_page_count);
+
+            try
+            {
+                for (int i = 0; i < mip_page_count; i++)
+                {
+                    Texture texture = factory.CreateTexture(TextureDescription.Texture2D(
+                        mip_page_size,
+                        mip_page_size,
+                        mipLevelCount,
+                        1,
+                        PixelFormat.R8UNorm,
+                        TextureUsage.Sampled | TextureUsage.GenerateMipmaps));
+                    mipTextures.Add(texture);
+                    device.UpdateTexture<byte>(texture, mipPageData.AsSpan(), 0, 0, 0, mip_page_size, mip_page_size, 1, 0, 0);
+                }
+
+                device.WaitForIdle();
+
+                using var commands = factory.CreateCommandList();
+
+                for (int i = 0; i < warmup_count; i++)
+                    generateMipmaps();
+
+                double[] samples = new double[sample_count];
+
+                for (int i = 0; i < sample_count; i++)
+                {
+                    long start = Stopwatch.GetTimestamp();
+                    generateMipmaps();
+                    samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                }
+
+                Array.Sort(samples);
+                Console.WriteLine(
+                    $"R8 mip generation ({mip_page_count} production pages at {mip_page_size}px, levels 0-{mipLevelCount - 1}, {mipByteSize:N0} B): median submit+GPU-wait {samples[samples.Length / 2]:F3} ms.");
+
+                void generateMipmaps()
+                {
+                    commands.Begin();
+
+                    foreach (Texture texture in mipTextures)
+                        commands.GenerateMipmaps(texture);
+
+                    commands.End();
+                    device.SubmitCommands(commands);
+                    device.WaitForIdle();
+                }
+            }
+            finally
+            {
+                foreach (Texture texture in mipTextures)
+                    texture.Dispose();
+            }
         }
 
         private static Texture createTexture(ResourceFactory factory, PixelFormat format, uint layers)
