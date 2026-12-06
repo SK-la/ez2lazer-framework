@@ -67,7 +67,8 @@ namespace osu.Framework.Graphics.Rendering
 
         public int TextureUploadRegionsThisFrame { get; private set; }
 
-        private int uploadedPixelsThisFrame;
+        private int uploadedPixelsThisFrame { get; set; }
+        internal int TextureUploadPixelsThisFrame => uploadedPixelsThisFrame;
         private long textureUploadBudgetEnd;
 
         public bool HasRemainingTextureUploadBudget =>
@@ -1403,7 +1404,10 @@ namespace osu.Framework.Graphics.Rendering
 
         #region Factory
 
-        public abstract IFrameBuffer CreateFrameBuffer(TexturePixelFormat textureFormat = TexturePixelFormat.R8G8B8A8Float, RenderBufferFormat[]? renderBufferFormats = null, TextureFilteringMode filteringMode = TextureFilteringMode.Linear);
+        public abstract IFrameBuffer CreateFrameBuffer(TexturePixelFormat textureFormat =
+                                                           TexturePixelFormat.R8G8B8A8Float,
+                                                       RenderBufferFormat[]? renderBufferFormats = null,
+                                                       TextureFilteringMode filteringMode = TextureFilteringMode.Linear);
 
         /// <inheritdoc cref="IRenderer.CreateShaderPart"/>
         protected abstract IShaderPart CreateShaderPart(IShaderStore store, string name, byte[]? rawData, ShaderPartType partType);
@@ -1455,7 +1459,10 @@ namespace osu.Framework.Graphics.Rendering
         /// <param name="filteringMode">The filtering mode.</param>
         /// <param name="initialisationColour">The colour to initialise texture levels with (in the case of sub region initial uploads). If null, no initialisation is provided out-of-the-box.</param>
         /// <returns>The <see cref="INativeTexture"/>.</returns>
-        protected abstract INativeTexture CreateNativeTexture(int width, int height, bool manualMipmaps = false, TextureFilteringMode filteringMode = TextureFilteringMode.Linear,
+        protected abstract INativeTexture CreateNativeTexture(int width,
+                                                              int height,
+                                                              bool manualMipmaps = false,
+                                                              TextureFilteringMode filteringMode = TextureFilteringMode.Linear,
                                                               Color4? initialisationColour = null);
 
         /// <summary>
