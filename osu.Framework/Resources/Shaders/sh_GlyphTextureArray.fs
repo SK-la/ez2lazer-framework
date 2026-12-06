@@ -27,7 +27,7 @@ void main(void)
     }
     else
     {
-        float coverage = texture(sampler2DArray(m_GlyphAtlas, m_GlyphSampler), vec3(wrappedCoord, v_GlyphLayer), -0.9).r;
+        float coverage = texture(sampler2DArray(m_GlyphAtlas, m_GlyphSampler), vec3(wrappedCoord, v_GlyphLayer)).r;
         lowp vec4 texel = vec4(1.0, 1.0, 1.0, coverage);
         o_Colour = getRoundedColor(texel, wrappedCoord);
     }

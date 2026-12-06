@@ -19,7 +19,6 @@ namespace osu.Framework.Graphics.Veldrid.Textures
         private readonly IVeldridRenderer renderer;
         private readonly uint layerCount;
         private readonly TextureFilteringMode filteringMode;
-        private readonly uint mipLevelCount;
         private readonly long byteSize;
         private readonly Queue<LayerUpload> uploads = new Queue<LayerUpload>();
         private readonly VeldridTextureResources?[] resourcesArray = new VeldridTextureResources?[1];
@@ -31,8 +30,6 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             get => resourcesArray[0];
             set => resourcesArray[0] = value;
         }
-
-        private bool mipmapsPending;
 
         public IRenderer Renderer => renderer;
 
@@ -87,8 +84,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             this.renderer = renderer;
             layerCount = layers;
             this.filteringMode = filteringMode;
-            mipLevelCount = (uint)calculateMipLevelCount(width, height);
-            byteSize = calculateByteSize(width, height, layers, mipLevelCount);
+            byteSize = (long)width * height * layers;
             Width = width;
             Height = height;
         }
@@ -141,32 +137,18 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             if (!BypassTextureUploadQueueing && !uploadComplete)
                 renderer.EnqueueTextureUpload(this);
 
-            if (uploaded)
-                mipmapsPending = true;
-
             return uploaded;
         }
 
         public void FlushPendingMipmaps()
         {
-            if (!mipmapsPending || !Available || !UploadComplete)
-                return;
-
-            ThreadSafety.EnsureDrawThread();
-            ensureResources();
-
-            if (resources == null)
-                return;
-
-            renderer.GenerateMipmaps(resources.Texture);
-            mipmapsPending = false;
         }
 
         private bool tryTakeUpload([NotNullWhen(true)] out LayerUpload? upload)
         {
             lock (uploads)
             {
-                if (uploads.Count == 0 || !renderer.TryBeginTextureUpload(uploads.Peek().Width * uploads.Peek().Height, BypassTextureUploadQueueing))
+                if (uploads.Count == 0 || !renderer.TryBeginTextureUpload(uploads.Peek().Width * uploads.Peek().Height, true))
                 {
                     upload = null;
                     return false;
@@ -183,8 +165,8 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                 return;
 
             ThreadSafety.EnsureDrawThread();
-            var description = TextureDescription.Texture2D((uint)Width, (uint)Height, mipLevelCount, layerCount, PixelFormat.R8UNorm,
-                TextureUsage.Sampled | TextureUsage.GenerateMipmaps);
+            var description = TextureDescription.Texture2D((uint)Width, (uint)Height, 1, layerCount, PixelFormat.R8UNorm,
+                TextureUsage.Sampled);
             Texture texture = renderer.Factory.CreateTexture(ref description);
             resources = new VeldridTextureResources(renderer, texture, createSampler());
             memoryLease = NativeMemoryTracker.AddMemory(this, byteSize);
@@ -196,9 +178,11 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                 AddressModeU = SamplerAddressMode.Clamp,
                 AddressModeV = SamplerAddressMode.Clamp,
                 AddressModeW = SamplerAddressMode.Clamp,
-                Filter = filteringMode.ToSamplerFilter(),
-                MinimumLod = (uint)(MipLevel ?? 0),
-                MaximumLod = (uint)(MipLevel ?? IRenderer.MAX_MIPMAP_LEVELS),
+                Filter = filteringMode == TextureFilteringMode.Linear
+                    ? SamplerFilter.MinLinearMagLinearMipPoint
+                    : SamplerFilter.MinPointMagPointMipPoint,
+                MinimumLod = 0,
+                MaximumLod = 0,
                 MaximumAnisotropy = 0,
             });
 
@@ -211,25 +195,6 @@ namespace osu.Framework.Graphics.Veldrid.Textures
         }
 
         public int GetByteSize() => checked((int)byteSize);
-
-        private static int calculateMipLevelCount(int width, int height)
-            => 1 + (int)Math.Floor(Math.Log(Math.Max(width, height), 2));
-
-        private static long calculateByteSize(int width, int height, uint layers, uint mipLevels)
-        {
-            long bytes = 0;
-            int mipWidth = width;
-            int mipHeight = height;
-
-            for (uint level = 0; level < mipLevels; level++)
-            {
-                bytes += (long)mipWidth * mipHeight * layers;
-                mipWidth = Math.Max(1, mipWidth / 2);
-                mipHeight = Math.Max(1, mipHeight / 2);
-            }
-
-            return bytes;
-        }
 
         public void FlushUploads()
         {

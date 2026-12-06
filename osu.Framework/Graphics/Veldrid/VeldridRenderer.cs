@@ -410,7 +410,12 @@ namespace osu.Framework.Graphics.Veldrid
             => graphicsPipeline.GenerateMipmaps(texture);
 
         public void GenerateMipmaps(global::Veldrid.Texture texture)
-            => graphicsPipeline.GenerateMipmaps(texture);
+        {
+            // Glyph array copies already live on the upload list. Mipgen on the graphics list
+            // ends the current pass and races with draws that still sample this array.
+            ensureTextureUploadPipelineBegan();
+            textureUploadPipeline.GenerateMipmaps(texture);
+        }
 
         public CommandList BufferUpdateCommands
             => bufferUpdatePipeline.Commands;

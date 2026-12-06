@@ -80,8 +80,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             this.renderer = renderer;
             layerCount = layers;
             this.filteringMode = filteringMode;
-            uint mipLevelCount1 = (uint)calculateMipLevelCount(width, height);
-            byteSize = calculateByteSize(width, height, layers, mipLevelCount1);
+            byteSize = (long)width * height * layers;
             Width = width;
             Height = height;
         }
@@ -158,10 +157,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             }
 
             if (uploaded)
-            {
-                renderer.BindTexture(this);
-                GL.GenerateMipmap(TextureTarget.Texture2DArray);
-            }
+                renderer.InvalidateVertexArrayBinding();
 
             if (!BypassTextureUploadQueueing && !UploadComplete)
                 renderer.EnqueueTextureUpload(this);
@@ -177,7 +173,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
         {
             lock (uploads)
             {
-                if (uploads.Count == 0 || !renderer.TryBeginTextureUpload(uploads.Peek().Width * uploads.Peek().Height, BypassTextureUploadQueueing))
+                if (uploads.Count == 0 || !renderer.TryBeginTextureUpload(uploads.Peek().Width * uploads.Peek().Height, true))
                 {
                     upload = null;
                     return false;
@@ -199,8 +195,8 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
             renderer.BindTexture(this);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureBaseLevel, 0);
-            GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMaxLevel, IRenderer.MAX_MIPMAP_LEVELS);
-            int minFilter = (int)(filteringMode == TextureFilteringMode.Linear ? All.LinearMipmapLinear : All.Nearest);
+            GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMaxLevel, 0);
+            int minFilter = (int)(filteringMode == TextureFilteringMode.Linear ? All.Linear : All.Nearest);
             int magFilter = (int)(filteringMode == TextureFilteringMode.Linear ? All.Linear : All.Nearest);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, minFilter);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMagFilter, magFilter);
@@ -220,25 +216,6 @@ namespace osu.Framework.Graphics.OpenGL.Textures
         }
 
         public int GetByteSize() => checked((int)byteSize);
-
-        private static int calculateMipLevelCount(int width, int height)
-            => 1 + (int)Math.Floor(Math.Log(Math.Max(width, height), 2));
-
-        private static long calculateByteSize(int width, int height, uint layers, uint mipLevels)
-        {
-            long bytes = 0;
-            int mipWidth = width;
-            int mipHeight = height;
-
-            for (uint level = 0; level < mipLevels; level++)
-            {
-                bytes += (long)mipWidth * mipHeight * layers;
-                mipWidth = Math.Max(1, mipWidth / 2);
-                mipHeight = Math.Max(1, mipHeight / 2);
-            }
-
-            return bytes;
-        }
 
         public void Dispose()
         {

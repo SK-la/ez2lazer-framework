@@ -1038,7 +1038,10 @@ namespace osu.Framework.Graphics.Rendering
                 return true;
             }
 
-            texture.NativeTexture.Upload();
+            // Glyph coverage is drained in BeginFrame. Uploading here races the update thread's
+            // SetRegionDataOwned against draws that already sample the same array.
+            if (texture.NativeTexture is not IGlyphTextureArray)
+                texture.NativeTexture.Upload();
 
             bool didBind = BindTexture(texture.NativeTexture, unit, wrapModeS ?? texture.WrapModeS, wrapModeT ?? texture.WrapModeT);
             lastBoundTextureIsAtlas[unit] = texture.IsAtlasTexture;
@@ -1146,11 +1149,28 @@ namespace osu.Framework.Graphics.Rendering
 
         private void flushPendingGlyphTextureArrayMipmaps()
         {
+            bool waitForGpu;
+
             lock (glyphTextureArraysLock)
             {
                 glyphTextureArraysForMipFlush.RemoveAll(a => !a.Available);
+                waitForGpu = glyphTextureArraysForMipFlush.Exists(static a => !a.UploadComplete);
+            }
+
+            // Previous submitted draws may still sample this array. Copying into it while the GPU
+            // is busy is the high-repro whole-screen tear when many glyphs land at once (Ctrl+F2).
+            if (waitForGpu)
+                WaitUntilIdle();
+
+            lock (glyphTextureArraysLock)
+            {
+                glyphTextureArraysForMipFlush.RemoveAll(a => !a.Available);
+
                 foreach (var array in glyphTextureArraysForMipFlush)
+                {
+                    array.Upload();
                     array.FlushPendingMipmaps();
+                }
             }
         }
 
