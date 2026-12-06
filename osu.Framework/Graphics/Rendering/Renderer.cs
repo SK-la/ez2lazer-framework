@@ -67,7 +67,10 @@ namespace osu.Framework.Graphics.Rendering
 
         public int TextureUploadRegionsThisFrame { get; private set; }
 
-        private int uploadedPixelsThisFrame;
+        private int uploadedPixelsThisFrame { get; set; }
+
+        internal int TextureUploadPixelsThisFrame => uploadedPixelsThisFrame;
+
         private long textureUploadBudgetEnd;
 
         public bool HasRemainingTextureUploadBudget =>
