@@ -424,11 +424,13 @@ namespace osu.Framework.Benchmarks
                 titles = new string[rowBurst];
 
                 for (int row = 0; row < rowBurst; row++)
+                {
                     titles[row] = string.Create(glyphsPerRow, (codepoints, row, glyphsPerRow), static (span, state) =>
                     {
                         for (int i = 0; i < span.Length; i++)
                             span[i] = (char)state.codepoints[(state.row * state.glyphsPerRow) + i];
                     });
+                }
 
                 Console.WriteLine($"{host.DeviceDescription}; cold burst rows={rowBurst}; unique Han={codepoints.Count}; no preload.");
                 Add(rows);

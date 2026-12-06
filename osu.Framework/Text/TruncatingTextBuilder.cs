@@ -81,6 +81,9 @@ namespace osu.Framework.Text
                 var builder = new TextBuilder(store, font, float.MaxValue, useFontSizeAsHeight, Vector2.Zero, spacing, Characters, neverFixedWidthCharacters, fallbackCharacter);
                 builder.AddText(ellipsisString);
 
+                if (Characters.Count == startIndex)
+                    return;
+
                 float ellipsisWidth = builder.Bounds.X;
                 TextBuilderGlyph firstEllipsisGlyph = builder.Characters[startIndex];
 

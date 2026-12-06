@@ -130,7 +130,7 @@ namespace osu.Framework.Tests.Graphics
                 if (!tryInitialiseRenderer(renderer))
                     return;
 
-                glyphTexture = new VeldridGlyphTextureArray(renderer, glyph_size, glyph_size, layer_count);
+                glyphTexture = (VeldridGlyphTextureArray)((IGlyphTextureArrayRenderer)renderer).CreateGlyphTextureArray(glyph_size, glyph_size, layer_count);
                 var glyphAtlas = new Texture(glyphTexture, WrapMode.None, WrapMode.None);
                 var glyph = new GlyphAtlasRegion(glyphAtlas, new RectangleI(4, 4, glyph_region_size, glyph_region_size), (int)layer);
                 glyphTexture.SetRegionData(layer, 4, 4, glyph_region_size, glyph_region_size, glyphCoverage);
@@ -166,7 +166,8 @@ namespace osu.Framework.Tests.Graphics
                 Assert.That(image, Is.Not.Null);
 
                 Rgba32 sample = image![target_size / 2, target_size / 2];
-                Assert.That(sample, Is.EqualTo(new Rgba32(255, 255, 255, coverage)));
+                Assert.That(sample, Is.EqualTo(new Rgba32(255, 255, 255, coverage)),
+                    $"Glyph array sample mismatch on {renderer.SurfaceType} for layer {layer} and coverage {coverage}: got RGBA({sample.R}, {sample.G}, {sample.B}, {sample.A}).");
             }
             finally
             {
@@ -256,6 +257,7 @@ namespace osu.Framework.Tests.Graphics
                 var legacyGlyph = (TexturedCharacterGlyph)fontStore.GetForSpriteText("Roboto-Regular", 'a', useGlyphTextureArray: false)!;
                 var arrayGlyph = (TexturedCharacterGlyph)fontStore.GetForSpriteText("Roboto-Regular", 'a', useGlyphTextureArray: true)!;
                 var arrayRegion = (GlyphAtlasRegion)arrayGlyph.Texture;
+                legacyGlyph.Texture.BypassTextureUploadQueueing = true;
 
                 var variation = outlineFont.DecodeFontVariation(new FontVariation { NamedInstance = "Roboto-Regular" });
                 uint glyphIndex = outlineFont.GetGlyphIndex('a');
@@ -312,7 +314,8 @@ namespace osu.Framework.Tests.Graphics
                     {
                         Rgba32 legacyPixel = image![x, y];
                         Rgba32 arrayPixel = image[x + target_size / 2, y];
-                        Assert.That(arrayPixel.A, Is.EqualTo(legacyPixel.A), $"Ten-pixel glyph coverage mismatch at ({x}, {y}): legacy={legacyPixel.A}, array={arrayPixel.A}.");
+                        Assert.That(arrayPixel.A, Is.EqualTo(legacyPixel.A),
+                            $"Ten-pixel glyph coverage mismatch on {renderer.SurfaceType} at ({x}, {y}): legacy={legacyPixel.A}, array={arrayPixel.A}.");
                     }
                 }
             }

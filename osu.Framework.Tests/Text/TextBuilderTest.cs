@@ -670,6 +670,18 @@ namespace osu.Framework.Tests.Text
             Assert.That(builder.Bounds, Is.EqualTo(Vector2.Zero));
         }
 
+        [Test]
+        public void TestTruncatingBuilderHandlesUnavailableEllipsisGlyph()
+        {
+            var store = new TestStore(new GlyphEntry(normal_font, glyphA));
+            var builder = new TruncatingTextBuilder(store, normal_font, 0, "\u2026");
+
+            builder.AddText("a");
+
+            Assert.That(builder.IsTruncated, Is.True);
+            Assert.That(builder.Characters, Is.Empty);
+        }
+
         [TearDown]
         public void TearDown()
         {

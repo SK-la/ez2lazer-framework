@@ -786,7 +786,7 @@ namespace osu.Framework.Graphics.Sprites
             get
             {
                 computeCharacters();
-                return textBuilderCache.Value.LineBaseHeight;
+                return textBuilderCache.IsValid ? textBuilderCache.Value.LineBaseHeight : font.Size;
             }
         }
 
