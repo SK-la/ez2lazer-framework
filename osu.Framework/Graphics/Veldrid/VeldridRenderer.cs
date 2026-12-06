@@ -414,8 +414,7 @@ namespace osu.Framework.Graphics.Veldrid
 
         public void GenerateMipmaps(global::Veldrid.Texture texture)
         {
-            ensureTextureUploadPipelineBegan();
-            textureUploadPipeline.GenerateMipmaps(texture);
+            graphicsPipeline.GenerateMipmaps(texture);
         }
 
         public CommandList BufferUpdateCommands

@@ -19,11 +19,13 @@ namespace osu.Framework.Graphics.Veldrid.Textures
         private readonly IVeldridRenderer renderer;
         private readonly uint layerCount;
         private readonly TextureFilteringMode filteringMode;
+        private readonly uint mipLevelCount;
         private readonly long byteSize;
         private readonly Queue<LayerUpload> uploads = new Queue<LayerUpload>();
         private readonly VeldridTextureResources?[] resourcesArray = new VeldridTextureResources?[1];
         private NativeMemoryTracker.NativeMemoryLease? memoryLease;
         private bool disposed;
+        private bool mipmapsPending;
 
         private VeldridTextureResources? resources
         {
@@ -47,20 +49,53 @@ namespace osu.Framework.Graphics.Veldrid.Textures
 
         public int Height { get; set; }
 
-        public int? MipLevel { get; set; }
+        private int? mipLevel;
+
+        public int? MipLevel
+        {
+            get => mipLevel;
+            set
+            {
+                if (mipLevel == value)
+                    return;
+
+                mipLevel = value;
+
+                if (resources != null)
+                    resources.Sampler = createSampler();
+            }
+        }
 
         public bool Available { get; private set; } = true;
 
         public ulong LastSampledFrame { get; private set; }
 
+        public bool SampledSinceLastUpload { get; private set; }
+
         public bool ClosedForNewRegions { get; private set; }
 
-        public void MarkSampled(ulong frameIndex) => LastSampledFrame = frameIndex;
+        public void MarkSampled(ulong frameIndex)
+        {
+            LastSampledFrame = frameIndex;
+            SampledSinceLastUpload = true;
+        }
 
         public void ClearSampledFrame()
         {
             LastSampledFrame = 0;
             ClosedForNewRegions = false;
+        }
+
+        public bool PrepareForUpload()
+        {
+            lock (uploads)
+            {
+                if (uploads.Count == 0)
+                    return false;
+
+                ClosedForNewRegions = true;
+                return true;
+            }
         }
 
         ulong INativeTexture.TotalBindCount { get; set; }
@@ -77,7 +112,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
         }
 
         internal static bool IsSupported(IVeldridRenderer renderer)
-            => renderer.Device.GetPixelFormatSupport(PixelFormat.R8UNorm, TextureType.Texture2D, TextureUsage.Sampled,
+            => renderer.Device.GetPixelFormatSupport(PixelFormat.R8UNorm, TextureType.Texture2D, TextureUsage.Sampled | TextureUsage.GenerateMipmaps,
                    out PixelFormatProperties properties)
                && properties.MaxWidth >= GlyphTexturePool.DEFAULT_PAGE_SIZE
                && properties.MaxHeight >= GlyphTexturePool.DEFAULT_PAGE_SIZE
@@ -96,7 +131,8 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             this.renderer = renderer;
             layerCount = layers;
             this.filteringMode = filteringMode;
-            byteSize = (long)width * height * layers;
+            mipLevelCount = GlyphTextureArrayMipmaps.GetLevelCount(width, height);
+            byteSize = GlyphTextureArrayMipmaps.GetByteSize(width, height, layers, mipLevelCount);
             Width = width;
             Height = height;
             BypassTextureUploadQueueing = true;
@@ -166,11 +202,23 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             if (!BypassTextureUploadQueueing && !uploadComplete)
                 renderer.EnqueueTextureUpload(this);
 
+            if (uploaded)
+            {
+                mipmapsPending = true;
+                SampledSinceLastUpload = false;
+            }
+
             return uploaded;
         }
 
         public void FlushPendingMipmaps()
         {
+            if (!mipmapsPending || !Available || !UploadComplete || resources == null)
+                return;
+
+            ThreadSafety.EnsureDrawThread();
+            renderer.GenerateMipmaps(resources.Texture);
+            mipmapsPending = false;
         }
 
         private bool tryTakeUpload([NotNullWhen(true)] out LayerUpload? upload)
@@ -194,8 +242,8 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                 return;
 
             ThreadSafety.EnsureDrawThread();
-            var description = TextureDescription.Texture2D((uint)Width, (uint)Height, 1, layerCount, PixelFormat.R8UNorm,
-                TextureUsage.Sampled);
+            var description = TextureDescription.Texture2D((uint)Width, (uint)Height, mipLevelCount, layerCount, PixelFormat.R8UNorm,
+                TextureUsage.Sampled | TextureUsage.GenerateMipmaps);
             Texture texture = renderer.Factory.CreateTexture(ref description);
             resources = new VeldridTextureResources(renderer, texture, createSampler());
             memoryLease = NativeMemoryTracker.AddMemory(this, byteSize);
@@ -207,11 +255,9 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                 AddressModeU = SamplerAddressMode.Clamp,
                 AddressModeV = SamplerAddressMode.Clamp,
                 AddressModeW = SamplerAddressMode.Clamp,
-                Filter = filteringMode == TextureFilteringMode.Linear
-                    ? SamplerFilter.MinLinearMagLinearMipPoint
-                    : SamplerFilter.MinPointMagPointMipPoint,
-                MinimumLod = 0,
-                MaximumLod = 0,
+                Filter = filteringMode.ToSamplerFilter(),
+                MinimumLod = (uint)(MipLevel ?? 0),
+                MaximumLod = (uint)(MipLevel ?? ((int)mipLevelCount - 1)),
                 MaximumAnisotropy = 0,
             });
 
@@ -229,6 +275,8 @@ namespace osu.Framework.Graphics.Veldrid.Textures
         {
             lock (uploads)
                 uploads.Clear();
+
+            mipmapsPending = false;
         }
 
         public void SetData(ITextureUpload upload)

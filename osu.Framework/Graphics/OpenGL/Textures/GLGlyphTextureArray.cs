@@ -17,12 +17,14 @@ namespace osu.Framework.Graphics.OpenGL.Textures
         private readonly GLRenderer renderer;
         private readonly uint layerCount;
         private readonly TextureFilteringMode filteringMode;
+        private readonly uint mipLevelCount;
         private readonly long byteSize;
         private readonly Queue<LayerUpload> uploads = new Queue<LayerUpload>();
 
         private int textureId;
         private NativeMemoryTracker.NativeMemoryLease? memoryLease;
         private bool disposed;
+        private bool mipmapsPending;
 
         public IRenderer Renderer => renderer;
 
@@ -40,20 +42,61 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
         public int Height { get; set; }
 
-        public int? MipLevel { get; set; }
+        private int? mipLevel;
+
+        public int? MipLevel
+        {
+            get => mipLevel;
+            set
+            {
+                if (mipLevel == value)
+                    return;
+
+                mipLevel = value;
+
+                if (textureId == 0)
+                    return;
+
+                ThreadSafety.EnsureDrawThread();
+                renderer.FlushCurrentBatch(FlushBatchSource.BindTexture);
+                if (!renderer.BindTexture(this))
+                    return;
+
+                GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinLod, mipLevel ?? 0);
+                GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMaxLod, mipLevel ?? (int)mipLevelCount - 1);
+            }
+        }
 
         public bool Available { get; private set; } = true;
 
         public ulong LastSampledFrame { get; private set; }
 
+        public bool SampledSinceLastUpload { get; private set; }
+
         public bool ClosedForNewRegions { get; private set; }
 
-        public void MarkSampled(ulong frameIndex) => LastSampledFrame = frameIndex;
+        public void MarkSampled(ulong frameIndex)
+        {
+            LastSampledFrame = frameIndex;
+            SampledSinceLastUpload = true;
+        }
 
         public void ClearSampledFrame()
         {
             LastSampledFrame = 0;
             ClosedForNewRegions = false;
+        }
+
+        public bool PrepareForUpload()
+        {
+            lock (uploads)
+            {
+                if (uploads.Count == 0)
+                    return false;
+
+                ClosedForNewRegions = true;
+                return true;
+            }
         }
 
         ulong INativeTexture.TotalBindCount { get; set; }
@@ -92,7 +135,8 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             this.renderer = renderer;
             layerCount = layers;
             this.filteringMode = filteringMode;
-            byteSize = (long)width * height * layers;
+            mipLevelCount = GlyphTextureArrayMipmaps.GetLevelCount(width, height);
+            byteSize = GlyphTextureArrayMipmaps.GetByteSize(width, height, layers, mipLevelCount);
             Width = width;
             Height = height;
             BypassTextureUploadQueueing = true;
@@ -186,6 +230,8 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             {
                 renderer.UnbindTexture();
                 renderer.InvalidateVertexArrayBinding();
+                mipmapsPending = true;
+                SampledSinceLastUpload = false;
             }
 
             if (!BypassTextureUploadQueueing && !UploadComplete)
@@ -196,6 +242,23 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
         public void FlushPendingMipmaps()
         {
+            if (!mipmapsPending || !Available || !UploadComplete || textureId == 0)
+                return;
+
+            ThreadSafety.EnsureDrawThread();
+
+            if (!renderer.BindTexture(this))
+                return;
+
+            try
+            {
+                GL.GenerateMipmap(TextureTarget.Texture2DArray);
+                mipmapsPending = false;
+            }
+            finally
+            {
+                renderer.UnbindTexture();
+            }
         }
 
         private bool tryTakeUpload([NotNullWhen(true)] out LayerUpload? upload)
@@ -224,11 +287,13 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
             renderer.BindTexture(this);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureBaseLevel, 0);
-            GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMaxLevel, 0);
-            int minFilter = (int)(filteringMode == TextureFilteringMode.Linear ? All.Linear : All.Nearest);
+            GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMaxLevel, (int)mipLevelCount - 1);
+            int minFilter = (int)(filteringMode == TextureFilteringMode.Linear ? All.LinearMipmapLinear : All.Nearest);
             int magFilter = (int)(filteringMode == TextureFilteringMode.Linear ? All.Linear : All.Nearest);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, minFilter);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMagFilter, magFilter);
+            GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinLod, mipLevel ?? 0);
+            GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMaxLod, mipLevel ?? (int)mipLevelCount - 1);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapR, (int)TextureWrapMode.ClampToEdge);
@@ -242,6 +307,8 @@ namespace osu.Framework.Graphics.OpenGL.Textures
         {
             lock (uploads)
                 uploads.Clear();
+
+            mipmapsPending = false;
         }
 
         public int GetByteSize() => checked((int)byteSize);
