@@ -666,7 +666,7 @@ namespace osu.Framework.Tests.Graphics
 
                 return true;
             }
-            catch (Exception exception)
+            catch (Exception exception) when (exception is not NUnit.Framework.ResultStateException)
             {
                 Assert.Ignore($"No immediate Veldrid graphics device is available: {exception.Message}");
                 return false;
