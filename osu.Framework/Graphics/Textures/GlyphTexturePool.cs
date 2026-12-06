@@ -13,36 +13,32 @@ using osu.Framework.Graphics.Rendering;
 
 namespace osu.Framework.Graphics.Textures
 {
-    // Shared R8 texture array backing store for SpriteText. One pool per renderer.
+    // Shared R8 2D page backing store for SpriteText. One pool per renderer.
+    // New glyphs pack onto a page the GPU is not sampling. A sampled page is not written again
+    // until its glyphs are reclaimed and a few frames have passed.
     internal sealed class GlyphTexturePool : IDisposable
     {
         internal const int DEFAULT_PAGE_SIZE = 2048;
         internal const int DEFAULT_PAGE_COUNT = 12;
         private const int glyph_padding = TextureAtlas.PADDING;
         private const int reclamation_retry_interval = 128;
+        private const ulong sampled_page_reuse_frames = 3;
 
         private static readonly Lock pool_lock = new Lock();
         private static readonly ConditionalWeakTable<IRenderer, GlyphTexturePool> pools = new ConditionalWeakTable<IRenderer, GlyphTexturePool>();
 
         private readonly Lock allocationLock = new Lock();
-        private readonly IGlyphTextureArray nativeTexture;
+        private readonly IGlyphTextureArrayRenderer renderer;
         private readonly int pageSize;
         private readonly int pageCount;
-        private readonly List<GlyphAllocation> allocations = new List<GlyphAllocation>();
-        private readonly List<FreeRegion> freeRegions = new List<FreeRegion>();
+        private readonly List<GlyphPage> pages = new List<GlyphPage>();
 
-        private int currentLayer;
-        private int cursorX;
-        private int cursorY;
-        private int shelfHeight;
         private int allocationAttempts;
         private int nextReclamationAttempt;
         private int referenceCount;
         private int fallbackCount;
         private int glyphCount;
         private bool disposed;
-
-        public Texture Texture { get; }
 
         public int FallbackCount => Volatile.Read(ref fallbackCount);
 
@@ -81,11 +77,9 @@ namespace osu.Framework.Graphics.Textures
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageCount);
 
+            this.renderer = renderer;
             this.pageSize = pageSize;
             this.pageCount = pageCount;
-            nativeTexture = renderer.CreateGlyphTextureArray(pageSize, pageSize, (uint)pageCount);
-            Texture = new Texture(nativeTexture, WrapMode.None, WrapMode.None);
-            Texture.ScaleAdjust = 1;
         }
 
         internal static GlyphTexturePool CreateForTesting(IRenderer renderer, int pageSize, int pageCount)
@@ -97,7 +91,7 @@ namespace osu.Framework.Graphics.Textures
 
             lock (allocationLock)
             {
-                if (!tryAllocateGlyph(upload.Width, upload.Height, out int x, out int y, out int layer))
+                if (!tryAllocateGlyph(upload.Width, upload.Height, out GlyphPage? page, out int x, out int y))
                     return false;
 
                 int uploadWidth = upload.Width + glyph_padding * 2;
@@ -117,11 +111,7 @@ namespace osu.Framework.Graphics.Textures
                 replicateCoveragePadding(coverage, uploadWidth, uploadHeight, upload.Width, upload.Height);
                 softenCoveragePadding(coverage, uploadWidth, uploadHeight, upload.Width, upload.Height);
 
-                nativeTexture.SetRegionDataOwned((uint)layer, x, y, uploadWidth, uploadHeight, coverage);
-                glyph = new GlyphAtlasRegion(Texture, new RectangleI(x + glyph_padding, y + glyph_padding, upload.Width, upload.Height), layer);
-                allocations.Add(new GlyphAllocation(x, y, uploadWidth, uploadHeight, layer, new WeakReference<GlyphAtlasRegion>(glyph)));
-                Interlocked.Increment(ref glyphCount);
-                return true;
+                return tryCommitGlyph(page!, x, y, uploadWidth, uploadHeight, coverage, upload.Width, upload.Height, out glyph);
             }
         }
 
@@ -131,7 +121,7 @@ namespace osu.Framework.Graphics.Textures
 
             lock (allocationLock)
             {
-                if (!tryAllocateGlyph(upload.Width, upload.Height, out int x, out int y, out int layer))
+                if (!tryAllocateGlyph(upload.Width, upload.Height, out GlyphPage? page, out int x, out int y))
                     return false;
 
                 int uploadWidth = upload.Width + glyph_padding * 2;
@@ -145,12 +135,28 @@ namespace osu.Framework.Graphics.Textures
                 replicateCoveragePadding(coverage, uploadWidth, uploadHeight, upload.Width, upload.Height);
                 softenCoveragePadding(coverage, uploadWidth, uploadHeight, upload.Width, upload.Height);
 
-                nativeTexture.SetRegionDataOwned((uint)layer, x, y, uploadWidth, uploadHeight, coverage);
-                glyph = new GlyphAtlasRegion(Texture, new RectangleI(x + glyph_padding, y + glyph_padding, upload.Width, upload.Height), layer);
-                allocations.Add(new GlyphAllocation(x, y, uploadWidth, uploadHeight, layer, new WeakReference<GlyphAtlasRegion>(glyph)));
-                Interlocked.Increment(ref glyphCount);
-                return true;
+                return tryCommitGlyph(page!, x, y, uploadWidth, uploadHeight, coverage, upload.Width, upload.Height, out glyph);
             }
+        }
+
+        private bool tryCommitGlyph(GlyphPage page, int x, int y, int uploadWidth, int uploadHeight, byte[] coverage, int glyphWidth, int glyphHeight, out GlyphAtlasRegion? glyph)
+        {
+            if (!page.Native.TrySetRegionDataOwned(0, x, y, uploadWidth, uploadHeight, coverage))
+            {
+                if (!tryAllocateGlyph(glyphWidth, glyphHeight, out GlyphPage? retryPage, out x, out y)
+                    || !retryPage!.Native.TrySetRegionDataOwned(0, x, y, uploadWidth, uploadHeight, coverage))
+                {
+                    glyph = null;
+                    return false;
+                }
+
+                page = retryPage;
+            }
+
+            glyph = new GlyphAtlasRegion(page.Texture, new RectangleI(x + glyph_padding, y + glyph_padding, glyphWidth, glyphHeight), 0);
+            page.Allocations.Add(new GlyphAllocation(x, y, uploadWidth, uploadHeight, new WeakReference<GlyphAtlasRegion>(glyph)));
+            Interlocked.Increment(ref glyphCount);
+            return true;
         }
 
         private static void replicateCoveragePadding(Span<byte> coverage, int uploadWidth, int uploadHeight, int glyphWidth, int glyphHeight)
@@ -207,32 +213,27 @@ namespace osu.Framework.Graphics.Textures
             }
         }
 
-        private bool tryAllocateGlyph(int width, int height, out int x, out int y, out int layer)
+        private bool tryAllocateGlyph(int width, int height, out GlyphPage? page, out int x, out int y)
         {
-            x = y = layer = 0;
+            page = null;
+            x = y = 0;
             int attempt = ++allocationAttempts;
-            bool allocated = !disposed && (tryAllocateFromFreeRegions(width + glyph_padding * 2, height + glyph_padding * 2, out x, out y, out layer)
-                                           || tryAllocate(width, height, out x, out y, out layer));
+            bool allocated = !disposed && (tryAllocateFromFreeRegions(width + glyph_padding * 2, height + glyph_padding * 2, writableOnly: true, out page, out x, out y)
+                                           || tryAllocateOnWritablePage(width, height, out page, out x, out y));
 
             if (!allocated && !disposed && attempt >= nextReclamationAttempt)
             {
-                int allocationCount = allocations.Count;
                 reclaimUnusedRegions();
                 nextReclamationAttempt = attempt + reclamation_retry_interval;
-
-                if (allocations.Count < allocationCount)
-                {
-                    int paddedWidth = width + glyph_padding * 2;
-                    int paddedHeight = height + glyph_padding * 2;
-                    allocated = tryAllocateFromFreeRegions(paddedWidth, paddedHeight, out x, out y, out layer)
-                                || tryAllocate(width, height, out x, out y, out layer);
-                }
+                allocated = tryAllocateFromFreeRegions(width + glyph_padding * 2, height + glyph_padding * 2, writableOnly: true, out page, out x, out y)
+                            || tryAllocateOnWritablePage(width, height, out page, out x, out y);
             }
 
             if (!allocated)
             {
                 Interlocked.Increment(ref fallbackCount);
-                x = y = layer = 0;
+                page = null;
+                x = y = 0;
             }
 
             return allocated;
@@ -260,62 +261,106 @@ namespace osu.Framework.Graphics.Textures
                         return;
 
                     disposed = true;
-                    pools.Remove(nativeTexture.Renderer);
-                    nativeTexture.Dispose();
+                    pools.Remove(renderer);
+
+                    foreach (var page in pages)
+                        page.Native.Dispose();
+
+                    pages.Clear();
                 }
             }
         }
 
-        private bool tryAllocate(int width, int height, out int x, out int y, out int layer)
+        private bool tryAllocateOnWritablePage(int width, int height, out GlyphPage? page, out int x, out int y)
+        {
+            foreach (var candidate in pages)
+            {
+                if (!isWritable(candidate))
+                    continue;
+
+                if (tryAllocateOnPage(candidate, width, height, out x, out y))
+                {
+                    page = candidate;
+                    return true;
+                }
+            }
+
+            if (pages.Count < pageCount)
+            {
+                var created = createPage();
+                pages.Add(created);
+
+                if (tryAllocateOnPage(created, width, height, out x, out y))
+                {
+                    page = created;
+                    return true;
+                }
+            }
+
+            page = null;
+            x = y = 0;
+            return false;
+        }
+
+        private bool tryAllocateOnPage(GlyphPage page, int width, int height, out int x, out int y)
         {
             int paddedWidth = checked(width + glyph_padding * 2);
             int paddedHeight = checked(height + glyph_padding * 2);
 
             if (width <= 0 || height <= 0 || paddedWidth > pageSize || paddedHeight > pageSize)
             {
-                x = y = layer = 0;
+                x = y = 0;
                 return false;
             }
 
-            if (cursorX + paddedWidth > pageSize
-                || cursorY + Math.Max(shelfHeight, paddedHeight) > pageSize)
+            if (page.CursorX + paddedWidth > pageSize
+                || page.CursorY + Math.Max(page.ShelfHeight, paddedHeight) > pageSize)
             {
-                cursorX = 0;
-                cursorY += shelfHeight;
-                shelfHeight = 0;
+                page.CursorX = 0;
+                page.CursorY += page.ShelfHeight;
+                page.ShelfHeight = 0;
             }
 
-            if (cursorY + paddedHeight > pageSize)
+            if (page.CursorY + paddedHeight > pageSize)
             {
-                if (currentLayer + 1 >= pageCount)
-                {
-                    x = y = layer = 0;
-                    return false;
-                }
-
-                currentLayer++;
-                cursorX = 0;
-                cursorY = 0;
-                shelfHeight = 0;
+                x = y = 0;
+                return false;
             }
 
-            x = cursorX;
-            y = cursorY;
-            layer = currentLayer;
-
-            cursorX += paddedWidth;
-            shelfHeight = Math.Max(shelfHeight, paddedHeight);
+            x = page.CursorX;
+            y = page.CursorY;
+            page.CursorX += paddedWidth;
+            page.ShelfHeight = Math.Max(page.ShelfHeight, paddedHeight);
             return true;
         }
 
-        private bool tryAllocateFromFreeRegions(int width, int height, out int x, out int y, out int layer)
+        private bool tryAllocateFromFreeRegions(int width, int height, bool writableOnly, out GlyphPage? page, out int x, out int y)
+        {
+            foreach (var candidate in pages)
+            {
+                if (writableOnly && !isWritable(candidate))
+                    continue;
+
+                if (!tryAllocateFromPageFreeRegions(candidate, width, height, out x, out y))
+                    continue;
+
+                page = candidate;
+                return true;
+            }
+
+            page = null;
+            x = y = 0;
+            return false;
+        }
+
+        private static bool tryAllocateFromPageFreeRegions(GlyphPage page, int width, int height, out int x, out int y)
         {
             int bestIndex = -1;
             long bestWaste = long.MaxValue;
 
-            for (int i = 0; i < freeRegions.Count; i++)
+            for (int i = 0; i < page.FreeRegions.Count; i++)
             {
-                FreeRegion region = freeRegions[i];
+                FreeRegion region = page.FreeRegions[i];
 
                 if (region.Width < width || region.Height < height)
                     continue;
@@ -324,57 +369,85 @@ namespace osu.Framework.Graphics.Textures
                 if (waste >= bestWaste)
                     continue;
 
-                bestIndex = i;
                 bestWaste = waste;
+                bestIndex = i;
             }
 
             if (bestIndex < 0)
             {
-                x = y = layer = 0;
+                x = y = 0;
                 return false;
             }
 
-            FreeRegion available = freeRegions[bestIndex];
-            freeRegions.RemoveAt(bestIndex);
-
+            FreeRegion available = page.FreeRegions[bestIndex];
+            page.FreeRegions.RemoveAt(bestIndex);
             x = available.X;
             y = available.Y;
-            layer = available.Layer;
 
             int remainingWidth = available.Width - width;
             int remainingHeight = available.Height - height;
 
             if (remainingWidth > 0)
-                freeRegions.Add(new FreeRegion(x + width, y, remainingWidth, height, layer));
+                page.FreeRegions.Add(new FreeRegion(x + width, y, remainingWidth, height));
 
             if (remainingHeight > 0)
-                freeRegions.Add(new FreeRegion(x, y + height, available.Width, remainingHeight, layer));
+                page.FreeRegions.Add(new FreeRegion(x, y + height, available.Width, remainingHeight));
 
             return true;
         }
 
-        private void reclaimUnusedRegions()
+        private bool isWritable(GlyphPage page)
+            => !page.Native.ClosedForNewRegions
+               && (page.Native.LastSampledFrame == 0
+                   || renderer.FrameIndex - page.Native.LastSampledFrame >= sampled_page_reuse_frames && page.Allocations.Count == 0);
+
+        private bool canReset(GlyphPage page)
+            => page.Allocations.Count == 0
+               && (page.Native.LastSampledFrame == 0 || renderer.FrameIndex - page.Native.LastSampledFrame >= sampled_page_reuse_frames);
+
+        private GlyphPage createPage()
         {
-            bool reclaimed = false;
-
-            for (int i = allocations.Count - 1; i >= 0; i--)
+            IGlyphTextureArray native = renderer.CreateGlyphTextureArray(pageSize, pageSize, 1);
+            var texture = new Texture(native, WrapMode.None, WrapMode.None)
             {
-                GlyphAllocation allocation = allocations[i];
-
-                if (allocation.Glyph.TryGetTarget(out _))
-                    continue;
-
-                freeRegions.Add(new FreeRegion(allocation.X, allocation.Y, allocation.Width, allocation.Height, allocation.Layer));
-                allocations.RemoveAt(i);
-                reclaimed = true;
-            }
-
-            if (reclaimed)
-                mergeFreeRegions();
+                ScaleAdjust = 1
+            };
+            return new GlyphPage(native, texture);
         }
 
-        private void mergeFreeRegions()
+        private void reclaimUnusedRegions()
         {
+            foreach (var page in pages)
+            {
+                bool reclaimed = false;
+
+                for (int i = page.Allocations.Count - 1; i >= 0; i--)
+                {
+                    GlyphAllocation allocation = page.Allocations[i];
+
+                    if (allocation.Glyph.TryGetTarget(out _))
+                        continue;
+
+                    page.FreeRegions.Add(new FreeRegion(allocation.X, allocation.Y, allocation.Width, allocation.Height));
+                    page.Allocations.RemoveAt(i);
+                    reclaimed = true;
+                }
+
+                if (reclaimed)
+                    mergeFreeRegions(page);
+
+                if (canReset(page))
+                {
+                    page.FreeRegions.Clear();
+                    page.CursorX = page.CursorY = page.ShelfHeight = 0;
+                    page.Native.ClearSampledFrame();
+                }
+            }
+        }
+
+        private static void mergeFreeRegions(GlyphPage page)
+        {
+            List<FreeRegion> freeRegions = page.FreeRegions;
             bool merged;
 
             do
@@ -382,11 +455,7 @@ namespace osu.Framework.Graphics.Textures
                 merged = false;
                 freeRegions.Sort(static (left, right) =>
                 {
-                    int result = left.Layer.CompareTo(right.Layer);
-                    if (result != 0)
-                        return result;
-
-                    result = left.Y.CompareTo(right.Y);
+                    int result = left.Y.CompareTo(right.Y);
                     if (result != 0)
                         return result;
 
@@ -399,9 +468,9 @@ namespace osu.Framework.Graphics.Textures
                     FreeRegion left = freeRegions[i];
                     FreeRegion right = freeRegions[i + 1];
 
-                    if (left.Layer == right.Layer && left.Y == right.Y && left.Height == right.Height && left.X + left.Width == right.X)
+                    if (left.Y == right.Y && left.Height == right.Height && left.X + left.Width == right.X)
                     {
-                        freeRegions[i] = new FreeRegion(left.X, left.Y, left.Width + right.Width, left.Height, left.Layer);
+                        freeRegions[i] = new FreeRegion(left.X, left.Y, left.Width + right.Width, left.Height);
                         freeRegions.RemoveAt(i + 1);
                         merged = true;
                     }
@@ -411,11 +480,7 @@ namespace osu.Framework.Graphics.Textures
 
                 freeRegions.Sort(static (top, bottom) =>
                 {
-                    int result = top.Layer.CompareTo(bottom.Layer);
-                    if (result != 0)
-                        return result;
-
-                    result = top.X.CompareTo(bottom.X);
+                    int result = top.X.CompareTo(bottom.X);
                     if (result != 0)
                         return result;
 
@@ -428,9 +493,9 @@ namespace osu.Framework.Graphics.Textures
                     FreeRegion top = freeRegions[i];
                     FreeRegion bottom = freeRegions[i + 1];
 
-                    if (top.Layer == bottom.Layer && top.X == bottom.X && top.Width == bottom.Width && top.Y + top.Height == bottom.Y)
+                    if (top.X == bottom.X && top.Width == bottom.Width && top.Y + top.Height == bottom.Y)
                     {
-                        freeRegions[i] = new FreeRegion(top.X, top.Y, top.Width, top.Height + bottom.Height, top.Layer);
+                        freeRegions[i] = new FreeRegion(top.X, top.Y, top.Width, top.Height + bottom.Height);
                         freeRegions.RemoveAt(i + 1);
                         merged = true;
                     }
@@ -440,9 +505,32 @@ namespace osu.Framework.Graphics.Textures
             } while (merged);
         }
 
-        private readonly record struct GlyphAllocation(int X, int Y, int Width, int Height, int Layer, WeakReference<GlyphAtlasRegion> Glyph);
+        private sealed class GlyphPage
+        {
+            public GlyphPage(IGlyphTextureArray native, Texture texture)
+            {
+                Native = native;
+                Texture = texture;
+            }
 
-        private readonly record struct FreeRegion(int X, int Y, int Width, int Height, int Layer);
+            public IGlyphTextureArray Native { get; }
+
+            public Texture Texture { get; }
+
+            public int CursorX { get; set; }
+
+            public int CursorY { get; set; }
+
+            public int ShelfHeight { get; set; }
+
+            public List<GlyphAllocation> Allocations { get; } = new List<GlyphAllocation>();
+
+            public List<FreeRegion> FreeRegions { get; } = new List<FreeRegion>();
+        }
+
+        private readonly record struct GlyphAllocation(int X, int Y, int Width, int Height, WeakReference<GlyphAtlasRegion> Glyph);
+
+        private readonly record struct FreeRegion(int X, int Y, int Width, int Height);
     }
 
     internal sealed class GlyphCoverageUpload : IDisposable
@@ -506,7 +594,7 @@ namespace osu.Framework.Graphics.Textures
         }
     }
 
-    // Sub-rectangle and layer within GlyphTexturePool.Texture, not a FontStore texture-atlas page.
+    // Sub-rectangle of one R8 glyph page, not a FontStore RGBA atlas page.
     internal sealed class GlyphAtlasRegion : TextureRegion
     {
         internal int Layer { get; }

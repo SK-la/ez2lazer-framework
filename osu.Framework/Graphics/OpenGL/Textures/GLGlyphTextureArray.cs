@@ -44,6 +44,18 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
         public bool Available { get; private set; } = true;
 
+        public ulong LastSampledFrame { get; private set; }
+
+        public bool ClosedForNewRegions { get; private set; }
+
+        public void MarkSampled(ulong frameIndex) => LastSampledFrame = frameIndex;
+
+        public void ClearSampledFrame()
+        {
+            LastSampledFrame = 0;
+            ClosedForNewRegions = false;
+        }
+
         ulong INativeTexture.TotalBindCount { get; set; }
 
         public bool BypassTextureUploadQueueing { get; set; }
@@ -85,7 +97,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             Height = height;
         }
 
-        public void SetRegionDataOwned(uint layer, int x, int y, int width, int height, byte[] coverage)
+        public bool TrySetRegionDataOwned(uint layer, int x, int y, int width, int height, byte[] coverage)
         {
             ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(layer, layerCount);
             if (x < 0 || y < 0 || width <= 0 || height <= 0 || x > Width - width || y > Height - height)
@@ -96,6 +108,9 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             lock (uploads)
             {
                 ObjectDisposedException.ThrowIf(disposed || !Available, this);
+                if (ClosedForNewRegions)
+                    return false;
+
                 bool enqueue = uploads.Count == 0;
 
                 uploads.Enqueue(new LayerUpload(layer, x, y, width, height, coverage));
@@ -103,6 +118,8 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
                 if (enqueue && !BypassTextureUploadQueueing)
                     renderer.EnqueueTextureUpload(this);
+
+                return true;
             }
         }
 
@@ -117,6 +134,14 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             ThreadSafety.EnsureDrawThread();
 
             bool uploaded = false;
+
+            lock (uploads)
+            {
+                if (uploads.Count == 0)
+                    return false;
+
+                ClosedForNewRegions = true;
+            }
 
             if (!tryTakeUpload(out LayerUpload? upload))
             {

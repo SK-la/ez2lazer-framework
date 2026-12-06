@@ -5,8 +5,16 @@ namespace osu.Framework.Graphics.Rendering
 {
     internal interface IGlyphTextureArray : INativeTexture
     {
-        void SetRegionDataOwned(uint layer, int x, int y, int width, int height, byte[] coverage);
+        bool TrySetRegionDataOwned(uint layer, int x, int y, int width, int height, byte[] coverage);
 
         void FlushPendingMipmaps();
+
+        ulong LastSampledFrame { get; }
+
+        bool ClosedForNewRegions { get; }
+
+        void MarkSampled(ulong frameIndex);
+
+        void ClearSampledFrame();
     }
 }

@@ -411,8 +411,6 @@ namespace osu.Framework.Graphics.Veldrid
 
         public void GenerateMipmaps(global::Veldrid.Texture texture)
         {
-            // Glyph array copies already live on the upload list. Mipgen on the graphics list
-            // ends the current pass and races with draws that still sample this array.
             ensureTextureUploadPipelineBegan();
             textureUploadPipeline.GenerateMipmaps(texture);
         }
@@ -430,10 +428,7 @@ namespace osu.Framework.Graphics.Veldrid
             => EnqueueTextureUpload(texture);
 
         void IVeldridRenderer.UpdateTextureArrayLayer(global::Veldrid.Texture texture, uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> data)
-        {
-            ensureTextureUploadPipelineBegan();
-            textureUploadPipeline.UpdateTextureArrayLayer(stagingTexturePool, texture, layer, x, y, width, height, data);
-        }
+            => graphicsPipeline.UpdateTextureArrayLayer(stagingTexturePool, texture, layer, x, y, width, height, data);
 
         protected override IShaderPart CreateShaderPart(IShaderStore store, string name, byte[]? rawData, ShaderPartType partType)
             => new VeldridShaderPart(this, rawData, partType, store);
