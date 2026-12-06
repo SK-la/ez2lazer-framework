@@ -133,7 +133,7 @@ namespace osu.Framework.Text
         private static IReadOnlyList<string> getFontStyles(string familyName, CancellationToken cancellationToken)
         {
             using SKFontStyleSet styles = SKFontManager.Default.GetFontStyles(familyName);
-            var names = new string[styles.Count];
+            string[] names = new string[styles.Count];
 
             for (int i = 0; i < names.Length; i++)
             {
