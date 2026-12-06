@@ -28,6 +28,9 @@ namespace osu.Framework.Graphics.Textures
         private readonly ResourceStore<TextureUpload> uploadStore = new ResourceStore<TextureUpload>();
         private readonly List<ITextureStore> nestedStores = new List<ITextureStore>();
 
+        private int cacheReferencesReleased;
+        private readonly HashSet<string> invalidatedTextureLookups = new HashSet<string>();
+
         private readonly IRenderer renderer;
         private readonly TextureFilteringMode filteringMode;
         private readonly bool manualMipmaps;
@@ -57,7 +60,12 @@ namespace osu.Framework.Graphics.Textures
         /// Optional parameters are part of the CLR signature. Extra trailing parameters must not be appended
         /// here — external rulesets compiled against upstream bind to this exact 6-parameter constructor.
         /// </remarks>
-        public TextureStore(IRenderer renderer, IResourceStore<TextureUpload> store = null, bool useAtlas = true, TextureFilteringMode filteringMode = TextureFilteringMode.Linear, bool manualMipmaps = false, float scaleAdjust = 2)
+        public TextureStore(IRenderer renderer,
+                            IResourceStore<TextureUpload> store = null,
+                            bool useAtlas = true,
+                            TextureFilteringMode filteringMode = TextureFilteringMode.Linear,
+                            bool manualMipmaps = false,
+                            float scaleAdjust = 2)
             : this(renderer, store, useAtlas, filteringMode, manualMipmaps, scaleAdjust, null, null)
         {
         }
@@ -77,7 +85,14 @@ namespace osu.Framework.Graphics.Textures
         // atlasLabel names this store's atlas in the overflow logs. An application owning several stores of one type
         // should give each a distinct label, otherwise an overflow report is unattributable - every store would
         // otherwise be reported under the same name.
-        public TextureStore(IRenderer renderer, IResourceStore<TextureUpload> store, bool useAtlas, TextureFilteringMode filteringMode, bool manualMipmaps, float scaleAdjust, int? preferredAtlasSize, string atlasLabel)
+        public TextureStore(IRenderer renderer,
+                            IResourceStore<TextureUpload> store,
+                            bool useAtlas,
+                            TextureFilteringMode filteringMode,
+                            bool manualMipmaps,
+                            float scaleAdjust,
+                            int? preferredAtlasSize,
+                            string atlasLabel)
         {
             if (store != null)
                 AddTextureSource(store);
@@ -102,13 +117,28 @@ namespace osu.Framework.Graphics.Textures
         /// Lookup sources can be implemented easily using a <see cref="TextureLoaderStore"/> to provide the final <see cref="TextureUpload"/>.
         /// </remarks>
         /// <param name="store">The store to add.</param>
-        public virtual void AddTextureSource(IResourceStore<TextureUpload> store) => uploadStore.AddStore(store);
+        public virtual void AddTextureSource(IResourceStore<TextureUpload> store)
+        {
+            lock (retrievalCompletionSources)
+            {
+                uploadStore.AddStore(store);
+                ClearFailedCacheEntries();
+                invalidateInFlightTextureLookups();
+            }
+        }
 
         /// <summary>
         /// Removes a texture data lookup source.
         /// </summary>
         /// <param name="store">The store to remove.</param>
-        public virtual void RemoveTextureStore(IResourceStore<TextureUpload> store) => uploadStore.RemoveStore(store);
+        public virtual void RemoveTextureStore(IResourceStore<TextureUpload> store)
+        {
+            lock (retrievalCompletionSources)
+            {
+                uploadStore.RemoveStore(store);
+                invalidateInFlightTextureLookups();
+            }
+        }
 
         /// <summary>
         /// Adds a nested texture store to use during <see cref="Texture"/> lookup if not found in this store.
@@ -247,6 +277,12 @@ namespace osu.Framework.Graphics.Textures
             lock (retrievalCompletionSources)
             {
                 // Check if the texture exists in the cache.
+                if (Volatile.Read(ref cacheReferencesReleased) != 0)
+                {
+                    task = null;
+                    return null;
+                }
+
                 if (TryGetCached(key, out var cached))
                     return cached;
 
@@ -277,7 +313,17 @@ namespace osu.Framework.Graphics.Textures
                 tex = loadRaw(uploadStore.Get(name), wrapModeS, wrapModeT);
                 tex?.LookupKey = key;
 
-                return CacheAndReturnTexture(key, tex);
+                lock (retrievalCompletionSources)
+                {
+                    if (cacheReferencesReleased != 0 || invalidatedTextureLookups.Remove(key))
+                    {
+                        disposeUncachedTexture(tex);
+                        tex = null;
+                        return null;
+                    }
+
+                    return CacheAndReturnTexture(key, tex);
+                }
             }
             catch (TextureTooLargeForGLException)
             {
@@ -290,12 +336,46 @@ namespace osu.Framework.Graphics.Textures
                 {
                     Debug.Assert(tcs != null);
 
+                    invalidatedTextureLookups.Remove(key);
                     tcs.SetResult(tex);
                     retrievalCompletionSources.Remove(key);
                 }
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Removes cached textures whose resource names begin with <paramref name="resourceNamePrefix"/>.
+        /// Regions backed by this store's shared atlas are only removed from the lookup cache.
+        /// </summary>
+        protected void ClearCachedTexturesForResourcePrefix(string resourceNamePrefix)
+        {
+            ArgumentNullException.ThrowIfNull(resourceNamePrefix);
+
+            lock (retrievalCompletionSources)
+            {
+                lock (textureCache)
+                {
+                    foreach (string key in textureCache.Keys.Where(key => key.StartsWith(resourceNamePrefix, StringComparison.Ordinal)).ToArray())
+                        textureCache.Remove(key);
+                }
+
+                foreach (string key in retrievalCompletionSources.Keys.Where(key => key.StartsWith(resourceNamePrefix, StringComparison.Ordinal)))
+                    invalidatedTextureLookups.Add(key);
+            }
+        }
+
+        private void invalidateInFlightTextureLookups()
+        {
+            foreach (string key in retrievalCompletionSources.Keys)
+                invalidatedTextureLookups.Add(key);
+        }
+
+        private static void disposeUncachedTexture(Texture texture)
+        {
+            if (texture != null && texture is not TextureRegion)
+                new DisposableTexture(texture).Dispose();
         }
 
         /// <summary>
@@ -306,6 +386,12 @@ namespace osu.Framework.Graphics.Textures
         /// <returns>Whether a cached texture was retrieved.</returns>
         protected virtual bool TryGetCached([NotNull] string lookupKey, [CanBeNull] out Texture texture)
         {
+            if (Volatile.Read(ref cacheReferencesReleased) != 0)
+            {
+                texture = null;
+                return false;
+            }
+
             lock (textureCache)
                 return textureCache.TryGetValue(lookupKey, out texture);
         }
@@ -319,8 +405,29 @@ namespace osu.Framework.Graphics.Textures
         [CanBeNull]
         protected virtual Texture CacheAndReturnTexture([NotNull] string lookupKey, [CanBeNull] Texture texture)
         {
+            if (Volatile.Read(ref cacheReferencesReleased) != 0)
+                return texture;
+
             lock (textureCache)
                 return textureCache[lookupKey] = texture;
+        }
+
+        /// <summary>
+        /// Detaches this store's cache references without disposing textures that may still be held by drawables.
+        /// </summary>
+        /// <remarks>
+        /// This is intended for short-lived stores whose cached textures can outlive the store itself. New lookups
+        /// are rejected and in-flight lookups are prevented from publishing into the detached cache.
+        /// </remarks>
+        private protected void ReleaseCacheReferences()
+        {
+            lock (retrievalCompletionSources)
+            {
+                Volatile.Write(ref cacheReferencesReleased, 1);
+
+                lock (textureCache)
+                    textureCache.Clear();
+            }
         }
 
         public virtual void ClearCache(bool disposeAtlas = false)
@@ -403,7 +510,12 @@ namespace osu.Framework.Graphics.Textures
                 isDisposed = true;
 
                 if (disposing)
+                {
+                    lock (retrievalCompletionSources)
+                        Volatile.Write(ref cacheReferencesReleased, 1);
+
                     ClearCache(disposeAtlas: true);
+                }
 
                 uploadStore.Dispose();
                 lock (nestedStores) nestedStores.ForEach(s => s.Dispose());
