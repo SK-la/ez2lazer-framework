@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -23,10 +24,18 @@ namespace osu.Framework.IO.Stores
         protected OutlineFont Font { get; }
 
         private RawFontVariation? rawVariation;
+        private int isFontLoaded;
+        private ConcurrentDictionary<long, int>? kerningCache;
+        private int kerningCacheEntryCount;
+
+        internal const int DEFAULT_KERNING_CACHE_ENTRY_LIMIT = 16384;
+        private readonly int kerningCacheEntryLimit;
 
         public FontVariation? Variation { get; }
 
         public string FontName { get; }
+
+        internal int KerningCacheEntries => kerningCache?.Count ?? 0;
 
         public float? Baseline => Font.Baseline;
 
@@ -56,9 +65,17 @@ namespace osu.Framework.IO.Stores
         /// <see href="https://download.macromedia.com/pub/developer/opentype/tech-notes/5902.AdobePSNameGeneration.html"/>.
         /// </param>
         public OutlineGlyphStore(OutlineFont font, FontVariation? variation = null, string? nameOverride = null)
+            : this(font, variation, nameOverride, DEFAULT_KERNING_CACHE_ENTRY_LIMIT)
         {
+        }
+
+        internal OutlineGlyphStore(OutlineFont font, FontVariation? variation, string? nameOverride, int kerningCacheEntryLimit)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(kerningCacheEntryLimit);
+
             Font = font;
             Variation = variation;
+            this.kerningCacheEntryLimit = kerningCacheEntryLimit;
 
             FontName = nameOverride ?? variation?.GenerateInstanceName(font.AssetName) ?? font.AssetName;
         }
@@ -102,16 +119,28 @@ namespace osu.Framework.IO.Stores
             if (Interlocked.Exchange(ref isDisposed, 1) != 0)
                 return;
 
+            kerningCache?.Clear();
+            Volatile.Write(ref kerningCacheEntryCount, 0);
+            Volatile.Write(ref isFontLoaded, 0);
+
             if (selfContained)
                 Font.Dispose();
         }
 
         public async Task LoadFontAsync()
         {
+            if (Volatile.Read(ref isDisposed) != 0)
+                return;
+
             try
             {
                 await Font.LoadAsync().ConfigureAwait(false);
+
+                if (Volatile.Read(ref isDisposed) != 0)
+                    return;
+
                 rawVariation = Font.DecodeFontVariation(Variation);
+                Volatile.Write(ref isFontLoaded, 1);
             }
             catch (Exception e)
             {
@@ -154,7 +183,43 @@ namespace osu.Framework.IO.Stores
 
         public int GetKerning(int leftCodepoint, int rightCodepoint)
         {
-            return Font.GetKerning(Font.GetGlyphIndex(leftCodepoint), Font.GetGlyphIndex(rightCodepoint), rawVariation);
+            if (Volatile.Read(ref isFontLoaded) == 0)
+                return 0;
+
+            long key = ((long)leftCodepoint << 32) | (uint)rightCodepoint;
+            ConcurrentDictionary<long, int>? cache = Volatile.Read(ref kerningCache);
+
+            if (cache != null && cache.TryGetValue(key, out int cachedKerning))
+                return cachedKerning;
+
+            int kerning = Font.GetKerningByCodepoint(leftCodepoint, rightCodepoint, rawVariation);
+
+            if (Volatile.Read(ref isDisposed) != 0)
+                return 0;
+
+            if (cache == null)
+            {
+                var newCache = new ConcurrentDictionary<long, int>();
+                cache = Interlocked.CompareExchange(ref kerningCache, newCache, null) ?? newCache;
+            }
+
+            if (Interlocked.Increment(ref kerningCacheEntryCount) <= kerningCacheEntryLimit)
+            {
+                if (!cache.TryAdd(key, kerning))
+                    Interlocked.Decrement(ref kerningCacheEntryCount);
+            }
+            else
+            {
+                Interlocked.Decrement(ref kerningCacheEntryCount);
+            }
+
+            if (Volatile.Read(ref isDisposed) != 0)
+            {
+                cache.Clear();
+                return 0;
+            }
+
+            return kerning;
         }
 
         Task<CharacterGlyph> IResourceStore<CharacterGlyph>.GetAsync(string name, CancellationToken cancellationToken)
