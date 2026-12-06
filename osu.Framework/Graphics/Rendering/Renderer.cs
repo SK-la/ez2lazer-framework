@@ -172,6 +172,7 @@ namespace osu.Framework.Graphics.Rendering
         private readonly HashSet<INativeTexture> textureUploadQueueMembership = new HashSet<INativeTexture>();
         private readonly Lock textureUploadQueueLock = new Lock();
         private readonly List<IGlyphTextureArray> glyphTextureArraysForMipFlush = new List<IGlyphTextureArray>();
+        private readonly List<IGlyphTextureArray> glyphTextureArraysToUpload = new List<IGlyphTextureArray>();
         private readonly RendererDisposalQueue disposalQueue = new RendererDisposalQueue();
 
         private readonly Scheduler resetScheduler = new Scheduler(() => ThreadSafety.IsDrawThread, new StopwatchClock(true)); // force no thread set until we are actually on the draw thread.
@@ -1059,8 +1060,14 @@ namespace osu.Framework.Graphics.Rendering
         /// <param name="wrapModeT">The texture's vertex wrap mode.</param>
         /// <returns>Whether the texture was successfully bound.</returns>
         public bool BindTexture(INativeTexture texture, int unit = 0, WrapMode wrapModeS = WrapMode.None, WrapMode wrapModeT = WrapMode.None)
+            => bindTexture(texture, unit, wrapModeS, wrapModeT, markSampled: true);
+
+        internal bool BindTextureWithoutSampling(INativeTexture texture, int unit = 0, WrapMode wrapModeS = WrapMode.None, WrapMode wrapModeT = WrapMode.None)
+            => bindTexture(texture, unit, wrapModeS, wrapModeT, markSampled: false);
+
+        private bool bindTexture(INativeTexture texture, int unit, WrapMode wrapModeS, WrapMode wrapModeT, bool markSampled)
         {
-            if (texture is IGlyphTextureArray glyphArray)
+            if (markSampled && texture is IGlyphTextureArray glyphArray)
                 glyphArray.MarkSampled(FrameIndex);
 
             if (lastActiveTextureUnit == unit && lastBoundTexture[unit] == texture)
@@ -1159,15 +1166,40 @@ namespace osu.Framework.Graphics.Rendering
         {
             BeginGlyphPageUploads();
 
+            bool waitForGpu = false;
+
             lock (glyphTextureArraysLock)
             {
+                glyphTextureArraysToUpload.Clear();
                 glyphTextureArraysForMipFlush.RemoveAll(a => !a.Available);
 
                 foreach (var array in glyphTextureArraysForMipFlush)
                 {
-                    array.Upload();
-                    array.FlushPendingMipmaps();
+                    if (!array.PrepareForUpload())
+                        continue;
+
+                    glyphTextureArraysToUpload.Add(array);
+                    waitForGpu |= array.SampledSinceLastUpload;
                 }
+            }
+
+            if (waitForGpu)
+                WaitUntilIdle();
+
+            lock (glyphTextureArraysLock)
+            {
+                glyphTextureArraysForMipFlush.RemoveAll(a => !a.Available);
+
+                foreach (var array in glyphTextureArraysToUpload)
+                {
+                    if (array.Available)
+                        array.Upload();
+                }
+
+                foreach (var array in glyphTextureArraysForMipFlush)
+                    array.FlushPendingMipmaps();
+
+                glyphTextureArraysToUpload.Clear();
             }
         }
 
@@ -1423,7 +1455,10 @@ namespace osu.Framework.Graphics.Rendering
 
         #region Factory
 
-        public abstract IFrameBuffer CreateFrameBuffer(TexturePixelFormat textureFormat = TexturePixelFormat.R8G8B8A8Float, RenderBufferFormat[]? renderBufferFormats = null, TextureFilteringMode filteringMode = TextureFilteringMode.Linear);
+        public abstract IFrameBuffer CreateFrameBuffer(TexturePixelFormat textureFormat =
+                                                           TexturePixelFormat.R8G8B8A8Float,
+                                                       RenderBufferFormat[]? renderBufferFormats = null,
+                                                       TextureFilteringMode filteringMode = TextureFilteringMode.Linear);
 
         /// <inheritdoc cref="IRenderer.CreateShaderPart"/>
         protected abstract IShaderPart CreateShaderPart(IShaderStore store, string name, byte[]? rawData, ShaderPartType partType);
@@ -1475,7 +1510,10 @@ namespace osu.Framework.Graphics.Rendering
         /// <param name="filteringMode">The filtering mode.</param>
         /// <param name="initialisationColour">The colour to initialise texture levels with (in the case of sub region initial uploads). If null, no initialisation is provided out-of-the-box.</param>
         /// <returns>The <see cref="INativeTexture"/>.</returns>
-        protected abstract INativeTexture CreateNativeTexture(int width, int height, bool manualMipmaps = false, TextureFilteringMode filteringMode = TextureFilteringMode.Linear,
+        protected abstract INativeTexture CreateNativeTexture(int width,
+                                                              int height,
+                                                              bool manualMipmaps = false,
+                                                              TextureFilteringMode filteringMode = TextureFilteringMode.Linear,
                                                               Color4? initialisationColour = null);
 
         /// <summary>

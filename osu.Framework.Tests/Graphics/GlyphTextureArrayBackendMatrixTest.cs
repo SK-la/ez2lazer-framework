@@ -46,16 +46,43 @@ namespace osu.Framework.Tests.Graphics
                 pool = GlyphTexturePool.CreateForTesting(renderer, 128, 2);
                 upload = new TextureUpload(new RgbaImage(8, 8, new Rgba32(255, 255, 255, 200)));
 
-                Assert.That(pool.TryAdd(upload, out _), Is.True);
+                Assert.That(pool.TryAdd(upload, out GlyphAtlasRegion? glyph), Is.True);
                 Assert.That(pool.GlyphCount, Is.EqualTo(1));
 
+                IGlyphTextureArray array = (IGlyphTextureArray)glyph!.ArrayTexture.NativeTexture;
+                Renderer rendererImplementation = (Renderer)renderer;
                 renderer.BeginFrame(new Vector2(offline_size));
+
+                Assert.That(rendererImplementation.BindTextureWithoutSampling(array), Is.True);
+                Assert.That(array.SampledSinceLastUpload, Is.False);
+                rendererImplementation.UnbindTexture();
+
                 renderer.FinishFrame();
 
                 if (renderer is VeldridRenderer veldrid)
                     veldrid.WaitForGpu();
                 else if (renderer is DeferredRenderer deferred)
                     deferred.VeldridDevice.WaitForGpu();
+
+                Assert.That(array.SampledSinceLastUpload, Is.False);
+
+                array.MarkSampled(renderer.FrameIndex);
+                array.ClearSampledFrame();
+                Assert.That(array.SampledSinceLastUpload, Is.True);
+
+                Assert.That(array.TrySetRegionDataOwned(0, 24, 24, 8, 8, new byte[8 * 8]), Is.True);
+                Assert.That(array.PrepareForUpload(), Is.True);
+                Assert.That(array.TrySetRegionDataOwned(0, 40, 24, 8, 8, new byte[8 * 8]), Is.False);
+
+                renderer.BeginFrame(new Vector2(offline_size));
+                renderer.FinishFrame();
+
+                if (renderer is VeldridRenderer immediate)
+                    immediate.WaitForGpu();
+                else if (renderer is DeferredRenderer deferredRenderer)
+                    deferredRenderer.VeldridDevice.WaitForGpu();
+
+                Assert.That(array.SampledSinceLastUpload, Is.False);
             }
             finally
             {

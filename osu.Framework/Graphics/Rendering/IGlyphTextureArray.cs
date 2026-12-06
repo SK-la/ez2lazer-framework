@@ -7,9 +7,13 @@ namespace osu.Framework.Graphics.Rendering
     {
         bool TrySetRegionDataOwned(uint layer, int x, int y, int width, int height, byte[] coverage);
 
+        bool PrepareForUpload();
+
         void FlushPendingMipmaps();
 
         ulong LastSampledFrame { get; }
+
+        bool SampledSinceLastUpload { get; }
 
         bool ClosedForNewRegions { get; }
 
