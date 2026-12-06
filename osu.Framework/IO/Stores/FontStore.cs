@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using osu.Framework.Bindables;
 using osu.Framework.Configuration;
+using osu.Framework.Development;
 using osu.Framework.Graphics.Imaging;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Textures;
@@ -46,6 +47,90 @@ namespace osu.Framework.IO.Stores
         private readonly Lock arrayGlyphCacheLock = new Lock();
 
         private readonly SemaphoreSlim glyphPreloadLock = new SemaphoreSlim(1, 1);
+
+        // Uncached SpriteText glyphs are rasterised on the update thread. Work past the budget
+        // stays uncached so one tick cannot absorb a whole list of new characters.
+        private const double glyph_load_window_milliseconds = 8;
+        private const double glyph_load_budget_milliseconds = 2;
+
+        private static readonly long glyph_load_window_ticks = (long)(glyph_load_window_milliseconds * Stopwatch.Frequency / 1000d);
+        private static readonly long glyph_load_budget_ticks = (long)(glyph_load_budget_milliseconds * Stopwatch.Frequency / 1000d);
+
+        private static long glyphLoadWindowStart;
+        private static long glyphLoadChargedTicks;
+
+        [ThreadStatic]
+        private static int spriteTextGlyphLoadDepth;
+
+        [ThreadStatic]
+        private static bool spriteTextGlyphLoadDeferred;
+
+        [ThreadStatic]
+        private static long spriteTextGlyphWorkStart;
+
+        internal static long GlyphLoadFrameId { get; private set; }
+
+        internal static void BeginGlyphLoadFrame()
+        {
+            GlyphLoadFrameId++;
+            rollGlyphLoadWindow();
+        }
+
+        internal static bool IsGlyphLoadBudgetSpent
+            => ThreadSafety.IsUpdateThread && glyphLoadChargedTicks >= glyph_load_budget_ticks;
+
+        internal static bool SpriteTextGlyphLoadWasDeferred => spriteTextGlyphLoadDeferred;
+
+        internal static void BeginSpriteTextGlyphLoad() => spriteTextGlyphLoadDepth++;
+
+        internal static bool EndSpriteTextGlyphLoad()
+        {
+            chargeOutstandingGlyphLoad();
+
+            bool deferred = spriteTextGlyphLoadDeferred;
+
+            if (--spriteTextGlyphLoadDepth == 0)
+                spriteTextGlyphLoadDeferred = false;
+
+            return deferred;
+        }
+
+        private static bool tryReserveGlyphLoad()
+        {
+            if (spriteTextGlyphLoadDepth <= 0 || !ThreadSafety.IsUpdateThread)
+                return true;
+
+            chargeOutstandingGlyphLoad();
+
+            if (glyphLoadChargedTicks >= glyph_load_budget_ticks)
+            {
+                spriteTextGlyphLoadDeferred = true;
+                return false;
+            }
+
+            spriteTextGlyphWorkStart = Stopwatch.GetTimestamp();
+            return true;
+        }
+
+        private static void chargeOutstandingGlyphLoad()
+        {
+            if (spriteTextGlyphWorkStart == 0)
+                return;
+
+            glyphLoadChargedTicks += Stopwatch.GetTimestamp() - spriteTextGlyphWorkStart;
+            spriteTextGlyphWorkStart = 0;
+        }
+
+        private static void rollGlyphLoadWindow()
+        {
+            long now = Stopwatch.GetTimestamp();
+
+            if (glyphLoadWindowStart != 0 && now - glyphLoadWindowStart < glyph_load_window_ticks)
+                return;
+
+            glyphLoadWindowStart = now;
+            glyphLoadChargedTicks = 0;
+        }
 
         private readonly Lock childStoreLoadLock = new Lock();
 
@@ -668,6 +753,13 @@ namespace osu.Framework.IO.Stores
         private ITexturedCharacterGlyph get(string fontName, int codepoint, bool useGlyphTextureArray, out object source, out int sourcePriority)
         {
             retry:
+            if (spriteTextGlyphLoadDeferred)
+            {
+                source = null;
+                sourcePriority = -1;
+                return null;
+            }
+
             var key = (fontName, codepoint);
             source = null;
             sourcePriority = -1;
@@ -702,6 +794,13 @@ namespace osu.Framework.IO.Stores
 
                 if ((fontNameMatches || useColourEmojiStore) && store.HasGlyph(codepoint))
                 {
+                    if (!tryReserveGlyphLoad())
+                    {
+                        source = null;
+                        sourcePriority = -1;
+                        return null;
+                    }
+
                     string textureName = codepoint <= char.MaxValue && shouldUseLiteralGlyphKey((char)codepoint)
                         ? $"{store.FontName}/{(char)codepoint}"
                         : $"{store.FontName}/{codepoint:x4}";
@@ -830,6 +929,13 @@ namespace osu.Framework.IO.Stores
                     nestedSource = store;
                     nestedSourceOwner = this;
                     nestedSourcePriority = lookupPriority;
+                }
+
+                if (spriteTextGlyphLoadDeferred)
+                {
+                    source = null;
+                    sourcePriority = -1;
+                    return null;
                 }
 
                 if (nestedGlyph != null)

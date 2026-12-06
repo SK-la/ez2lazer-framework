@@ -481,6 +481,22 @@ namespace osu.Framework.Graphics.Sprites
 
         private readonly LayoutValue charactersCache = new LayoutValue(Invalidation.DrawSize | Invalidation.Presence, InvalidationSource.Parent);
 
+        private readonly List<TextBuilderGlyph> retainedCharacters = new List<TextBuilderGlyph>();
+
+        private bool glyphLoadPending;
+
+        private long glyphLoadAttemptFrame;
+
+        protected override void Update()
+        {
+            base.Update();
+
+            if (!glyphLoadPending || FontStore.IsGlyphLoadBudgetSpent)
+                return;
+
+            Invalidate(Invalidation.DrawNode);
+        }
+
         /// <summary>
         /// Glyph list to be passed to <see cref="TextBuilder"/>.
         /// </summary>
@@ -520,10 +536,23 @@ namespace osu.Framework.Graphics.Sprites
             if (charactersCache.IsValid)
                 return;
 
+            if (glyphLoadPending && (glyphLoadAttemptFrame == FontStore.GlyphLoadFrameId || FontStore.IsGlyphLoadBudgetSpent))
+            {
+                glyphLoadAttemptFrame = FontStore.GlyphLoadFrameId;
+                return;
+            }
+
             glyphTextureArrayRequestedMode = useGlyphTextureArray;
             glyphTextureArrayModeInitialised = true;
 
-            IsTruncated = false;
+            bool previousTruncated = IsTruncated;
+            int retainedCount = charactersBacking.Count;
+
+            if (retainedCount > 0)
+            {
+                retainedCharacters.Clear();
+                retainedCharacters.AddRange(charactersBacking);
+            }
 
             charactersBacking.Clear();
 
@@ -531,16 +560,25 @@ namespace osu.Framework.Graphics.Sprites
             // Debug.Assert(!isComputingCharacters, "Cyclic invocation of computeCharacters()!");
 
             Vector2 textBounds = Vector2.Zero;
+            bool deferred = false;
+
+            FontStore.BeginSpriteTextGlyphLoad();
 
             try
             {
                 if (string.IsNullOrEmpty(displayedText))
+                {
+                    IsTruncated = false;
                     return;
+                }
 
                 TextBuilder textBuilder = getTextBuilder(useGlyphTextureArray);
 
                 textBuilder.Reset();
                 textBuilder.AddText(displayedText);
+
+                if (FontStore.SpriteTextGlyphLoadWasDeferred)
+                    return;
 
                 bool useGlyphArrayLayout = useGlyphTextureArray && allCharactersUseGlyphArray();
 
@@ -551,26 +589,43 @@ namespace osu.Framework.Graphics.Sprites
                     textBuilder.AddText(displayedText);
                 }
 
+                if (FontStore.SpriteTextGlyphLoadWasDeferred)
+                    return;
+
                 UsesGlyphTextureArrayLayout = useGlyphArrayLayout;
-
                 textBounds = textBuilder.Bounds;
-
-                if (textBuilder is TruncatingTextBuilder truncatingTextBuilder)
-                    IsTruncated = truncatingTextBuilder.IsTruncated;
+                IsTruncated = textBuilder is TruncatingTextBuilder truncatingTextBuilder && truncatingTextBuilder.IsTruncated;
             }
             finally
             {
-                if (requiresAutoSizedWidth)
-                    base.Width = textBounds.X + Padding.Right;
-                if (requiresAutoSizedHeight)
-                    base.Height = textBounds.Y + Padding.Bottom;
+                deferred = FontStore.EndSpriteTextGlyphLoad();
 
-                base.Width = Math.Min(base.Width, MaxWidth);
+                if (deferred)
+                {
+                    charactersBacking.Clear();
 
-                charactersCache.Validate();
+                    if (retainedCount > 0)
+                        charactersBacking.AddRange(retainedCharacters);
 
-                if (store != null)
-                    glyphsBuiltAtGeneration = store.LoadGeneration;
+                    IsTruncated = previousTruncated;
+                    glyphLoadPending = true;
+                    glyphLoadAttemptFrame = FontStore.GlyphLoadFrameId;
+                }
+                else
+                {
+                    if (requiresAutoSizedWidth)
+                        base.Width = textBounds.X + Padding.Right;
+                    if (requiresAutoSizedHeight)
+                        base.Height = textBounds.Y + Padding.Bottom;
+
+                    base.Width = Math.Min(base.Width, MaxWidth);
+
+                    charactersCache.Validate();
+                    glyphLoadPending = false;
+
+                    if (store != null)
+                        glyphsBuiltAtGeneration = store.LoadGeneration;
+                }
             }
         }
 
