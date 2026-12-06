@@ -95,11 +95,23 @@ namespace osu.Framework.Graphics.Sprites
             if (ShouldUseGlyphTextureArray)
                 ensureGlyphArrayShader();
 
-            // Pre-cache the characters in the texture store
-            foreach (var rune in localisedText.Value.EnumerateRunes())
+            // Cached glyphs stay free. New outline glyphs on the update thread stop once the frame budget is spent.
+            FontStore.BeginSpriteTextGlyphLoad();
+
+            try
             {
-                _ = store.GetForSpriteText(font.FontName, rune.Value, ShouldUseGlyphTextureArray)
-                    ?? store.GetForSpriteText(null, rune.Value, ShouldUseGlyphTextureArray);
+                foreach (var rune in localisedText.Value.EnumerateRunes())
+                {
+                    _ = store.GetForSpriteText(font.FontName, rune.Value, ShouldUseGlyphTextureArray)
+                        ?? store.GetForSpriteText(null, rune.Value, ShouldUseGlyphTextureArray);
+
+                    if (FontStore.SpriteTextGlyphLoadWasDeferred)
+                        break;
+                }
+            }
+            finally
+            {
+                FontStore.EndSpriteTextGlyphLoad();
             }
         }
 
