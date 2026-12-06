@@ -27,6 +27,7 @@ namespace osu.Framework.IO.Stores
         private int isFontLoaded;
         private ConcurrentDictionary<long, int>? kerningCache;
         private int kerningCacheEntryCount;
+        private readonly bool usePooledCoverageBuffers;
 
         internal const int DEFAULT_KERNING_CACHE_ENTRY_LIMIT = 16384;
         private readonly int kerningCacheEntryLimit;
@@ -37,10 +38,13 @@ namespace osu.Framework.IO.Stores
 
         internal int KerningCacheEntries => kerningCache?.Count ?? 0;
 
+        internal bool IsFontLoaded => Volatile.Read(ref isDisposed) == 0 && Volatile.Read(ref isFontLoaded) != 0;
+
         public float? Baseline => Font.Baseline;
 
         private readonly bool selfContained;
         private int isDisposed;
+        private readonly IResourceStore<byte[]>? ownedFontResourceStore;
 
         /// <summary>
         /// Create a glyph store for a font using the specified OpenType named instance.
@@ -69,13 +73,14 @@ namespace osu.Framework.IO.Stores
         {
         }
 
-        internal OutlineGlyphStore(OutlineFont font, FontVariation? variation, string? nameOverride, int kerningCacheEntryLimit)
+        internal OutlineGlyphStore(OutlineFont font, FontVariation? variation, string? nameOverride, int kerningCacheEntryLimit, bool usePooledCoverageBuffers = true)
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(kerningCacheEntryLimit);
 
             Font = font;
             Variation = variation;
             this.kerningCacheEntryLimit = kerningCacheEntryLimit;
+            this.usePooledCoverageBuffers = usePooledCoverageBuffers;
 
             FontName = nameOverride ?? variation?.GenerateInstanceName(font.AssetName) ?? font.AssetName;
         }
@@ -103,6 +108,21 @@ namespace osu.Framework.IO.Stores
             selfContained = true;
         }
 
+        internal OutlineGlyphStore(Stream fontStream, string fontName, int faceIndex, FontVariation? variation = null)
+        {
+            ArgumentNullException.ThrowIfNull(fontStream);
+            ArgumentException.ThrowIfNullOrWhiteSpace(fontName);
+
+            var resourceStore = new OneShotFontStreamStore(fontStream);
+            Font = new OutlineFont(resourceStore, "system-font", faceIndex) { Resolution = 100 };
+            Variation = variation;
+            FontName = fontName;
+            kerningCacheEntryLimit = DEFAULT_KERNING_CACHE_ENTRY_LIMIT;
+            usePooledCoverageBuffers = true;
+            selfContained = true;
+            ownedFontResourceStore = resourceStore;
+        }
+
         ~OutlineGlyphStore()
         {
             Dispose(false);
@@ -125,6 +145,8 @@ namespace osu.Framework.IO.Stores
 
             if (selfContained)
                 Font.Dispose();
+
+            ownedFontResourceStore?.Dispose();
         }
 
         public async Task LoadFontAsync()
@@ -152,13 +174,13 @@ namespace osu.Framework.IO.Stores
 
         public bool HasGlyph(char c) => HasGlyph((int)c);
 
-        public bool HasGlyph(int codepoint) => Font.HasGlyph(codepoint);
+        public bool HasGlyph(int codepoint) => Volatile.Read(ref isDisposed) == 0 && Font.HasGlyph(codepoint);
 
         public CharacterGlyph? Get(char c) => Get((int)c);
 
         public CharacterGlyph? Get(int codepoint)
         {
-            if (!Rune.IsValid(codepoint))
+            if (Volatile.Read(ref isDisposed) != 0 || !Rune.IsValid(codepoint))
                 return null;
 
             var metrics = Font.GetMetrics(Font.GetGlyphIndex(codepoint), rawVariation);
@@ -171,10 +193,10 @@ namespace osu.Framework.IO.Stores
 
         internal GlyphCoverageUpload? GetCoverage(int codepoint)
         {
-            if (!Rune.IsValid(codepoint) || Font.HasColourGlyphs)
+            if (Volatile.Read(ref isDisposed) != 0 || !Rune.IsValid(codepoint) || Font.HasColourGlyphs)
                 return null;
 
-            return Font.RasterizeGlyphCoverage(Font.GetGlyphIndex(codepoint), rawVariation);
+            return Font.RasterizeGlyphCoverage(Font.GetGlyphIndex(codepoint), rawVariation, usePooledCoverageBuffers);
         }
 
         GlyphCoverageUpload? IGlyphCoverageSource.GetCoverage(int codepoint) => GetCoverage(codepoint);
@@ -183,7 +205,7 @@ namespace osu.Framework.IO.Stores
 
         public int GetKerning(int leftCodepoint, int rightCodepoint)
         {
-            if (Volatile.Read(ref isFontLoaded) == 0)
+            if (!IsFontLoaded)
                 return 0;
 
             long key = ((long)leftCodepoint << 32) | (uint)rightCodepoint;
@@ -241,6 +263,9 @@ namespace osu.Framework.IO.Stores
 
         public TextureUpload Get(string name)
         {
+            if (Volatile.Read(ref isDisposed) != 0)
+                return null!;
+
             if (name.Length > 1 && !name.StartsWith($@"{FontName}/", StringComparison.Ordinal))
                 return null!;
 
@@ -254,6 +279,9 @@ namespace osu.Framework.IO.Stores
 
         public async Task<TextureUpload> GetAsync(string name, CancellationToken cancellationToken = default)
         {
+            if (Volatile.Read(ref isDisposed) != 0)
+                return null!;
+
             if (name.Length > 1 && !name.StartsWith($@"{FontName}/", StringComparison.Ordinal))
                 return null!;
 
@@ -269,6 +297,9 @@ namespace osu.Framework.IO.Stores
 
         public IEnumerable<string> GetAvailableResources()
         {
+            if (Volatile.Read(ref isDisposed) != 0)
+                return Array.Empty<string>();
+
             return Font.GetAvailableChars().Select(c => $@"{FontName}/{c}");
         }
 
@@ -293,6 +324,59 @@ namespace osu.Framework.IO.Stores
 
             return int.TryParse(suffix, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out codepoint)
                    && Rune.IsValid(codepoint);
+        }
+
+        private sealed class OneShotFontStreamStore : IResourceStore<byte[]>
+        {
+            private readonly Lock streamLock = new Lock();
+            private Stream? stream;
+            private int streamOpened;
+            private int isDisposed;
+
+            public OneShotFontStreamStore(Stream stream)
+            {
+                this.stream = stream;
+            }
+
+            public byte[] Get(string name) => throw new NotSupportedException();
+
+            public Task<byte[]> GetAsync(string name, CancellationToken cancellationToken = default)
+                => Task.FromException<byte[]>(new NotSupportedException());
+
+            public Stream? GetStream(string name)
+            {
+                lock (streamLock)
+                {
+                    if (isDisposed != 0 || streamOpened != 0)
+                        return null;
+
+                    streamOpened = 1;
+                    return stream;
+                }
+            }
+
+            public IEnumerable<string> GetAvailableResources() => Array.Empty<string>();
+
+            public void Dispose()
+            {
+                Stream? streamToDispose = null;
+
+                lock (streamLock)
+                {
+                    if (isDisposed != 0)
+                        return;
+
+                    isDisposed = 1;
+
+                    // Once FreeType has claimed the stream, its close callback owns disposal.
+                    if (streamOpened == 0)
+                        streamToDispose = stream;
+
+                    stream = null;
+                }
+
+                streamToDispose?.Dispose();
+            }
         }
     }
 }
