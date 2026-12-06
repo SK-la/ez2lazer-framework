@@ -59,7 +59,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
                 ThreadSafety.EnsureDrawThread();
                 renderer.FlushCurrentBatch(FlushBatchSource.BindTexture);
-                if (!renderer.BindTexture(this))
+                if (!renderer.BindTextureWithoutSampling(this))
                     return;
 
                 GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinLod, mipLevel ?? 0);
@@ -247,7 +247,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
             ThreadSafety.EnsureDrawThread();
 
-            if (!renderer.BindTexture(this))
+            if (!renderer.BindTextureWithoutSampling(this))
                 return;
 
             try
@@ -285,7 +285,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             GL.GenTextures(1, textures);
             textureId = textures[0];
 
-            renderer.BindTexture(this);
+            renderer.BindTextureWithoutSampling(this);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureBaseLevel, 0);
             GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMaxLevel, (int)mipLevelCount - 1);
             int minFilter = (int)(filteringMode == TextureFilteringMode.Linear ? All.LinearMipmapLinear : All.Nearest);

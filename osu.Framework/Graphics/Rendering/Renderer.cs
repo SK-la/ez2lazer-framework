@@ -1060,8 +1060,14 @@ namespace osu.Framework.Graphics.Rendering
         /// <param name="wrapModeT">The texture's vertex wrap mode.</param>
         /// <returns>Whether the texture was successfully bound.</returns>
         public bool BindTexture(INativeTexture texture, int unit = 0, WrapMode wrapModeS = WrapMode.None, WrapMode wrapModeT = WrapMode.None)
+            => bindTexture(texture, unit, wrapModeS, wrapModeT, markSampled: true);
+
+        internal bool BindTextureWithoutSampling(INativeTexture texture, int unit = 0, WrapMode wrapModeS = WrapMode.None, WrapMode wrapModeT = WrapMode.None)
+            => bindTexture(texture, unit, wrapModeS, wrapModeT, markSampled: false);
+
+        private bool bindTexture(INativeTexture texture, int unit, WrapMode wrapModeS, WrapMode wrapModeT, bool markSampled)
         {
-            if (texture is IGlyphTextureArray glyphArray)
+            if (markSampled && texture is IGlyphTextureArray glyphArray)
                 glyphArray.MarkSampled(FrameIndex);
 
             if (lastActiveTextureUnit == unit && lastBoundTexture[unit] == texture)

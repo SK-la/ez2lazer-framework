@@ -50,7 +50,13 @@ namespace osu.Framework.Tests.Graphics
                 Assert.That(pool.GlyphCount, Is.EqualTo(1));
 
                 IGlyphTextureArray array = (IGlyphTextureArray)glyph!.ArrayTexture.NativeTexture;
+                Renderer rendererImplementation = (Renderer)renderer;
                 renderer.BeginFrame(new Vector2(offline_size));
+
+                Assert.That(rendererImplementation.BindTextureWithoutSampling(array), Is.True);
+                Assert.That(array.SampledSinceLastUpload, Is.False);
+                rendererImplementation.UnbindTexture();
+
                 renderer.FinishFrame();
 
                 if (renderer is VeldridRenderer veldrid)
