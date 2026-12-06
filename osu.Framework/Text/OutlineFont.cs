@@ -477,7 +477,7 @@ namespace osu.Framework.Text
 
                 if (error != 0) throw new FreeTypeException(error);
 
-                cbdtPngReader = tryCreateCbdtPngReader(emResolution);
+                cbdtPngReader = UsesFixedBitmapStrikes ? tryCreateCbdtPngReader(emResolution) : null;
 
                 if (faceFlags.HasFlagFast(FT_FACE_FLAG_SVG))
                     ensurePlutoSvgHooksRegistered();
