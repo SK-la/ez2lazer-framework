@@ -68,6 +68,12 @@ namespace osu.Framework.Platform
         /// </summary>
         public bool AllowBenchmarkUnlimitedFrames { get; set; }
 
+        /// <summary>
+        /// When set, draw/update <see cref="MaximumDrawHz"/> and <see cref="MaximumUpdateHz"/> are owned by the game
+        /// (osu! sets this via <c>EzFrameLimiter</c>) rather than <see cref="updateFrameSyncMode"/>.
+        /// </summary>
+        public bool ExternalFrameRateLimitControl { get; set; }
+
         protected FrameworkDebugConfigManager DebugConfig { get; private set; }
 
         protected FrameworkConfigManager Config { get; private set; }
@@ -517,8 +523,13 @@ namespace osu.Framework.Platform
                 // Without this, the wait handle, internally used in the Veldrid-side implementation of `WaitUntilNextFrameReady()`,
                 // will potentially be in a bad state and take the timeout value (1 second) to recover.
                 // Furthermore, don't wait when in VRR mode as we want to be the ones in control of pacing the monitor's refresh cycle.
+                // When the game supplies its own frame limits, only block on swapchain readiness for VSync-driven modes; otherwise presentation wait
+                // caps draw at the display refresh even when the draw thread is configured for a higher rate.
                 // There is no swapchain to wait on without a window.
-                if (didRenderFrame && !isVrr && Window != null)
+                bool waitForPresentation = !ExternalFrameRateLimitControl
+                                           || frameSyncMode.Value is FrameSync.VSync or FrameSync.VSyncVRR;
+
+                if (didRenderFrame && waitForPresentation && !isVrr && Window != null)
                     Renderer.WaitUntilNextFrameReady();
 
                 didRenderFrame = false;
@@ -1438,8 +1449,11 @@ namespace osu.Framework.Platform
                 updateLimiter = Math.Min(maximum_sane_fps, updateLimiter);
             }
 
-            MaximumDrawHz = drawLimiter;
-            MaximumUpdateHz = executionMode.Value == ExecutionMode.SingleThread ? drawLimiter : updateLimiter;
+            if (!ExternalFrameRateLimitControl)
+            {
+                MaximumDrawHz = drawLimiter;
+                MaximumUpdateHz = executionMode.Value == ExecutionMode.SingleThread ? drawLimiter : updateLimiter;
+            }
         }
 
         private void setVSyncMode()
