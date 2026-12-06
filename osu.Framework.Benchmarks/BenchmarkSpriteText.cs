@@ -41,6 +41,8 @@ namespace osu.Framework.Benchmarks
         private const int row_count = 28;
         private const int row_height = 28;
         private const int visible_row_count = 24;
+        private const double p95_allowed_regression_fraction = 0.10;
+        private const double p95_allowed_regression_milliseconds = 8;
         private static readonly string[] default_roboto_titles =
         {
             "Roboto Regular 0123456789", "The quick brown fox jumps over the lazy dog", "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
@@ -79,8 +81,17 @@ namespace osu.Framework.Benchmarks
 
         public static void RunColdBurst(string[] args)
         {
-            if (args.Length is < 1 or > 1)
-                throw new ArgumentException("Usage: --sprite-text-cold-burst <font-file>");
+            bool warmBeforeBurst = args.Length > 0 && args[^1] == "warm";
+            if (warmBeforeBurst)
+                args = args[..^1];
+
+            (args, GlyphRenderingMode glyphRenderingMode) = consumeTrailingGlyphRenderingMode(args);
+
+            if (args.Length != 1)
+                throw new ArgumentException("Usage: --sprite-text-cold-burst <font-file> [automatic|r8|rgba] [warm]");
+
+            Console.WriteLine(FormattableString.Invariant(
+                $"P95 gate versus matched RGBA: each metric may regress by at most max({p95_allowed_regression_fraction:P0}, {p95_allowed_regression_milliseconds:F0} ms); active-load samples only."));
 
             const int row_burst = 24;
             const int glyphs_per_row = 12;
@@ -88,7 +99,7 @@ namespace osu.Framework.Benchmarks
 
             using var storage = new TemporaryNativeStorage($"cold-burst-{Guid.NewGuid():N}");
             using var host = new BenchmarkHost(storage.GetFullPath(string.Empty));
-            host.Run(new ColdBurstGame(host, Path.GetFullPath(args[0]), row_burst, glyphs_per_row, recorded_frames));
+            host.Run(new ColdBurstGame(host, Path.GetFullPath(args[0]), row_burst, glyphs_per_row, recorded_frames, glyphRenderingMode, warmBeforeBurst));
         }
 
         public static void RunRoboto(string[] args)
@@ -329,6 +340,7 @@ namespace osu.Framework.Benchmarks
             private int measuredFrames;
             private int framesToMeasure;
             private long peakTextureBytes;
+            public Action? FrameDrawn;
 
             public BenchmarkHost(string path)
                 : base("cjk-sprite-text", 960, 720, path)
@@ -346,21 +358,43 @@ namespace osu.Framework.Benchmarks
             {
                 Array.Clear(FrameStatistics.COUNTERS);
                 base.DrawFrame();
+                FrameDrawn?.Invoke();
                 peakTextureBytes = Math.Max(peakTextureBytes, rgbaBytes.Value + arrayBytes.Value);
 
                 if (measuredFrames < framesToMeasure)
                     flushSamples[measuredFrames++] = bindFlushes.Value;
             }
 
-            public void Report(string scenario, OffscreenFrameRecording recording)
+            public void Report(string scenario, OffscreenFrameRecording recording, int r8Glyphs = 0, int r8Fallbacks = 0)
             {
+                double[] updateTimes = recording.UpdateTimes.ToArray();
+                double[] drawTimes = recording.DrawTimes.ToArray();
+                double[] gpuTimes = recording.GpuTimes.ToArray();
                 double[] frameTimes = new double[recording.Frames];
-                for (int i = 0; i < frameTimes.Length; i++)
-                    frameTimes[i] = recording.UpdateTimes[i] + recording.DrawTimes[i] + recording.GpuTimes[i];
 
+                for (int i = 0; i < frameTimes.Length; i++)
+                    frameTimes[i] = updateTimes[i] + drawTimes[i] + gpuTimes[i];
+
+                Array.Sort(updateTimes);
+                Array.Sort(drawTimes);
+                Array.Sort(gpuTimes);
                 Array.Sort(frameTimes);
-                Console.WriteLine(FormattableString.Invariant(
-                    $"{scenario} frame p50/p95/p99 {percentile(0.50):F3}/{percentile(0.95):F3}/{percentile(0.99):F3} ms; managed bytes/frame {recording.AllocatedBytes.Average():F0}."));
+
+                Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "{0} update max/p50/p95 {1:F3}/{2:F3}/{3:F3} ms; draw max/p95 {4:F3}/{5:F3} ms; GPU max/p95 {6:F3}/{7:F3} ms; frame max/p50/p95/p99 {8:F3}/{9:F3}/{10:F3}/{11:F3} ms; managed bytes/frame {12:F0}.",
+                    scenario,
+                    updateTimes[^1],
+                    percentile(updateTimes, 0.50),
+                    percentile(updateTimes, 0.95),
+                    drawTimes[^1],
+                    percentile(drawTimes, 0.95),
+                    gpuTimes[^1],
+                    percentile(gpuTimes, 0.95),
+                    frameTimes[^1],
+                    percentile(frameTimes, 0.50),
+                    percentile(frameTimes, 0.95),
+                    percentile(frameTimes, 0.99),
+                    recording.AllocatedBytes.Average()));
 
                 foreach (string counter in new[] { "DrawCalls", "TextureBinds", "ShaderBinds" })
                 {
@@ -368,10 +402,14 @@ namespace osu.Framework.Benchmarks
                     Console.WriteLine(FormattableString.Invariant($"{counter}/frame {recording.Counters[index].Average():F2}."));
                 }
 
-                Console.WriteLine(FormattableString.Invariant(
-                    $"Texture-bind flushes/frame {flushSamples.Take(recording.Frames).Average():F2}; peak tracked texture payload {peakTextureBytes:N0} bytes (includes fallback textures)."));
+                Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "Texture-bind flushes/frame {0:F2}; peak tracked texture payload {1:N0} bytes; R8 glyphs {2}; R8 fallbacks {3}.",
+                    flushSamples.Take(recording.Frames).Average(),
+                    peakTextureBytes,
+                    r8Glyphs,
+                    r8Fallbacks));
 
-                double percentile(double fraction) => frameTimes[(int)Math.Ceiling(fraction * frameTimes.Length) - 1];
+                static double percentile(double[] sorted, double fraction) => sorted[(int)Math.Ceiling(fraction * sorted.Length) - 1];
             }
         }
 
@@ -382,26 +420,52 @@ namespace osu.Framework.Benchmarks
             private readonly int rowBurst;
             private readonly int glyphsPerRow;
             private readonly int recordedFrames;
+            private readonly GlyphRenderingMode glyphRenderingMode;
+            private readonly bool warmBeforeBurst;
             private readonly Container rows = new Container { RelativeSizeAxes = Axes.Both };
             private readonly List<SpriteText> texts = new List<SpriteText>();
+            private readonly int[] rowReadyFrames;
+            private readonly int[] rowReadyCandidateFrames;
+            private readonly long[] rowReadyTimestamps;
+            private SpriteText? warmText;
             private string[] titles = Array.Empty<string>();
-            private bool shaderWarmed;
+            private int warmFrames;
             private bool burstAdded;
             private int nextRecordedFrame;
             private int readyFrame = -1;
+            private long burstStartedAt;
+            private double readyElapsedMilliseconds;
 
-            public ColdBurstGame(BenchmarkHost host, string fontPath, int rowBurst, int glyphsPerRow, int recordedFrames)
+            [Resolved]
+            private FrameworkConfigManager config { get; set; } = null!;
+
+            public ColdBurstGame(BenchmarkHost host,
+                                 string fontPath,
+                                 int rowBurst,
+                                 int glyphsPerRow,
+                                 int recordedFrames,
+                                 GlyphRenderingMode glyphRenderingMode,
+                                 bool warmBeforeBurst)
             {
                 this.host = host;
                 this.fontPath = fontPath;
                 this.rowBurst = rowBurst;
                 this.glyphsPerRow = glyphsPerRow;
                 this.recordedFrames = recordedFrames;
+                this.glyphRenderingMode = glyphRenderingMode;
+                this.warmBeforeBurst = warmBeforeBurst;
+                rowReadyFrames = new int[rowBurst];
+                Array.Fill(rowReadyFrames, -1);
+                rowReadyCandidateFrames = new int[rowBurst];
+                Array.Fill(rowReadyCandidateFrames, -1);
+                rowReadyTimestamps = new long[rowBurst];
             }
 
             [BackgroundDependencyLoader]
             private void load()
             {
+                config.GetBindable<GlyphRenderingMode>(FrameworkSetting.GlyphRenderingMode).Value = glyphRenderingMode;
+
                 var outlineFont = new OutlineFont(new ResourceStore<byte[]>(new FileResourceStore(fontPath)), Path.GetFileNameWithoutExtension(fontPath))
                 {
                     Resolution = 100
@@ -432,7 +496,7 @@ namespace osu.Framework.Benchmarks
                     });
                 }
 
-                Console.WriteLine($"{host.DeviceDescription}; cold burst rows={rowBurst}; unique Han={codepoints.Count}; no preload.");
+                Console.WriteLine($"{host.DeviceDescription}; glyphRenderingMode={glyphRenderingMode}; warmBeforeBurst={warmBeforeBurst}; cold burst rows={rowBurst}; unique Han={codepoints.Count}; no preload.");
                 Add(rows);
             }
 
@@ -440,16 +504,26 @@ namespace osu.Framework.Benchmarks
             {
                 base.Update();
 
-                if (!shaderWarmed)
+                if (warmText == null)
                 {
-                    rows.Add(new SpriteText { Text = "\u9fa0", Font = new FontUsage("Cold", 21), Alpha = 0 });
-                    shaderWarmed = true;
+                    warmText = new SpriteText { Text = "\u9fa0", Font = new FontUsage("Cold", 21), Alpha = warmBeforeBurst ? 1 : 0 };
+                    rows.Add(warmText);
+                    return;
+                }
+
+                if (warmBeforeBurst && warmFrames++ < 2)
+                {
+                    if (warmFrames == 2)
+                        warmText.Alpha = 0;
+
                     return;
                 }
 
                 if (!burstAdded)
                 {
                     host.StartRecording(recordedFrames);
+                    burstStartedAt = Stopwatch.GetTimestamp();
+                    host.FrameDrawn = recordRowVisibilityAfterDraw;
 
                     for (int i = 0; i < titles.Length; i++)
                     {
@@ -467,23 +541,34 @@ namespace osu.Framework.Benchmarks
                 for (int i = 0; i < texts.Count; i++)
                 {
                     if (texts[i].Width > 1)
-                        ready++;
-                }
+                    {
+                        if (rowReadyCandidateFrames[i] < 0)
+                            rowReadyCandidateFrames[i] = frameIndex;
 
-                if (ready == titles.Length && readyFrame < 0)
-                    readyFrame = frameIndex;
+                        ready++;
+                    }
+                }
 
                 if (host.TakeRecording() is OffscreenFrameRecording recording)
                 {
-                    double[] updateTimes = recording.UpdateTimes.ToArray();
-                    double[] frameTimes = new double[recording.Frames];
+                    int activeFrameCount = readyFrame < 0
+                        ? recording.Frames
+                        : Math.Clamp(readyFrame + 1, 1, recording.Frames);
+                    double[] updateTimes = recording.UpdateTimes.Take(activeFrameCount).ToArray();
+                    double[] drawTimes = recording.DrawTimes.Take(activeFrameCount).ToArray();
+                    double[] gpuTimes = recording.GpuTimes.Take(activeFrameCount).ToArray();
+                    double[] frameTimes = new double[activeFrameCount];
 
                     for (int i = 0; i < frameTimes.Length; i++)
-                        frameTimes[i] = recording.UpdateTimes[i] + recording.DrawTimes[i] + recording.GpuTimes[i];
+                        frameTimes[i] = updateTimes[i] + drawTimes[i] + gpuTimes[i];
 
                     double[] sortedUpdate = updateTimes.ToArray();
+                    double[] sortedDraw = drawTimes.ToArray();
+                    double[] sortedGpu = gpuTimes.ToArray();
                     double[] sortedFrame = frameTimes.ToArray();
                     Array.Sort(sortedUpdate);
+                    Array.Sort(sortedDraw);
+                    Array.Sort(sortedGpu);
                     Array.Sort(sortedFrame);
 
                     int peakUpdateFrame = 0;
@@ -496,10 +581,32 @@ namespace osu.Framework.Benchmarks
 
                     string readyText = readyFrame < 0
                         ? $"laid out {ready}/{titles.Length} within {recording.Frames} frames"
-                        : $"all rows laid out at recorded frame {readyFrame}";
+                        : $"all rows laid out at recorded frame {readyFrame} ({readyElapsedMilliseconds:F1} ms wall time)";
 
-                    Console.WriteLine(FormattableString.Invariant(
-                        $"Cold burst update max/p95 {updateTimes.Max():F3}/{percentile(sortedUpdate, 0.95):F3} ms (peak frame {peakUpdateFrame}); frame max/p95 {frameTimes.Max():F3}/{percentile(sortedFrame, 0.95):F3} ms; {readyText}."));
+                    double[] sortedRowReadyTimes = rowReadyTimestamps.Where(timestamp => timestamp != 0)
+                                                                      .Select(timestamp => Stopwatch.GetElapsedTime(burstStartedAt, timestamp).TotalMilliseconds)
+                                                                      .Order()
+                                                                      .ToArray();
+                    string rowReadyText = sortedRowReadyTimes.Length == rowBurst
+                        ? FormattableString.Invariant(
+                            $"first row={sortedRowReadyTimes[0]:F1} ms, row-ready p95={percentile(sortedRowReadyTimes, 0.95):F1} ms, all rows={readyElapsedMilliseconds:F1} ms ({readyFrame + 1} frames)")
+                        : $"rows ready={sortedRowReadyTimes.Length}/{rowBurst}";
+
+                    Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "Active load ({0} frames) update p95/max {1:F3}/{2:F3} ms (peak frame {3}); draw p95/max {4:F3}/{5:F3} ms; GPU p95/max {6:F3}/{7:F3} ms; frame p95/max {8:F3}/{9:F3} ms; {10}; {11}.",
+                        activeFrameCount,
+                        percentile(sortedUpdate, 0.95),
+                        updateTimes.Max(),
+                        peakUpdateFrame,
+                        percentile(sortedDraw, 0.95),
+                        drawTimes.Max(),
+                        percentile(sortedGpu, 0.95),
+                        gpuTimes.Max(),
+                        percentile(sortedFrame, 0.95),
+                        frameTimes.Max(),
+                        readyText,
+                        rowReadyText));
+                    Console.WriteLine($"R8 glyphs={Fonts.GlyphTextureArrayGlyphCount}; fallbacks={Fonts.GlyphTextureArrayFallbackCount}.");
                     Console.WriteLine(FormattableString.Invariant(
                         $"First updates: {string.Join(", ", updateTimes.Take(12).Select(time => time.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)))}"));
                     Console.WriteLine(FormattableString.Invariant(
@@ -508,6 +615,27 @@ namespace osu.Framework.Benchmarks
                 }
 
                 static double percentile(double[] sorted, double fraction) => sorted[(int)Math.Ceiling(fraction * sorted.Length) - 1];
+            }
+
+            private void recordRowVisibilityAfterDraw()
+            {
+                int drawnFrame = nextRecordedFrame - 1;
+                long drawnAt = Stopwatch.GetTimestamp();
+
+                for (int i = 0; i < rowReadyFrames.Length; i++)
+                {
+                    if (rowReadyFrames[i] >= 0 || rowReadyCandidateFrames[i] < 0 || rowReadyCandidateFrames[i] > drawnFrame)
+                        continue;
+
+                    rowReadyFrames[i] = drawnFrame;
+                    rowReadyTimestamps[i] = drawnAt;
+                }
+
+                if (readyFrame >= 0 || Array.IndexOf(rowReadyFrames, -1) >= 0)
+                    return;
+
+                readyFrame = drawnFrame;
+                readyElapsedMilliseconds = Stopwatch.GetElapsedTime(burstStartedAt, drawnAt).TotalMilliseconds;
             }
         }
 
