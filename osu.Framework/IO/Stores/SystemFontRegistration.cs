@@ -16,6 +16,7 @@ namespace osu.Framework.IO.Stores
     {
         private readonly Lock systemFontRegistrationLock = new Lock();
         private readonly HashSet<SystemFontRegistration> systemFontRegistrations = new HashSet<SystemFontRegistration>();
+        private int activeSystemFontRegistrationCount;
         private bool systemFontRegistrationsDisposed;
 
         /// <summary>
@@ -30,12 +31,16 @@ namespace osu.Framework.IO.Stores
                 ObjectDisposedException.ThrowIf(systemFontRegistrationsDisposed, this);
                 var registration = new SystemFontRegistration(this, Renderer, size, fallbackFont);
                 systemFontRegistrations.Add(registration);
+                Interlocked.Increment(ref activeSystemFontRegistrationCount);
                 return registration;
             }
         }
 
         private string resolveSystemFontGlyphLookupName(string fontName)
         {
+            if (Volatile.Read(ref activeSystemFontRegistrationCount) == 0)
+                return fontName;
+
             lock (systemFontRegistrationLock)
             {
                 foreach (SystemFontRegistration registration in systemFontRegistrations)
@@ -53,7 +58,10 @@ namespace osu.Framework.IO.Stores
         internal void UnregisterSystemFontRegistration(SystemFontRegistration registration)
         {
             lock (systemFontRegistrationLock)
-                systemFontRegistrations.Remove(registration);
+            {
+                if (systemFontRegistrations.Remove(registration))
+                    Interlocked.Decrement(ref activeSystemFontRegistrationCount);
+            }
         }
 
         internal void InvalidateSystemFontLookups(string fontName)
@@ -104,6 +112,7 @@ namespace osu.Framework.IO.Stores
                 systemFontRegistrationsDisposed = true;
                 registrations = [.. systemFontRegistrations];
                 systemFontRegistrations.Clear();
+                Volatile.Write(ref activeSystemFontRegistrationCount, 0);
             }
 
             foreach (SystemFontRegistration registration in registrations)

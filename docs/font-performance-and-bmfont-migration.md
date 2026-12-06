@@ -119,7 +119,7 @@ dotnet test osu.Framework.Tests/osu.Framework.Tests.csproj -c Release --filter F
    p95/p99 基准。
 4. **按响应预算安排预热。** 先测首屏与窗口外字形各占多少时间，再对比可见字形优先、受预算约束的后台预热。验证多任务去重、字体切换、旧请求取消和首次完整显示。基于采样再决定是否缓存
    kerning、复用字体 face、增加持久字形缓存或调整固定数组容量。**当前状态：** `FontStore.PreloadGlyphsAsync()`
-   提供调用方排序、按时长分批让出线程及取消支持；单测验证重复输入去重和预取消。调用方应把可见字形排前，并在字体切换时取消旧令牌。尚未接入游戏默认启动或保存预热状态。旧 `font-pipeline-bus` 上的 `BenchmarkSpriteTextStartup` / `BenchmarkSpriteTextStorageComparison` 仍待按 #61 后 API（`GlyphRenderingMode`、无独立 mip 开关等）移植后再挂进 `Program.cs`。
+   提供调用方排序、按时长分批让出线程及取消支持；单测验证重复输入去重和预取消。调用方应把可见字形排前，并在字体切换时取消旧令牌。尚未接入游戏默认启动或保存预热状态。`osu.Framework.Benchmarks` 已挂 **#57 合并门禁** 三条入口（`--sprite-text-glyph-storage-ab`、`--sprite-text-startup-visible`、`--sprite-text-roboto`）；调查 A/B 与 Outline 微基准留在 `codex/never-create-pr`。
 5. **逐族替换。** 先提交可分发且通过视觉验证的替代字体，然后切换默认注册，最后从发布包删除旧资产。每族记录首屏完整显示时间、滚动
    p95/p99、托管分配、进程 private bytes、字体 face 和流数量、纹理峰值、缺字、回退数与资源包体积。只有数据能解释变化且满足该场景延迟和内存预算时，才推进该族的切换。
    **Framework 状态：** 三套随包 FontAwesome BMFont 保持默认注册。已补上公开图标映射的字库覆盖和字体名回归测试；候选 OTF

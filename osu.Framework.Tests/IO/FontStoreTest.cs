@@ -208,6 +208,242 @@ namespace osu.Framework.Tests.IO
         }
 
         [Test]
+        public void TestRemovingAndReplacingGlyphStoreInvalidatesGlyphAndTextureCaches()
+        {
+            using var fontStore = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+            var original = new FixedGlyphStore("Mutable", advance: 2, textureWidth: 1);
+            addAndWaitForLoad(fontStore, original);
+
+            ITexturedCharacterGlyph originalGlyph = fontStore.Get("Mutable", 'A');
+            Assert.That(originalGlyph, Is.Not.Null);
+            Assert.That(originalGlyph.XAdvance, Is.EqualTo(2));
+            Assert.That(originalGlyph.Width, Is.EqualTo(1));
+
+            fontStore.RemoveTextureStore(original);
+            original.Dispose();
+
+            // Removing a source must detach the lookup entry without invalidating a glyph still held by a drawable.
+            Assert.That(originalGlyph.Width, Is.EqualTo(1));
+
+            var replacement = new FixedGlyphStore("Mutable", advance: 7, textureWidth: 3);
+            addAndWaitForLoad(fontStore, replacement);
+
+            ITexturedCharacterGlyph replacementGlyph = fontStore.Get("Mutable", 'A');
+            Assert.That(replacementGlyph, Is.Not.Null);
+            Assert.That(replacementGlyph.XAdvance, Is.EqualTo(7));
+            Assert.That(replacementGlyph.Width, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void TestUnrelatedGlyphStoreLoadPreservesExistingGlyphCache()
+        {
+            using var fontStore = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+            var stable = new FixedGlyphStore("Stable", advance: 2, textureWidth: 1);
+            addAndWaitForLoad(fontStore, stable);
+
+            ITexturedCharacterGlyph cachedGlyph = fontStore.Get("Stable", 'A');
+            Assert.That(cachedGlyph, Is.Not.Null);
+
+            addAndWaitForLoad(fontStore, new FixedGlyphStore("Other", advance: 3, textureWidth: 2));
+
+            Assert.That(fontStore.Get("Stable", 'A'), Is.SameAs(cachedGlyph));
+        }
+
+        [Test]
+        public void TestAnonymousGlyphCacheTracksTheStoreThatProvidedTheGlyph()
+        {
+            using var fontStore = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+            var builtIn = new FixedGlyphStore("BuiltIn", advance: 2, textureWidth: 1);
+            addAndWaitForLoad(fontStore, builtIn);
+
+            ITexturedCharacterGlyph builtInGlyph = fontStore.Get(null, 'A');
+            Assert.That(builtInGlyph, Is.Not.Null);
+
+            using var nested = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+            addAndWaitForLoad(nested, new FixedGlyphStore("System", advance: 6, textureWidth: 3));
+            fontStore.AddStore(nested);
+
+            Assert.That(fontStore.Get(null, 'A'), Is.SameAs(builtInGlyph));
+
+            fontStore.RemoveTextureStore(builtIn);
+            builtIn.Dispose();
+
+            ITexturedCharacterGlyph fallbackGlyph = fontStore.Get(null, 'A');
+            Assert.That(fallbackGlyph, Is.Not.Null);
+            Assert.That(fallbackGlyph.XAdvance, Is.EqualTo(6));
+            Assert.That(fallbackGlyph.Width, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void TestUnselectedSystemFontAliasLeavesDefaultGlyphFallbackAvailable()
+        {
+            using var fontStore = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+            addAndWaitForLoad(fontStore, new FixedGlyphStore("BuiltIn", advance: 4, textureWidth: 2));
+            using var registration = fontStore.CreateSystemFontRegistration();
+
+            Assert.That(fontStore.Get(registration.Font.FontName, 'A'), Is.Null);
+            Assert.That(fontStore.Get(null, 'A')?.XAdvance, Is.EqualTo(4));
+        }
+
+        [Test]
+        public async Task TestSystemFontRegistrationSelectsInstalledFace()
+        {
+            IReadOnlyList<string> families = await SystemFontCatalog.GetFontFamiliesAsync().ConfigureAwait(false);
+
+            if (families.Count == 0)
+                Assert.Ignore("No system font catalog is available on this test host.");
+
+            string family = families[0];
+            IReadOnlyList<string> styles = await SystemFontCatalog.GetFontStylesAsync(family).ConfigureAwait(false);
+
+            if (styles.Count == 0)
+                Assert.Ignore($"The system font family '{family}' exposes no styles on this test host.");
+
+            using var fontStore = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+            using var registration = fontStore.CreateSystemFontRegistration(size: 21);
+
+            bool selected = await registration.SelectAsync(family, styles[0], preloadCodepoints: new[] { (int)'A' }).ConfigureAwait(false);
+
+            Assert.That(selected, Is.True);
+            Assert.That(registration.IsReady, Is.True);
+            Assert.That(registration.Font.FontName, Does.StartWith("SystemFont-"));
+            Assert.That(registration.Font.Size, Is.EqualTo(21));
+            Assert.That(registration.SelectedFamily, Is.EqualTo(family));
+            Assert.That(registration.SelectedStyle, Is.EqualTo(styles[0]));
+        }
+
+        [Test]
+        public void TestDisposingFontStoreDisposesSystemFontRegistrations()
+        {
+            var fontStore = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+            var registration = fontStore.CreateSystemFontRegistration();
+
+            try
+            {
+                fontStore.Dispose();
+                Assert.That(registration.IsReady, Is.False);
+            }
+            finally
+            {
+                registration.Dispose();
+                fontStore.Dispose();
+            }
+        }
+
+        [Test]
+        public void TestAliasEmptyAndNullLookupsRefreshAfterSourceReplacement()
+        {
+            using var fontStore = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+            var original = new FixedGlyphStore("AliasFont", advance: 2, textureWidth: 1);
+            addAndWaitForLoad(fontStore, original);
+
+            Assert.That(fontStore.Get("AliasFont", 'A')?.Width, Is.EqualTo(1));
+            Assert.That(fontStore.Get(string.Empty, 'A')?.Width, Is.EqualTo(1));
+            Assert.That(fontStore.Get(null, 'A')?.Width, Is.EqualTo(1));
+
+            fontStore.RemoveTextureStore(original);
+            original.Dispose();
+
+            var replacement = new FixedGlyphStore("AliasFont", advance: 5, textureWidth: 4);
+            addAndWaitForLoad(fontStore, replacement);
+
+            Assert.That(fontStore.Get("AliasFont", 'A')?.Width, Is.EqualTo(4));
+            Assert.That(fontStore.Get(string.Empty, 'A')?.Width, Is.EqualTo(4));
+            Assert.That(fontStore.Get(null, 'A')?.Width, Is.EqualTo(4));
+        }
+
+        [Test]
+        public async Task TestRemovingBlockedGlyphStoreFallsBackToReplacement()
+        {
+            using var fontStore = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+            var blocked = new BlockingGlyphStore(blockLookup: true);
+            addAndWaitForLoad(fontStore, blocked);
+
+            Task<ITexturedCharacterGlyph> lookup = Task.Factory.StartNew(
+                getGlyph,
+                new GlyphLookupRequest(fontStore, "Concurrent"),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
+
+            try
+            {
+                await blocked.LookupStarted.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                fontStore.RemoveTextureStore(blocked);
+
+                var replacement = new FixedGlyphStore("Concurrent", advance: 9, textureWidth: 3);
+                addAndWaitForLoad(fontStore, replacement);
+                blocked.ReleaseLookup();
+
+                ITexturedCharacterGlyph glyph = await lookup.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                Assert.That(glyph, Is.Not.Null);
+                Assert.That(glyph.XAdvance, Is.EqualTo(9));
+                Assert.That(glyph.Width, Is.EqualTo(3));
+            }
+            finally
+            {
+                blocked.ReleaseLookup();
+            }
+        }
+
+        [Test]
+        public void TestNestedFontStoreChangesInvalidateParentCacheAndGeneration()
+        {
+            using var parent = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+            var fallback = new FixedGlyphStore("Nested", advance: 6, textureWidth: 2) { GlyphAvailable = false };
+            addAndWaitForLoad(parent, fallback);
+
+            using var nested = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+            var nestedGlyphStore = new FixedGlyphStore("Nested", advance: 3, textureWidth: 1);
+            addAndWaitForLoad(nested, nestedGlyphStore);
+            parent.AddStore(nested);
+
+            ITexturedCharacterGlyph nestedGlyph = parent.Get("Nested", 'A');
+            Assert.That(nestedGlyph, Is.Not.Null);
+            Assert.That(nestedGlyph.XAdvance, Is.EqualTo(3));
+
+            int generationBeforeNestedLoad = parent.LoadGeneration;
+            addAndWaitForLoad(nested, new FixedGlyphStore("Other", advance: 1, textureWidth: 1));
+            Assert.That(parent.LoadGeneration, Is.GreaterThan(generationBeforeNestedLoad));
+
+            fallback.GlyphAvailable = true;
+            parent.RemoveStore(nested);
+            nested.Dispose();
+
+            ITexturedCharacterGlyph fallbackGlyph = parent.Get("Nested", 'A');
+            Assert.That(fallbackGlyph, Is.Not.Null);
+            Assert.That(fallbackGlyph.XAdvance, Is.EqualTo(6));
+            Assert.That(fallbackGlyph.Width, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void TestRecursiveNestedFontStoreRemovalRefreshesCachedGlyph()
+        {
+            using var parent = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+            using var firstNested = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+            using var secondNested = new FontStore(new DummyRenderer(), scaleAdjust: 1, useAtlas: false);
+
+            var original = new FixedGlyphStore("Recursive", advance: 3, textureWidth: 1);
+            addAndWaitForLoad(secondNested, original);
+            firstNested.AddStore(secondNested);
+            parent.AddStore(firstNested);
+
+            ITexturedCharacterGlyph originalGlyph = parent.Get("Recursive", 'A');
+            Assert.That(originalGlyph?.XAdvance, Is.EqualTo(3));
+
+            secondNested.RemoveTextureStore(original);
+            original.Dispose();
+
+            var replacement = new FixedGlyphStore("Recursive", advance: 8, textureWidth: 4);
+            addAndWaitForLoad(secondNested, replacement);
+
+            ITexturedCharacterGlyph replacementGlyph = parent.Get("Recursive", 'A');
+            Assert.That(replacementGlyph, Is.Not.Null);
+            Assert.That(replacementGlyph.XAdvance, Is.EqualTo(8));
+            Assert.That(replacementGlyph.Width, Is.EqualTo(4));
+        }
+
+        [Test]
         public void TestNoCrashOnMissingResources()
         {
             using (var glyphStore = new RawCachingGlyphStore(fontResourceStore, "DoesntExist"))
@@ -242,6 +478,69 @@ namespace osu.Framework.Tests.IO
             }
 
             Assert.Fail("A zero batch duration should be rejected.");
+        }
+
+        private static void addAndWaitForLoad(FontStore fontStore, IGlyphStore glyphStore)
+        {
+            int generationBeforeAdd = fontStore.LoadGeneration;
+            fontStore.AddTextureSource((IResourceStore<TextureUpload>)glyphStore);
+
+            Assert.That(SpinWait.SpinUntil(() => fontStore.LoadGeneration >= generationBeforeAdd + 3, TimeSpan.FromSeconds(5)), Is.True);
+        }
+
+        private sealed class FixedGlyphStore : IGlyphStore, IResourceStore<TextureUpload>
+        {
+            private readonly float advance;
+            private readonly int textureWidth;
+            private bool isDisposed;
+
+            public string FontName { get; }
+
+            public float? Baseline => 0;
+
+            public bool GlyphAvailable { get; set; } = true;
+
+            public FixedGlyphStore(string fontName, float advance, int textureWidth)
+            {
+                FontName = fontName;
+                this.advance = advance;
+                this.textureWidth = textureWidth;
+            }
+
+            public Task LoadFontAsync() => Task.CompletedTask;
+
+            public bool HasGlyph(char c) => HasGlyph((int)c);
+
+            public bool HasGlyph(int codepoint) => !isDisposed && GlyphAvailable && codepoint == 'A';
+
+            public CharacterGlyph Get(char character) => Get((int)character);
+
+            public CharacterGlyph Get(int codepoint)
+                => HasGlyph(codepoint) ? new CharacterGlyph(codepoint, 0, 0, advance, 0, this) : null;
+
+            public int GetKerning(char left, char right) => 0;
+
+            public int GetKerning(int leftCodepoint, int rightCodepoint) => 0;
+
+            CharacterGlyph IResourceStore<CharacterGlyph>.Get(string name)
+                => name == "A" ? Get('A') : null;
+
+            Task<CharacterGlyph> IResourceStore<CharacterGlyph>.GetAsync(string name, CancellationToken cancellationToken)
+                => Task.FromResult(((IResourceStore<CharacterGlyph>)this).Get(name));
+
+            TextureUpload IResourceStore<TextureUpload>.Get(string name)
+                => !isDisposed && name.StartsWith($"{FontName}/", StringComparison.Ordinal)
+                    ? new TextureUpload(new RgbaImage(textureWidth, 1))
+                    : null;
+
+            Task<TextureUpload> IResourceStore<TextureUpload>.GetAsync(string name, CancellationToken cancellationToken)
+                => Task.FromResult(((IResourceStore<TextureUpload>)this).Get(name));
+
+            public Stream GetStream(string name) => null;
+
+            public IEnumerable<string> GetAvailableResources() => Array.Empty<string>();
+
+            public void Dispose() => isDisposed = true;
         }
 
         private sealed class DelayedGlyphStore : IGlyphStore, IResourceStore<TextureUpload>

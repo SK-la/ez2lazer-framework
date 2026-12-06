@@ -68,6 +68,54 @@ namespace osu.Framework.Tests.Graphics
             }
         }
 
+        [TestCase(typeof(VeldridRenderer), TestName = "{m}(Veldrid immediate)")]
+        [TestCase(typeof(DeferredRenderer), TestName = "{m}(Deferred)")]
+        public void GlyphArrayPool_rejects_glyph_when_layer_capacity_reached(Type rendererType)
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+
+            IRenderer renderer = (IRenderer)Activator.CreateInstance(rendererType)!;
+            GlyphTexturePool? pool = null;
+            TextureUpload? first = null;
+            TextureUpload? second = null;
+            TextureUpload? third = null;
+
+            try
+            {
+                if (!tryInitialiseOffline(renderer))
+                    return;
+
+                if (!GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.R8Glyph))
+                {
+                    Assert.Ignore($"R8 glyph arrays are not enabled for {renderer.GetType().Name} on this machine.");
+                    return;
+                }
+
+                const int layer_count = 2;
+                pool = GlyphTexturePool.CreateForTesting(renderer, 128, layer_count);
+                first = new TextureUpload(new RgbaImage(8, 8, new Rgba32(255, 255, 255, 200)));
+                second = new TextureUpload(new RgbaImage(8, 8, new Rgba32(255, 255, 255, 180)));
+                third = new TextureUpload(new RgbaImage(8, 8, new Rgba32(255, 255, 255, 160)));
+
+                Assert.That(pool.TryAdd(first, out _), Is.True);
+                Assert.That(pool.TryAdd(second, out _), Is.True);
+                Assert.That(pool.TryAdd(third, out _), Is.False);
+                Assert.That(pool.GlyphCount, Is.EqualTo(layer_count));
+            }
+            finally
+            {
+                third?.Dispose();
+                second?.Dispose();
+                first?.Dispose();
+                pool?.Dispose();
+
+                disposeOffline(renderer);
+
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
+        }
+
         [Test]
         public void Policy_automatic_matches_r8_on_supported_d3d11_backends()
         {

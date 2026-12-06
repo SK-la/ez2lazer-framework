@@ -23,6 +23,18 @@ namespace osu.Framework.Benchmarks
                 return;
             }
 
+            if (args.Length > 0 && args[0] == "--sprite-text-startup-visible")
+            {
+                BenchmarkSpriteTextRunner.RunStartupVisible(args[1..]);
+                return;
+            }
+
+            if (args.Length > 0 && args[0] == "--sprite-text-glyph-storage-ab")
+            {
+                BenchmarkSpriteTextRunner.RunGlyphStorageComparison(args[1..]);
+                return;
+            }
+
             if (args.Length > 0 && args[0] == "--sprite-text-roboto-metrics")
             {
                 BenchmarkSpriteTextRunner.ReportRobotoMetrics(args[1..]);

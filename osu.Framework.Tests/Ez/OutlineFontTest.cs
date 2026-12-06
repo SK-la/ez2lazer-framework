@@ -1,6 +1,8 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System.Threading;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics.Textures;
@@ -167,6 +169,62 @@ namespace osu.Framework.Tests.Ez
 
             for (int i = 0; i < coverage.Data.Length; i++)
                 Assert.That(coverage.Data[i], Is.EqualTo(rgba.Data[i].A), $"Coverage mismatch at pixel {i}.");
+        }
+
+        [Test]
+        public async Task TestDisposeDuringConcurrentGlyphQueries()
+        {
+            var resources = new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), @"Resources");
+            var font = new OutlineFont(resources, @"Fonts/Roboto/Roboto");
+
+            try
+            {
+                await font.LoadAsync().ConfigureAwait(false);
+
+                const int worker_count = 4;
+                using var workersStarted = new CountdownEvent(worker_count);
+                Task[] queries = createConcurrentGlyphQueries(font, variation, workersStarted, worker_count);
+
+                workersStarted.Wait();
+                font.Dispose();
+                await Task.WhenAll(queries).ConfigureAwait(false);
+
+                Assert.That(font.GetGlyphIndex('A'), Is.Zero);
+                Assert.That(font.GetAvailableChars(), Is.Empty);
+            }
+            finally
+            {
+                font.Dispose();
+                resources.Dispose();
+            }
+        }
+
+        private static Task[] createConcurrentGlyphQueries(OutlineFont font, RawFontVariation? variation, CountdownEvent workersStarted, int workerCount)
+        {
+            var queries = new Task[workerCount];
+
+            for (int i = 0; i < workerCount; i++)
+            {
+                queries[i] = Task.Run(() =>
+                {
+                    uint glyphIndex = font.GetGlyphIndex('A');
+                    _ = font.GetMetrics(glyphIndex, variation);
+                    workersStarted.Signal();
+
+                    for (int j = 0; j < 256; j++)
+                    {
+                        glyphIndex = font.GetGlyphIndex('A');
+
+                        if (glyphIndex == 0)
+                            break;
+
+                        _ = font.GetMetrics(glyphIndex, variation);
+                        using GlyphCoverageUpload? coverage = font.RasterizeGlyphCoverage(glyphIndex, variation);
+                    }
+                });
+            }
+
+            return queries;
         }
     }
 }
