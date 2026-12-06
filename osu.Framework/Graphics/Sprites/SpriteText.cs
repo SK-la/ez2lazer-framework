@@ -572,7 +572,6 @@ namespace osu.Framework.Graphics.Sprites
             // Debug.Assert(!isComputingCharacters, "Cyclic invocation of computeCharacters()!");
 
             Vector2 textBounds = Vector2.Zero;
-            bool deferred = false;
 
             FontStore.BeginSpriteTextGlyphLoad();
 
@@ -610,7 +609,7 @@ namespace osu.Framework.Graphics.Sprites
             }
             finally
             {
-                deferred = FontStore.EndSpriteTextGlyphLoad();
+                bool deferred = FontStore.EndSpriteTextGlyphLoad();
 
                 if (deferred)
                 {
