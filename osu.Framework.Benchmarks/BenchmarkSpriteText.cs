@@ -12,6 +12,7 @@ using BenchmarkDotNet.Attributes;
 using NUnit.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Configuration;
+using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Colour;
 using osu.Framework.Graphics.Containers;
@@ -74,6 +75,20 @@ namespace osu.Framework.Benchmarks
             using var storage = new TemporaryNativeStorage($"cjk-sprite-text-{Guid.NewGuid():N}");
             using var host = new BenchmarkHost(storage.GetFullPath(string.Empty));
             host.Run(new TitleListGame(host, resources, titles, preloadCount, glyphRenderingMode: glyphRenderingMode));
+        }
+
+        public static void RunColdBurst(string[] args)
+        {
+            if (args.Length is < 1 or > 1)
+                throw new ArgumentException("Usage: --sprite-text-cold-burst <font-file>");
+
+            const int row_burst = 24;
+            const int glyphs_per_row = 12;
+            const int recorded_frames = 360;
+
+            using var storage = new TemporaryNativeStorage($"cold-burst-{Guid.NewGuid():N}");
+            using var host = new BenchmarkHost(storage.GetFullPath(string.Empty));
+            host.Run(new ColdBurstGame(host, Path.GetFullPath(args[0]), row_burst, glyphs_per_row, recorded_frames));
         }
 
         public static void RunRoboto(string[] args)
@@ -357,6 +372,140 @@ namespace osu.Framework.Benchmarks
                     $"Texture-bind flushes/frame {flushSamples.Take(recording.Frames).Average():F2}; peak tracked texture payload {peakTextureBytes:N0} bytes (includes fallback textures)."));
 
                 double percentile(double fraction) => frameTimes[(int)Math.Ceiling(fraction * frameTimes.Length) - 1];
+            }
+        }
+
+        private sealed partial class ColdBurstGame : Game
+        {
+            private readonly BenchmarkHost host;
+            private readonly string fontPath;
+            private readonly int rowBurst;
+            private readonly int glyphsPerRow;
+            private readonly int recordedFrames;
+            private readonly Container rows = new Container { RelativeSizeAxes = Axes.Both };
+            private readonly List<SpriteText> texts = new List<SpriteText>();
+            private string[] titles = Array.Empty<string>();
+            private bool shaderWarmed;
+            private bool burstAdded;
+            private int nextRecordedFrame;
+            private int readyFrame = -1;
+
+            public ColdBurstGame(BenchmarkHost host, string fontPath, int rowBurst, int glyphsPerRow, int recordedFrames)
+            {
+                this.host = host;
+                this.fontPath = fontPath;
+                this.rowBurst = rowBurst;
+                this.glyphsPerRow = glyphsPerRow;
+                this.recordedFrames = recordedFrames;
+            }
+
+            [BackgroundDependencyLoader]
+            private void load()
+            {
+                var outlineFont = new OutlineFont(new ResourceStore<byte[]>(new FileResourceStore(fontPath)), Path.GetFileNameWithoutExtension(fontPath))
+                {
+                    Resolution = 100
+                };
+                var glyphStore = new OutlineGlyphStore(outlineFont, nameOverride: "Cold");
+                glyphStore.LoadFontAsync().WaitSafely();
+                Fonts.AddTextureSource(glyphStore);
+
+                var codepoints = new List<int>(rowBurst * glyphsPerRow);
+
+                for (int codepoint = 0x4e00; codepoint <= 0x9fff && codepoints.Count < rowBurst * glyphsPerRow; codepoint++)
+                {
+                    if (glyphStore.HasGlyph(codepoint))
+                        codepoints.Add(codepoint);
+                }
+
+                if (codepoints.Count < rowBurst * glyphsPerRow)
+                    throw new InvalidOperationException($"Font exposes {codepoints.Count} BMP Han glyphs, fewer than the {rowBurst * glyphsPerRow} required.");
+
+                titles = new string[rowBurst];
+
+                for (int row = 0; row < rowBurst; row++)
+                    titles[row] = string.Create(glyphsPerRow, (codepoints, row, glyphsPerRow), static (span, state) =>
+                    {
+                        for (int i = 0; i < span.Length; i++)
+                            span[i] = (char)state.codepoints[(state.row * state.glyphsPerRow) + i];
+                    });
+
+                Console.WriteLine($"{host.DeviceDescription}; cold burst rows={rowBurst}; unique Han={codepoints.Count}; no preload.");
+                Add(rows);
+            }
+
+            protected override void Update()
+            {
+                base.Update();
+
+                if (!shaderWarmed)
+                {
+                    rows.Add(new SpriteText { Text = "\u9fa0", Font = new FontUsage("Cold", 21), Alpha = 0 });
+                    shaderWarmed = true;
+                    return;
+                }
+
+                if (!burstAdded)
+                {
+                    host.StartRecording(recordedFrames);
+
+                    for (int i = 0; i < titles.Length; i++)
+                    {
+                        var text = new SpriteText { Text = titles[i], Font = new FontUsage("Cold", 21), X = 24, Y = i * row_height };
+                        texts.Add(text);
+                        rows.Add(text);
+                    }
+
+                    burstAdded = true;
+                }
+
+                int frameIndex = nextRecordedFrame++;
+                int ready = 0;
+
+                for (int i = 0; i < texts.Count; i++)
+                {
+                    if (texts[i].Width > 1)
+                        ready++;
+                }
+
+                if (ready == titles.Length && readyFrame < 0)
+                    readyFrame = frameIndex;
+
+                if (host.TakeRecording() is OffscreenFrameRecording recording)
+                {
+                    double[] updateTimes = recording.UpdateTimes.ToArray();
+                    double[] frameTimes = new double[recording.Frames];
+
+                    for (int i = 0; i < frameTimes.Length; i++)
+                        frameTimes[i] = recording.UpdateTimes[i] + recording.DrawTimes[i] + recording.GpuTimes[i];
+
+                    double[] sortedUpdate = updateTimes.ToArray();
+                    double[] sortedFrame = frameTimes.ToArray();
+                    Array.Sort(sortedUpdate);
+                    Array.Sort(sortedFrame);
+
+                    int peakUpdateFrame = 0;
+
+                    for (int i = 1; i < updateTimes.Length; i++)
+                    {
+                        if (updateTimes[i] > updateTimes[peakUpdateFrame])
+                            peakUpdateFrame = i;
+                    }
+
+                    string readyText = readyFrame < 0
+                        ? $"laid out {ready}/{titles.Length} within {recording.Frames} frames"
+                        : $"all rows laid out at recorded frame {readyFrame}";
+
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"Cold burst update max/p95 {updateTimes.Max():F3}/{percentile(sortedUpdate, 0.95):F3} ms (peak frame {peakUpdateFrame}); frame max/p95 {frameTimes.Max():F3}/{percentile(sortedFrame, 0.95):F3} ms; {readyText}."));
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"First updates: {string.Join(", ", updateTimes.Take(12).Select(time => time.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)))}"));
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"Updates >= 2 ms: {string.Join(", ", updateTimes.Select((time, index) => (time, index)).Where(sample => sample.time >= 2).Select(sample => $"{sample.index}:{sample.time:F2}"))}"));
+                    host.Exit();
+                }
+
+                static double percentile(double[] sorted, double fraction) => sorted[(int)Math.Ceiling(fraction * sorted.Length) - 1];
             }
         }
 
