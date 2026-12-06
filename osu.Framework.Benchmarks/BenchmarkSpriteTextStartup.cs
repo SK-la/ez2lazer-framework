@@ -65,7 +65,7 @@ namespace osu.Framework.Benchmarks
             }
 
             string source = args[0];
-            GlyphRenderingMode mode = args[1] == "legacy" ? GlyphRenderingMode.Legacy : GlyphRenderingMode.R8GlyphArray;
+            GlyphRenderingMode mode = args[1] == "legacy" ? GlyphRenderingMode.RGBAGlyph : GlyphRenderingMode.R8Glyph;
             int sampleCount = args.Length >= 3 ? int.Parse(args[2], CultureInfo.InvariantCulture) : startup_default_sample_count;
             int fontSize = args.Length >= 4 ? int.Parse(args[3], CultureInfo.InvariantCulture) : startup_default_font_size;
             bool disableBlending = args.Length >= 5 && args[4] == "none";
@@ -87,7 +87,7 @@ namespace osu.Framework.Benchmarks
             }
 
             string source = args[0];
-            GlyphRenderingMode mode = args[1] == "legacy" ? GlyphRenderingMode.Legacy : GlyphRenderingMode.R8GlyphArray;
+            GlyphRenderingMode mode = args[1] == "legacy" ? GlyphRenderingMode.RGBAGlyph : GlyphRenderingMode.R8Glyph;
             string fontPath = Path.GetFullPath(args[2]);
             string storagePath = Path.GetFullPath(args[3]);
             int fontSize = int.Parse(args[4], CultureInfo.InvariantCulture);
@@ -97,7 +97,7 @@ namespace osu.Framework.Benchmarks
             bool generateGlyphArrayMipmaps = Environment.GetEnvironmentVariable("EZ2LAZER_BENCHMARK_GLYPH_ARRAY_MIPMAPS") == "generated";
             bool waitForGpuCompletion = Environment.GetEnvironmentVariable("EZ2LAZER_BENCHMARK_WAIT_FOR_GPU") == "1";
 
-            if (generateGlyphArrayMipmaps && mode != GlyphRenderingMode.R8GlyphArray)
+            if (generateGlyphArrayMipmaps && mode != GlyphRenderingMode.R8Glyph)
                 throw new ArgumentException("Generated glyph-array mipmaps require the R8 glyph rendering mode.");
 
             using var resources = new ResourceStore<byte[]>(new NamespacedResourceStore<byte[]>(
@@ -143,8 +143,8 @@ namespace osu.Framework.Benchmarks
             int pairCount = int.Parse(args[0], CultureInfo.InvariantCulture);
             int fontSize = args.Length == 2 ? int.Parse(args[1], CultureInfo.InvariantCulture) : startup_default_font_size;
             const string source = "embedded";
-            const GlyphRenderingMode mode = GlyphRenderingMode.R8GlyphArray;
-            const bool disableBlending = false;
+            const GlyphRenderingMode mode = GlyphRenderingMode.R8Glyph;
+            bool disableBlending = false;
             string storageName = $"issue57-array-mipmap-ab-{fontSize}px-{Guid.NewGuid():N}";
 
             using var storage = new TemporaryNativeStorage(storageName);
@@ -300,7 +300,7 @@ namespace osu.Framework.Benchmarks
             int pairCount = int.Parse(args[0], CultureInfo.InvariantCulture);
             int fontSize = args.Length == 2 ? int.Parse(args[1], CultureInfo.InvariantCulture) : startup_default_font_size;
             const string source = "embedded";
-            const bool disableBlending = false;
+            bool disableBlending = false;
             string storageName = $"issue57-glyph-storage-ab-{fontSize}px-{Guid.NewGuid():N}";
 
             using var storage = new TemporaryNativeStorage(storageName);
@@ -320,11 +320,11 @@ namespace osu.Framework.Benchmarks
             }
 
             StartupChildResult legacyWarmup =
-                runStartupChild(source, GlyphRenderingMode.Legacy, fontPath, rootPath, fontSize, disableBlending, null,
+                runStartupChild(source, GlyphRenderingMode.RGBAGlyph, fontPath, rootPath, fontSize, disableBlending, null,
                         usePooledCoverageBuffers: true, waitForGpuCompletion: true)
                     .GetAwaiter().GetResult();
             StartupChildResult r8Warmup =
-                runStartupChild(source, GlyphRenderingMode.R8GlyphArray, fontPath, rootPath, fontSize, disableBlending, null,
+                runStartupChild(source, GlyphRenderingMode.R8Glyph, fontPath, rootPath, fontSize, disableBlending, null,
                         usePooledCoverageBuffers: true, waitForGpuCompletion: true)
                     .GetAwaiter().GetResult();
             validateStartupChild(legacyWarmup);
@@ -352,12 +352,12 @@ namespace osu.Framework.Benchmarks
             {
                 bool runLegacyFirst = legacyFirst[pair];
                 StartupChildResult first =
-                    runStartupChild(source, runLegacyFirst ? GlyphRenderingMode.Legacy : GlyphRenderingMode.R8GlyphArray,
+                    runStartupChild(source, runLegacyFirst ? GlyphRenderingMode.RGBAGlyph : GlyphRenderingMode.R8Glyph,
                             fontPath, rootPath, fontSize, disableBlending, null, usePooledCoverageBuffers: true, waitForGpuCompletion: true)
                         .GetAwaiter().GetResult();
                 Thread.Sleep(400);
                 StartupChildResult second =
-                    runStartupChild(source, runLegacyFirst ? GlyphRenderingMode.R8GlyphArray : GlyphRenderingMode.Legacy,
+                    runStartupChild(source, runLegacyFirst ? GlyphRenderingMode.R8Glyph : GlyphRenderingMode.RGBAGlyph,
                             fontPath, rootPath, fontSize, disableBlending, null, usePooledCoverageBuffers: true, waitForGpuCompletion: true)
                         .GetAwaiter().GetResult();
                 validateStartupChild(first);
@@ -477,7 +477,7 @@ namespace osu.Framework.Benchmarks
 
             int fontSize = args.Length == 2 ? int.Parse(args[1], CultureInfo.InvariantCulture) : startup_default_font_size;
             const string source = "embedded";
-            const GlyphRenderingMode mode = GlyphRenderingMode.R8GlyphArray;
+            const GlyphRenderingMode mode = GlyphRenderingMode.R8Glyph;
             const bool disable_blending = false;
             string storageName = $"issue57-coverage-buffer-ab-{fontSize}px-{Guid.NewGuid():N}";
 
@@ -712,7 +712,7 @@ namespace osu.Framework.Benchmarks
 
             startInfo.ArgumentList.Add("--sprite-text-startup-visible-child");
             startInfo.ArgumentList.Add(source);
-            startInfo.ArgumentList.Add(mode == GlyphRenderingMode.Legacy ? "legacy" : "r8");
+            startInfo.ArgumentList.Add(mode == GlyphRenderingMode.RGBAGlyph ? "legacy" : "r8");
             startInfo.ArgumentList.Add(fontPath);
             startInfo.ArgumentList.Add(storagePath);
             startInfo.ArgumentList.Add(fontSize.ToString(CultureInfo.InvariantCulture));
@@ -1307,7 +1307,7 @@ namespace osu.Framework.Benchmarks
                 long workingSetAfter = Environment.WorkingSet;
                 bool usesArray = Fonts.UsesGlyphTextureArray;
 
-                if (host.RequestedGlyphRenderingMode == GlyphRenderingMode.R8GlyphArray && !usesArray)
+                if (host.RequestedGlyphRenderingMode == GlyphRenderingMode.R8Glyph && !usesArray)
                     throw new InvalidOperationException("R8GlyphArray was requested but the active D3D11 renderer did not enable the glyph texture array.");
 
                 Console.WriteLine(FormattableString.Invariant(

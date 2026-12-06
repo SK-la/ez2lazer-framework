@@ -180,7 +180,7 @@ namespace osu.Framework.Tests.Ez
             private void load(FrameworkConfigManager config)
             {
                 this.config = config;
-                config.SetValue(FrameworkSetting.GlyphRenderingMode, GlyphRenderingMode.Legacy);
+                config.SetValue(FrameworkSetting.GlyphRenderingMode, GlyphRenderingMode.RGBAGlyph);
                 Fonts.AddTextureSource(new OutlineGlyphStore(font, nameOverride: font_family));
                 Add(text);
             }
@@ -212,7 +212,7 @@ namespace osu.Framework.Tests.Ez
                 if (LegacyFrame == null)
                 {
                     LegacyFrame = frame;
-                    config.SetValue(FrameworkSetting.GlyphRenderingMode, GlyphRenderingMode.R8GlyphArray);
+                    config.SetValue(FrameworkSetting.GlyphRenderingMode, GlyphRenderingMode.R8Glyph);
                     framesInMode = 0;
                     capture = null;
                 }

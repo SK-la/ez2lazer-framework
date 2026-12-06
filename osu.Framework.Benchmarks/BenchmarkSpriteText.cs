@@ -674,10 +674,10 @@ namespace osu.Framework.Benchmarks
                 host.RecordEffectiveGlyphTextureArrayMode(useArray);
                 double glyphModeSelectionMilliseconds = Stopwatch.GetElapsedTime(glyphModeSelectionStart).TotalMilliseconds;
 
-                if (host.RequestedGlyphRenderingMode == GlyphRenderingMode.R8GlyphArray && !useArray)
+                if (host.RequestedGlyphRenderingMode == GlyphRenderingMode.R8Glyph && !useArray)
                     throw new InvalidOperationException("R8GlyphArray was requested but the active renderer did not enable the glyph texture array.");
 
-                if (host.RequestedGlyphRenderingMode == GlyphRenderingMode.Legacy && useArray)
+                if (host.RequestedGlyphRenderingMode == GlyphRenderingMode.RGBAGlyph && useArray)
                     throw new InvalidOperationException("Legacy glyph rendering was requested but the glyph texture array remained active.");
 
                 glyphArrayCountAtSetup = Fonts.GlyphTextureArrayGlyphCount;
