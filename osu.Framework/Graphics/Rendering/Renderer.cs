@@ -1151,8 +1151,14 @@ namespace osu.Framework.Graphics.Rendering
             }
         }
 
+        protected virtual void BeginGlyphPageUploads()
+        {
+        }
+
         private void flushPendingGlyphTextureArrayMipmaps()
         {
+            BeginGlyphPageUploads();
+
             lock (glyphTextureArraysLock)
             {
                 glyphTextureArraysForMipFlush.RemoveAll(a => !a.Available);

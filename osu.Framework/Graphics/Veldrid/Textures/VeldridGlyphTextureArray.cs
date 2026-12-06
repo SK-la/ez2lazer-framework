@@ -99,6 +99,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             byteSize = (long)width * height * layers;
             Width = width;
             Height = height;
+            BypassTextureUploadQueueing = true;
         }
 
         public void SetRegionData(uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> coverage)

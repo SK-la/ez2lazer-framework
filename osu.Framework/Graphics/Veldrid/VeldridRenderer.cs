@@ -67,6 +67,7 @@ namespace osu.Framework.Graphics.Veldrid
         private BasicPipeline bufferUpdatePipeline = null!;
         private BasicPipeline textureUploadPipeline = null!;
         private VeldridStagingTexturePool stagingTexturePool = null!;
+        private VeldridGlyphStagingRing glyphStagingRing = null!;
 
         private bool beganTextureUploadPipeline;
         private VeldridIndexBuffer? linearIndexBuffer;
@@ -196,6 +197,7 @@ namespace osu.Framework.Graphics.Veldrid
             bufferUpdatePipeline.DisposeAfterGpuIdle();
             textureUploadPipeline.DisposeAfterGpuIdle();
             stagingTexturePool.DisposeAfterGpuIdle();
+            glyphStagingRing.Dispose();
             veldridDevice.DisposeOffline();
         }
 
@@ -206,6 +208,7 @@ namespace osu.Framework.Graphics.Veldrid
             bufferUpdatePipeline = new BasicPipeline(veldridDevice);
             textureUploadPipeline = new BasicPipeline(veldridDevice);
             stagingTexturePool = new VeldridStagingTexturePool(graphicsPipeline);
+            glyphStagingRing = new VeldridGlyphStagingRing(graphicsPipeline);
 
             MaxTextureSize = veldridDevice.MaxTextureSize;
             supportsGlyphTextureArrays = VeldridGlyphTextureArray.IsSupported(this);
@@ -427,8 +430,11 @@ namespace osu.Framework.Graphics.Veldrid
         void IVeldridRenderer.EnqueueTextureUpload(IVeldridTexture texture)
             => EnqueueTextureUpload(texture);
 
+        protected override void BeginGlyphPageUploads()
+            => glyphStagingRing.BeginFrame(FrameIndex);
+
         void IVeldridRenderer.UpdateTextureArrayLayer(global::Veldrid.Texture texture, uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> data)
-            => graphicsPipeline.UpdateTextureArrayLayer(stagingTexturePool, texture, layer, x, y, width, height, data);
+            => graphicsPipeline.UpdateTextureArrayLayer(glyphStagingRing.Get(width, height, texture.Format), texture, layer, x, y, width, height, data);
 
         protected override IShaderPart CreateShaderPart(IShaderStore store, string name, byte[]? rawData, ShaderPartType partType)
             => new VeldridShaderPart(this, rawData, partType, store);

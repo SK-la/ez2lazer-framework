@@ -95,6 +95,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             byteSize = (long)width * height * layers;
             Width = width;
             Height = height;
+            BypassTextureUploadQueueing = true;
         }
 
         public bool TrySetRegionDataOwned(uint layer, int x, int y, int width, int height, byte[] coverage)
@@ -161,7 +162,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
                 do
                 {
                     ensureTexture();
-                    renderer.BindTexture(this);
+                    GL.BindTexture(TextureTarget.Texture2DArray, textureId);
 
                     unsafe
                     {
@@ -182,7 +183,10 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             }
 
             if (uploaded)
+            {
+                renderer.UnbindTexture();
                 renderer.InvalidateVertexArrayBinding();
+            }
 
             if (!BypassTextureUploadQueueing && !UploadComplete)
                 renderer.EnqueueTextureUpload(this);
