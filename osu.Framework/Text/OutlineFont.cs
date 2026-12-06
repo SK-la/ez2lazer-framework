@@ -76,6 +76,15 @@ namespace osu.Framework.Text
         public bool HasColourGlyphs { get; private set; }
 
         /// <summary>
+        /// Whether colour glyphs are served from fixed bitmap strikes (CBDT/CBLC) rather than scalable outlines.
+        /// </summary>
+        public bool UsesFixedBitmapStrikes { get; private set; }
+
+        private int selectedBitmapStrikeIndex = -1;
+
+        private CbdtPngGlyphReader? cbdtPngReader;
+
+        /// <summary>
         /// The font's index in a font collection.
         /// </summary>
         public int FaceIndex { get; }
@@ -449,12 +458,26 @@ namespace osu.Framework.Text
                 // apply fixed scale relative to em box, as a compromise between
                 // CSS-compatible sizing and existing BMFont usage
                 uint emResolution = (uint)Math.Ceiling(Resolution / 1.2);
-                error = FT_Set_Pixel_Sizes(native, 0, emResolution);
-
-                if (error != 0) throw new FreeTypeException(error);
 
                 var faceFlags = (FT_FACE_FLAG)native -> face_flags.Value;
                 HasColourGlyphs = faceFlags.HasFlagFast(FT_FACE_FLAG_COLOR) || faceFlags.HasFlagFast(FT_FACE_FLAG_SVG);
+
+                if (HasColourGlyphs && native -> num_fixed_sizes > 0)
+                {
+                    UsesFixedBitmapStrikes = true;
+                    selectedBitmapStrikeIndex = selectBestBitmapStrikeIndex(native, emResolution);
+                    error = FT_Select_Size(native, selectedBitmapStrikeIndex);
+                }
+                else
+                {
+                    UsesFixedBitmapStrikes = false;
+                    selectedBitmapStrikeIndex = -1;
+                    error = FT_Set_Pixel_Sizes(native, 0, emResolution);
+                }
+
+                if (error != 0) throw new FreeTypeException(error);
+
+                cbdtPngReader = UsesFixedBitmapStrikes ? tryCreateCbdtPngReader(emResolution) : null;
 
                 if (faceFlags.HasFlagFast(FT_FACE_FLAG_SVG))
                     ensurePlutoSvgHooksRegistered();
@@ -875,17 +898,15 @@ namespace osu.Framework.Text
                 if (currentFace == null)
                     return null;
 
-                setVariation(currentFace, variation);
-                // Prefer colour bitmap strikes when present (emoji); fall back to outline rendering.
-                FT_Error error = FT_Load_Glyph(currentFace, glyphIndex, combineLoadFlags(FT_LOAD_COLOR, FT_LOAD_BITMAP_METRICS_ONLY, FT_LOAD_NO_HINTING));
+                prepareFaceForGlyphAccess(currentFace, variation);
+
+                if (cbdtPngReader?.TryGetMetrics(glyphIndex, Baseline, out CharacterGlyph pngMetrics) == true)
+                    return pngMetrics;
+
+                var error = loadGlyphForMetrics(currentFace, glyphIndex);
 
                 if (error != 0)
-                    error = FT_Load_Glyph(currentFace, glyphIndex, combineLoadFlags(FT_LOAD_NO_BITMAP, FT_LOAD_NO_HINTING));
-
-                if (error != 0)
-                {
                     return null;
-                }
 
                 horiBearingX = currentFace -> glyph -> metrics.horiBearingX.Value;
                 horiBearingY = currentFace -> glyph -> metrics.horiBearingY.Value;
@@ -1105,24 +1126,18 @@ namespace osu.Framework.Text
                     return null;
 
                 var native = (FT_FaceRec_*)intPtr;
-                setVariation(native, variation);
+                prepareFaceForGlyphAccess(native, variation);
+
+                if (cbdtPngReader?.TryRasterize(glyphIndex) is TextureUpload pngUpload)
+                    return pngUpload;
 
                 if (((FT_FACE_FLAG)native -> face_flags.Value).HasFlagFast(FT_FACE_FLAG_SVG))
                     ensurePlutoSvgHooksRegistered();
 
-                // Prefer colour bitmap / OT-SVG. Fall back to outline rasterization.
-                FT_Error error = FT_Load_Glyph(native, glyphIndex, combineLoadFlags(FT_LOAD_COLOR, FT_LOAD_NO_HINTING, FT_LOAD_RENDER));
-
-                if (error == FT_Err_Missing_SVG_Hooks)
-                {
-                    if (ensurePlutoSvgHooksRegistered())
-                        error = FT_Load_Glyph(native, glyphIndex, combineLoadFlags(FT_LOAD_COLOR, FT_LOAD_NO_HINTING, FT_LOAD_RENDER));
-                }
+                FT_Error error = loadGlyphForDraw(native, glyphIndex);
 
                 if (error != 0)
-                    error = FT_Load_Glyph(native, glyphIndex, combineLoadFlags(FT_LOAD_NO_BITMAP, FT_LOAD_NO_HINTING, FT_LOAD_RENDER));
-
-                if (error != 0) throw new FreeTypeException(error);
+                    throw new FreeTypeException(error);
 
                 // copy to TextureUpload
                 var ftBitmap = &native -> glyph -> bitmap;
@@ -1172,6 +1187,121 @@ namespace osu.Framework.Text
 
         private static byte unpremultiply(byte component, byte alpha)
             => alpha == 0 ? (byte)0 : (byte)Math.Min(byte.MaxValue, (component * byte.MaxValue + alpha / 2) / alpha);
+
+        private unsafe FT_Error loadGlyphForMetrics(FT_FaceRec_* face, uint glyphIndex)
+        {
+            if (UsesFixedBitmapStrikes)
+                return tryLoadGlyph(face, glyphIndex, forRender: false);
+
+            FT_Error error = FT_Load_Glyph(face, glyphIndex, combineLoadFlags(FT_LOAD_COLOR, FT_LOAD_BITMAP_METRICS_ONLY, FT_LOAD_NO_HINTING));
+
+            if (error != 0)
+                error = FT_Load_Glyph(face, glyphIndex, combineLoadFlags(FT_LOAD_NO_BITMAP, FT_LOAD_NO_HINTING));
+
+            return error;
+        }
+
+        private unsafe FT_Error loadGlyphForDraw(FT_FaceRec_* face, uint glyphIndex)
+        {
+            if (UsesFixedBitmapStrikes)
+                return tryLoadGlyph(face, glyphIndex, forRender: true);
+
+            FT_Error error = FT_Load_Glyph(face, glyphIndex, combineLoadFlags(FT_LOAD_COLOR, FT_LOAD_NO_HINTING, FT_LOAD_RENDER));
+
+            if (error == FT_Err_Missing_SVG_Hooks && ensurePlutoSvgHooksRegistered())
+                error = FT_Load_Glyph(face, glyphIndex, combineLoadFlags(FT_LOAD_COLOR, FT_LOAD_NO_HINTING, FT_LOAD_RENDER));
+
+            if (error != 0)
+                error = FT_Load_Glyph(face, glyphIndex, combineLoadFlags(FT_LOAD_NO_BITMAP, FT_LOAD_NO_HINTING, FT_LOAD_RENDER));
+
+            return error;
+        }
+
+        private static unsafe FT_Error tryLoadGlyph(FT_FaceRec_* face, uint glyphIndex, bool forRender)
+        {
+            ReadOnlySpan<FT_LOAD> candidates = forRender
+                ? stackalloc FT_LOAD[]
+                {
+                    combineLoadFlags(FT_LOAD_DEFAULT, FT_LOAD_RENDER),
+                    combineLoadFlags(FT_LOAD_NO_HINTING, FT_LOAD_RENDER),
+                    combineLoadFlags(FT_LOAD_COLOR, FT_LOAD_NO_HINTING, FT_LOAD_RENDER),
+                }
+                : stackalloc FT_LOAD[]
+                {
+                    combineLoadFlags(FT_LOAD_DEFAULT),
+                    combineLoadFlags(FT_LOAD_NO_HINTING),
+                    combineLoadFlags(FT_LOAD_BITMAP_METRICS_ONLY, FT_LOAD_NO_HINTING),
+                    combineLoadFlags(FT_LOAD_COLOR, FT_LOAD_NO_HINTING),
+                };
+
+            FT_Error lastError = FT_Err_Unimplemented_Feature;
+
+            foreach (FT_LOAD flags in candidates)
+            {
+                lastError = FT_Load_Glyph(face, glyphIndex, flags);
+
+                if (lastError == 0)
+                    return 0;
+            }
+
+            return lastError;
+        }
+
+        private unsafe void prepareFaceForGlyphAccess(FT_FaceRec_* face, RawFontVariation? variation)
+        {
+            setVariation(face, variation);
+            ensureSelectedBitmapStrike(face);
+        }
+
+        private unsafe void ensureSelectedBitmapStrike(FT_FaceRec_* face)
+        {
+            if (!UsesFixedBitmapStrikes || selectedBitmapStrikeIndex < 0)
+                return;
+
+            FT_Error error = FT_Select_Size(face, selectedBitmapStrikeIndex);
+
+            if (error != 0)
+                throw new FreeTypeException(error);
+        }
+
+        private CbdtPngGlyphReader? tryCreateCbdtPngReader(uint targetPixelHeight)
+        {
+            using Stream? stream = Store.GetStream(AssetPath);
+
+            if (stream == null)
+                return null;
+
+            return CbdtPngGlyphReader.TryCreateFromFontFile(stream.ReadAllBytesToArray(), targetPixelHeight);
+        }
+
+        private static unsafe int selectBestBitmapStrikeIndex(FT_FaceRec_* face, uint targetPixelHeight)
+        {
+            int strikeCount = face -> num_fixed_sizes;
+
+            if (strikeCount <= 0)
+                throw new FreeTypeException(FT_Err_Invalid_Pixel_Size);
+
+            int bestIndex = 0;
+            int bestDistance = int.MaxValue;
+
+            for (int i = 0; i < strikeCount; i++)
+            {
+                FT_Bitmap_Size_* strike = face -> available_sizes + i;
+                int strikeSize = strike -> width >> 6;
+                if (strikeSize <= 0)
+                    strikeSize = strike -> height >> 6;
+
+                int distance = Math.Abs(strikeSize - (int)targetPixelHeight);
+
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    bestIndex = i;
+                }
+            }
+
+            return bestIndex;
+        }
 
         private static FT_LOAD combineLoadFlags(params FT_LOAD[] flags)
         {
