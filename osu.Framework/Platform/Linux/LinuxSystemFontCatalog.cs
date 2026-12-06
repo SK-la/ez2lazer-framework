@@ -151,10 +151,10 @@ namespace osu.Framework.Platform.Linux
                 if (fonts == null)
                     return;
 
-                for (int i = 0; i < fonts->Count; i++)
+                for (int i = 0; i < fonts -> Count; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    nint font = fonts->Fonts[i];
+                    nint font = fonts -> Fonts[i];
                     if (familyName == null || getStrings(font, "family").Contains(familyName, StringComparer.OrdinalIgnoreCase))
                         visit(font);
                 }
