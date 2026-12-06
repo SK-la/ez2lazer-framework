@@ -11,6 +11,12 @@ namespace osu.Framework.Benchmarks
     {
         public static void Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--sprite-text-cold-burst")
+            {
+                BenchmarkSpriteTextRunner.RunColdBurst(args[1..]);
+                return;
+            }
+
             if (args.Length > 0 && args[0] == "--sprite-text-cjk")
             {
                 BenchmarkSpriteTextRunner.Run(args[1..]);
