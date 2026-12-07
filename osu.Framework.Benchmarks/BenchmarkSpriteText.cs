@@ -81,6 +81,19 @@ namespace osu.Framework.Benchmarks
 
         public static void RunColdBurst(string[] args)
         {
+            bool paired = false;
+            var pending = new List<string>(args.Length);
+
+            foreach (string arg in args)
+            {
+                if (arg == "paired")
+                    paired = true;
+                else
+                    pending.Add(arg);
+            }
+
+            args = pending.ToArray();
+
             bool warmBeforeBurst = args.Length > 0 && args[^1] == "warm";
             if (warmBeforeBurst)
                 args = args[..^1];
@@ -88,18 +101,131 @@ namespace osu.Framework.Benchmarks
             (args, GlyphRenderingMode glyphRenderingMode) = consumeTrailingGlyphRenderingMode(args);
 
             if (args.Length != 1)
-                throw new ArgumentException("Usage: --sprite-text-cold-burst <font-file> [automatic|r8|rgba] [warm]");
+                throw new ArgumentException("Usage: --sprite-text-cold-burst <font-file> [automatic|r8|rgba] [warm] [paired]");
+
+            if (paired)
+            {
+                runColdBurstPaired(args[0], warmBeforeBurst);
+                return;
+            }
 
             Console.WriteLine(FormattableString.Invariant(
                 $"P95 gate versus matched RGBA: each metric may regress by at most max({p95_allowed_regression_fraction:P0}, {p95_allowed_regression_milliseconds:F0} ms); active-load samples only."));
 
+            runColdBurstOnce(args[0], glyphRenderingMode, warmBeforeBurst);
+        }
+
+        private static void runColdBurstPaired(string fontPath, bool warmBeforeBurst)
+        {
+            ColdBurstReport.BeginPaired();
+
+            for (int round = 0; round < 2; round++)
+            {
+                runColdBurstOnce(fontPath, GlyphRenderingMode.RGBAGlyph, warmBeforeBurst);
+                runColdBurstOnce(fontPath, GlyphRenderingMode.R8Glyph, warmBeforeBurst);
+            }
+
+            ColdBurstReport.WritePairedComparison();
+        }
+
+        private static class ColdBurstReport
+        {
+            internal readonly record struct Sample(
+                GlyphRenderingMode Mode,
+                string Device,
+                double UpdateP95,
+                double UpdateMax,
+                double DrawP95,
+                double DrawMax,
+                double GpuP95,
+                double GpuMax,
+                double FrameP95,
+                double FrameMax,
+                double AllRowsVisibleMs,
+                double FirstRowVisibleMs,
+                double RowVisibleP95,
+                int Pages,
+                int Glyphs,
+                int Fallbacks,
+                GlyphUploadDiagnostics.Snapshot Diagnostics,
+                double[] FrameTimes,
+                double[] UpdateTimes,
+                double[] DrawTimes,
+                double[] GpuTimes);
+
+            private static readonly List<Sample> samples = new List<Sample>();
+            private static bool paired;
+
+            public static void BeginPaired()
+            {
+                paired = true;
+                samples.Clear();
+            }
+
+            public static void Add(Sample sample)
+            {
+                if (!paired)
+                    return;
+
+                samples.Add(sample);
+            }
+
+            public static void WritePairedComparison()
+            {
+                Sample[] rgba = samples.Where(sample => sample.Mode == GlyphRenderingMode.RGBAGlyph).ToArray();
+                Sample[] r8 = samples.Where(sample => sample.Mode == GlyphRenderingMode.R8Glyph).ToArray();
+
+                if (rgba.Length == 0 || r8.Length == 0)
+                    throw new InvalidOperationException("Paired cold burst did not record both RGBA and R8.");
+
+                double rgbaUpdate = percentile(pool(rgba, sample => sample.UpdateTimes));
+                double r8Update = percentile(pool(r8, sample => sample.UpdateTimes));
+                double rgbaDraw = percentile(pool(rgba, sample => sample.DrawTimes));
+                double r8Draw = percentile(pool(r8, sample => sample.DrawTimes));
+                double rgbaGpu = percentile(pool(rgba, sample => sample.GpuTimes));
+                double r8Gpu = percentile(pool(r8, sample => sample.GpuTimes));
+                double rgbaFrame = percentile(pool(rgba, sample => sample.FrameTimes));
+                double r8Frame = percentile(pool(r8, sample => sample.FrameTimes));
+
+                bool updatePass = withinGate(r8Update, rgbaUpdate);
+                bool drawPass = withinGate(r8Draw, rgbaDraw);
+                bool gpuPass = withinGate(r8Gpu, rgbaGpu);
+                bool framePass = withinGate(r8Frame, rgbaFrame);
+
+                Console.WriteLine($"Device: {rgba[0].Device}");
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Paired P95 update RGBA/R8 {rgbaUpdate:F3}/{r8Update:F3} ms (allowance {allowance(rgbaUpdate):F3}, {(updatePass ? "pass" : "fail")}); draw {rgbaDraw:F3}/{r8Draw:F3} ({(drawPass ? "pass" : "fail")}); GPU {rgbaGpu:F3}/{r8Gpu:F3} ({(gpuPass ? "pass" : "fail")}); frame {rgbaFrame:F3}/{r8Frame:F3} ({(framePass ? "pass" : "fail")})."));
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Visible all-rows ms RGBA [{string.Join(", ", rgba.Select(sample => sample.AllRowsVisibleMs.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)))}] R8 [{string.Join(", ", r8.Select(sample => sample.AllRowsVisibleMs.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)))}]."));
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Frame max RGBA [{string.Join(", ", rgba.Select(sample => sample.FrameMax.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)))}] R8 [{string.Join(", ", r8.Select(sample => sample.FrameMax.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)))}]."));
+                Console.WriteLine(paired && updatePass && drawPass && gpuPass && framePass
+                    ? "Paired R8 vs RGBA P95 gate: pass."
+                    : "Paired R8 vs RGBA P95 gate: fail.");
+
+                static double[] pool(Sample[] runs, Func<Sample, double[]> select)
+                    => runs.SelectMany(select).Order().ToArray();
+
+                static double percentile(double[] sorted)
+                    => sorted.Length == 0 ? 0 : sorted[(int)Math.Ceiling(0.95 * sorted.Length) - 1];
+
+                static double allowance(double rgbaP95)
+                    => Math.Max(p95_allowed_regression_fraction * rgbaP95, p95_allowed_regression_milliseconds);
+
+                static bool withinGate(double r8P95, double rgbaP95)
+                    => r8P95 <= rgbaP95 + allowance(rgbaP95);
+            }
+        }
+
+        private static void runColdBurstOnce(string fontPath, GlyphRenderingMode glyphRenderingMode, bool warmBeforeBurst)
+        {
             const int row_burst = 24;
             const int glyphs_per_row = 12;
             const int recorded_frames = 360;
 
             using var storage = new TemporaryNativeStorage($"cold-burst-{Guid.NewGuid():N}");
             using var host = new BenchmarkHost(storage.GetFullPath(string.Empty));
-            host.Run(new ColdBurstGame(host, Path.GetFullPath(args[0]), row_burst, glyphs_per_row, recorded_frames, glyphRenderingMode, warmBeforeBurst));
+            host.Run(new ColdBurstGame(host, Path.GetFullPath(fontPath), row_burst, glyphs_per_row, recorded_frames, glyphRenderingMode, warmBeforeBurst));
         }
 
         public static void RunRoboto(string[] args)
@@ -436,6 +562,7 @@ namespace osu.Framework.Benchmarks
             private int readyFrame = -1;
             private long burstStartedAt;
             private double readyElapsedMilliseconds;
+            private GlyphUploadDiagnostics.Snapshot diagnosticsAtBurst;
 
             [Resolved]
             private FrameworkConfigManager config { get; set; } = null!;
@@ -524,6 +651,7 @@ namespace osu.Framework.Benchmarks
                 {
                     host.StartRecording(recordedFrames);
                     burstStartedAt = Stopwatch.GetTimestamp();
+                    diagnosticsAtBurst = GlyphUploadDiagnostics.Snapshot.Capture();
                     host.FrameDrawn = recordRowVisibilityAfterDraw;
 
                     for (int i = 0; i < titles.Length; i++)
@@ -541,7 +669,7 @@ namespace osu.Framework.Benchmarks
 
                 for (int i = 0; i < texts.Count; i++)
                 {
-                    if (texts[i].Width > 1)
+                    if (texts[i].IsGlyphDrawReady)
                     {
                         if (rowReadyCandidateFrames[i] < 0)
                             rowReadyCandidateFrames[i] = frameIndex;
@@ -607,9 +735,32 @@ namespace osu.Framework.Benchmarks
                         frameTimes.Max(),
                         readyText,
                         rowReadyText));
+                    GlyphUploadDiagnostics.Snapshot diagnostics = GlyphUploadDiagnostics.Snapshot.Capture().Minus(diagnosticsAtBurst);
                     Console.WriteLine($"R8 pages={Fonts.GlyphTextureArrayPageCount}; glyphs={Fonts.GlyphTextureArrayGlyphCount}; fallbacks={Fonts.GlyphTextureArrayFallbackCount}; peak tracked texture payload={host.PeakTrackedTextureBytes:N0} B.");
                     Console.WriteLine(FormattableString.Invariant(
-                        $"Glyph budget deferrals={GlyphUploadDiagnostics.DeferredGlyphLoads}; raster={Stopwatch.GetElapsedTime(0, GlyphUploadDiagnostics.RasterTicks).TotalMilliseconds:F1} ms; frame-start upload={Stopwatch.GetElapsedTime(0, GlyphUploadDiagnostics.UploadTicks).TotalMilliseconds:F1} ms; mip={Stopwatch.GetElapsedTime(0, GlyphUploadDiagnostics.MipmapTicks).TotalMilliseconds:F1} ms; gpu wait before upload={Stopwatch.GetElapsedTime(0, GlyphUploadDiagnostics.GpuWaitTicks).TotalMilliseconds:F1} ms; staging slots recycled after submit={GlyphUploadDiagnostics.StagingSlotRecycled}; staging reuse blocked={GlyphUploadDiagnostics.StagingReuseBlocked}."));
+                        $"Glyph budget deferrals={diagnostics.DeferredGlyphLoads}; raster={Stopwatch.GetElapsedTime(0, diagnostics.RasterTicks).TotalMilliseconds:F1} ms; frame-start upload={Stopwatch.GetElapsedTime(0, diagnostics.UploadTicks).TotalMilliseconds:F1} ms; mip={Stopwatch.GetElapsedTime(0, diagnostics.MipmapTicks).TotalMilliseconds:F1} ms; gpu wait before upload={Stopwatch.GetElapsedTime(0, diagnostics.GpuWaitTicks).TotalMilliseconds:F1} ms; staging slots recycled after submit={diagnostics.StagingSlotRecycled}; staging reuse blocked={diagnostics.StagingReuseBlocked}."));
+                    ColdBurstReport.Add(new ColdBurstReport.Sample(
+                        glyphRenderingMode,
+                        host.DeviceDescription,
+                        percentile(sortedUpdate, 0.95),
+                        updateTimes.Max(),
+                        percentile(sortedDraw, 0.95),
+                        drawTimes.Max(),
+                        percentile(sortedGpu, 0.95),
+                        gpuTimes.Max(),
+                        percentile(sortedFrame, 0.95),
+                        frameTimes.Max(),
+                        readyFrame < 0 ? -1 : readyElapsedMilliseconds,
+                        sortedRowReadyTimes.Length == 0 ? -1 : sortedRowReadyTimes[0],
+                        sortedRowReadyTimes.Length == rowBurst ? percentile(sortedRowReadyTimes, 0.95) : -1,
+                        Fonts.GlyphTextureArrayPageCount,
+                        Fonts.GlyphTextureArrayGlyphCount,
+                        Fonts.GlyphTextureArrayFallbackCount,
+                        diagnostics,
+                        frameTimes.ToArray(),
+                        updateTimes.ToArray(),
+                        drawTimes.ToArray(),
+                        gpuTimes.ToArray()));
                     Console.WriteLine(FormattableString.Invariant(
                         $"First updates: {string.Join(", ", updateTimes.Take(12).Select(time => time.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)))}"));
                     Console.WriteLine(FormattableString.Invariant(

@@ -919,7 +919,7 @@ namespace osu.Framework.Graphics.Containers
 
             // If we are not present then there is never a reason to check
             // for children, as they should never affect our present status.
-            if (!IsPresent || !RequiresChildrenUpdate) return false;
+            if ((!IsPresent && !UpdateSubTreeWhenNotPresent) || !RequiresChildrenUpdate) return false;
 
             UpdateAfterChildrenLife();
 
@@ -1174,7 +1174,7 @@ namespace osu.Framework.Graphics.Containers
 
                 if (!drawable.IsProxy)
                 {
-                    if (!drawable.IsPresent)
+                    if (drawable.SkipDraw || !drawable.IsPresent)
                         continue;
 
                     if (drawable.IsMaskedAway)

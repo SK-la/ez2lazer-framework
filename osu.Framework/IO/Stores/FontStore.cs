@@ -103,7 +103,6 @@ namespace osu.Framework.IO.Stores
             if (glyphLoadChargedTicks >= glyph_load_budget_ticks)
             {
                 SpriteTextGlyphLoadWasDeferred = true;
-                GlyphUploadDiagnostics.DeferredGlyphLoads++;
                 return false;
             }
 
@@ -721,6 +720,27 @@ namespace osu.Framework.IO.Stores
 
         internal virtual ITexturedCharacterGlyph GetForSpriteText(string fontName, int codepoint, bool useGlyphTextureArray)
             => get(fontName, codepoint, useGlyphTextureArray && ensureGlyphTexturePool() != null, out _, out _);
+
+        /// <summary>
+        /// True when this codepoint has a cache entry for the current load generation.
+        /// A cached null means the lookup already missed; it does not mean the glyph is drawable.
+        /// </summary>
+        internal bool TryGetCachedSpriteTextGlyph(string fontName, int codepoint, bool useGlyphTextureArray, out ITexturedCharacterGlyph glyph)
+        {
+            bool array = useGlyphTextureArray && ensureGlyphTexturePool() != null;
+            var cache = array ? arrayGlyphCache : namespacedGlyphCache;
+
+            if (!cache.TryGetValue((fontName, codepoint), out CachedGlyph existing)
+                || isLegacyGlyphInExplicitR8Mode(existing, array)
+                || (existing.Glyph == null && anyFontLoadPending))
+            {
+                glyph = null;
+                return false;
+            }
+
+            glyph = existing.Glyph;
+            return true;
+        }
 
         private ITexturedCharacterGlyph getForSpriteTextWithSource(string fontName, int codepoint, bool useGlyphTextureArray, out object source, out FontStore sourceOwner, out int sourcePriority)
         {

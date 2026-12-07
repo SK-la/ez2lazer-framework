@@ -656,6 +656,34 @@ namespace osu.Framework.Graphics.Textures
         public static int DeferredGlyphLoads;
         public static int StagingReuseBlocked;
         public static int StagingSlotRecycled;
+
+        internal readonly record struct Snapshot(
+            long UploadTicks,
+            long MipmapTicks,
+            long GpuWaitTicks,
+            long RasterTicks,
+            int DeferredGlyphLoads,
+            int StagingReuseBlocked,
+            int StagingSlotRecycled)
+        {
+            public static Snapshot Capture()
+                => new(GlyphUploadDiagnostics.UploadTicks,
+                    GlyphUploadDiagnostics.MipmapTicks,
+                    GlyphUploadDiagnostics.GpuWaitTicks,
+                    GlyphUploadDiagnostics.RasterTicks,
+                    GlyphUploadDiagnostics.DeferredGlyphLoads,
+                    GlyphUploadDiagnostics.StagingReuseBlocked,
+                    GlyphUploadDiagnostics.StagingSlotRecycled);
+
+            public Snapshot Minus(Snapshot earlier)
+                => new(UploadTicks - earlier.UploadTicks,
+                    MipmapTicks - earlier.MipmapTicks,
+                    GpuWaitTicks - earlier.GpuWaitTicks,
+                    RasterTicks - earlier.RasterTicks,
+                    DeferredGlyphLoads - earlier.DeferredGlyphLoads,
+                    StagingReuseBlocked - earlier.StagingReuseBlocked,
+                    StagingSlotRecycled - earlier.StagingSlotRecycled);
+        }
     }
 
     // Sub-rectangle of one R8 glyph page, not a FontStore RGBA atlas page.
