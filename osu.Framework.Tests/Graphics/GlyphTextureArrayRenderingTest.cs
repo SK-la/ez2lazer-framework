@@ -553,7 +553,7 @@ namespace osu.Framework.Tests.Graphics
         }
 
         [Test]
-        public void TestUploadedGlyphPageIsNotWritableUntilItsGlyphsAreReleased()
+        public void TestUploadedGlyphPageAcceptsMoreGlyphsUntilFull()
         {
             bool wasDrawThread = ThreadSafety.IsDrawThread;
             ThreadSafety.IsDrawThread = true;
@@ -570,17 +570,78 @@ namespace osu.Framework.Tests.Graphics
                 glyphPool = GlyphTexturePool.CreateForTesting(renderer, 128, 1);
                 upload = new TextureUpload(new RgbaImage(glyph_size / 2, glyph_size / 2, new Rgba32(255, 255, 255)));
 
-                Assert.That(glyphPool.TryPreparePageForGlyph(), Is.True);
-                GlyphAtlasRegion? glyph = null;
-                Assert.That(glyphPool.TryAdd(upload, out glyph), Is.True);
+                Assert.That(glyphPool.TryAdd(upload, out GlyphAtlasRegion? first), Is.True);
 
                 renderer.BeginFrame(new Vector2(target_size));
+                renderer.BindTexture(first!.ArrayTexture.NativeTexture);
                 renderer.FinishFrame();
 
-                Assert.That(glyphPool.TryPreparePageForGlyph(), Is.False);
-                Assert.That(glyphPool.TryAdd(upload, out _), Is.False);
+                Assert.That(glyphPool.TryPreparePageForGlyph(), Is.True);
+                Assert.That(glyphPool.TryAdd(upload, out _), Is.True, "A sampled page with free space must keep accepting glyphs.");
+                Assert.That(glyphPool.PageCount, Is.EqualTo(1));
+                Assert.That(glyphPool.FallbackCount, Is.Zero);
+
+                int added = 2;
+
+                while (glyphPool.TryAdd(upload, out _))
+                    added++;
+
+                Assert.That(added, Is.GreaterThan(2));
+                Assert.That(glyphPool.PageCount, Is.EqualTo(1));
                 Assert.That(glyphPool.FallbackCount, Is.EqualTo(1));
-                GC.KeepAlive(glyph);
+                GC.KeepAlive(first);
+            }
+            finally
+            {
+                upload?.Dispose();
+                glyphPool?.Dispose();
+
+                if (renderer.IsInitialised)
+                    renderer.DisposeOffline();
+
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
+        }
+
+        [Test]
+        public void TestPartiallyReleasedGlyphRegionIsReusedOnTheSamePage()
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+
+            var renderer = new VeldridRenderer();
+            GlyphTexturePool? glyphPool = null;
+            TextureUpload? upload = null;
+
+            try
+            {
+                if (!tryInitialiseRenderer(renderer))
+                    return;
+
+                glyphPool = GlyphTexturePool.CreateForTesting(renderer, 128);
+                upload = new TextureUpload(new RgbaImage(glyph_size / 2, glyph_size / 2, new Rgba32(255, 255, 255)));
+
+                Assert.That(glyphPool.TryAdd(upload, out GlyphAtlasRegion? first), Is.True);
+                Texture firstPage = first!.ArrayTexture;
+                var held = new List<GlyphAtlasRegion?> { first };
+
+                while (glyphPool.PageCount == 1)
+                {
+                    Assert.That(glyphPool.TryAdd(upload, out GlyphAtlasRegion? next), Is.True);
+                    held.Add(next);
+                }
+
+                int pagesWhenFull = glyphPool.PageCount;
+                held[0] = null;
+                first = null;
+                collectFullGarbage();
+                glyphPool.ReclaimUnusedRegions();
+
+                Assert.That(glyphPool.TryAdd(upload, out GlyphAtlasRegion? reused), Is.True);
+                Assert.That(reused!.ArrayTexture, Is.SameAs(firstPage));
+                Assert.That(glyphPool.PageCount, Is.EqualTo(pagesWhenFull));
+                Assert.That(glyphPool.FallbackCount, Is.Zero);
+                GC.KeepAlive(held);
             }
             finally
             {
@@ -625,11 +686,12 @@ namespace osu.Framework.Tests.Graphics
                     pages.Add(((GlyphAtlasRegion)glyph!.Texture).ArrayTexture);
 
                     renderer.BeginFrame(new Vector2(target_size));
+                    renderer.BindTexture(((GlyphAtlasRegion)glyph.Texture).ArrayTexture.NativeTexture);
                     renderer.FinishFrame();
                 }
 
-                Assert.That(pages, Has.Count.EqualTo(glyph_count));
-                Assert.That(fontStore.GlyphTextureArrayPageCount, Is.EqualTo(glyph_count));
+                Assert.That(pages, Has.Count.EqualTo(1));
+                Assert.That(fontStore.GlyphTextureArrayPageCount, Is.EqualTo(1));
                 Assert.That(fontStore.GlyphTextureArrayFallbackCount, Is.Zero);
                 Assert.That(glyphStore.CoverageRequests - coverageRequestsBeforeGlyphBurst, Is.GreaterThanOrEqualTo(glyph_count));
                 Assert.That(glyphStore.TextureUploadRequests, Is.Zero);
@@ -661,6 +723,12 @@ namespace osu.Framework.Tests.Graphics
             {
                 if (!tryInitialiseRenderer(renderer))
                     return;
+
+                if (!GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.Automatic))
+                {
+                    Assert.Ignore("Automatic does not select the R8 pool on this backend.");
+                    return;
+                }
 
                 fontStore = new FontStore(renderer, useAtlas: true);
                 fontStore.AddTextureSource(glyphStore);

@@ -155,8 +155,6 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             lock (uploads)
             {
                 ObjectDisposedException.ThrowIf(disposed || !Available, this);
-                if (ClosedForNewRegions)
-                    return false;
 
                 bool enqueue = uploads.Count == 0;
 

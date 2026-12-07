@@ -241,7 +241,13 @@ namespace osu.Framework.IO.Stores
                 return null;
 
             if (glyphTexturePool != null)
+            {
+                if (!glyphTextureArrayForcedForVisualTest
+                    && !GlyphTextureArrayPolicy.ShouldUseSharedPool(Renderer, currentGlyphRenderingMode))
+                    return glyphTextureArrayUnavailableForMode();
+
                 return glyphTexturePool;
+            }
 
             if (Volatile.Read(ref glyphTexturePoolReleased) != 0)
                 return glyphTextureArrayUnavailableForMode();

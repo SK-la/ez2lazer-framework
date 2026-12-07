@@ -14,8 +14,9 @@ using osu.Framework.Graphics.Rendering;
 namespace osu.Framework.Graphics.Textures
 {
     // Shared R8 2D page backing store for SpriteText. One pool per renderer.
-    // New glyphs pack onto a page the GPU is not sampling. A sampled page is not written again
-    // until its glyphs are reclaimed and a few frames have passed.
+    // Glyphs keep packing onto a page that still has room after it has been uploaded and sampled.
+    // BeginFrame drains those regions and waits for the GPU before updating a sampled page.
+    // A page is reset only after its glyphs are gone and it has not been sampled for a few frames.
     internal sealed class GlyphTexturePool : IDisposable
     {
         internal const int DEFAULT_PAGE_SIZE = 2048;
@@ -405,9 +406,7 @@ namespace osu.Framework.Graphics.Textures
         }
 
         private bool isWritable(GlyphPage page)
-            => !page.Native.ClosedForNewRegions
-               && (page.Native.LastSampledFrame == 0
-                   || renderer.FrameIndex - page.Native.LastSampledFrame >= sampled_page_reuse_frames && page.Allocations.Count == 0);
+            => page.Native.Available;
 
         private bool hasWritablePage()
         {
@@ -460,6 +459,7 @@ namespace osu.Framework.Graphics.Textures
         {
             foreach (var page in pages)
             {
+                bool pageHadFreeRegions = page.FreeRegions.Count > 0;
                 bool reclaimed = false;
 
                 for (int i = page.Allocations.Count - 1; i >= 0; i--)
@@ -476,7 +476,7 @@ namespace osu.Framework.Graphics.Textures
 
                 if (reclaimed)
                 {
-                    if (page.FreeRegions.Count == 0)
+                    if (!pageHadFreeRegions)
                         pagesWithFreeRegions++;
 
                     mergeFreeRegions(page);
