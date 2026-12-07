@@ -25,18 +25,19 @@ namespace osu.Framework.IO.Stores
         {
             public readonly List<long> Groups = new List<long>();
             public bool Running;
+            public bool Retired;
         }
 
         private static readonly BlockingCollection<WorkKey> queue = new BlockingCollection<WorkKey>(new ConcurrentQueue<WorkKey>());
         private static readonly ConcurrentDictionary<WorkKey, Inflight> inflight = new ConcurrentDictionary<WorkKey, Inflight>();
-        private static readonly Dictionary<long, int> pendingByGroup = new Dictionary<long, int>();
-        private static readonly Lock groupLock = new Lock();
+        private static readonly Dictionary<long, int> pending_by_group = new Dictionary<long, int>();
+        private static readonly Lock group_lock = new Lock();
         private static int started;
 
         public static bool IsGroupComplete(long group)
         {
-            lock (groupLock)
-                return !pendingByGroup.TryGetValue(group, out int pending) || pending <= 0;
+            lock (group_lock)
+                return !pending_by_group.TryGetValue(group, out int pending) || pending <= 0;
         }
 
         public static void Enqueue(FontStore store, string fontName, int codepoint, bool useArray, long group)
@@ -44,20 +45,32 @@ namespace osu.Framework.IO.Stores
             ensureStarted();
 
             var key = new WorkKey(store, fontName ?? string.Empty, codepoint, useArray);
-            Inflight item = inflight.GetOrAdd(key, _ => new Inflight());
             bool start = false;
 
-            lock (item)
+            while (true)
             {
-                item.Groups.Add(group);
-                lock (groupLock)
-                    pendingByGroup[group] = pendingByGroup.TryGetValue(group, out int count) ? count + 1 : 1;
-                GlyphUploadDiagnostics.DeferredGlyphLoads++;
+                Inflight item = inflight.GetOrAdd(key, static _ => new Inflight());
 
-                if (!item.Running)
+                lock (item)
                 {
-                    item.Running = true;
-                    start = true;
+                    if (item.Retired)
+                    {
+                        inflight.TryRemove(new KeyValuePair<WorkKey, Inflight>(key, item));
+                        continue;
+                    }
+
+                    item.Groups.Add(group);
+                    lock (group_lock)
+                        pending_by_group[group] = pending_by_group.TryGetValue(group, out int count) ? count + 1 : 1;
+                    GlyphUploadDiagnostics.DeferredGlyphLoads++;
+
+                    if (!item.Running)
+                    {
+                        item.Running = true;
+                        start = true;
+                    }
+
+                    break;
                 }
             }
 
@@ -114,24 +127,27 @@ namespace osu.Framework.IO.Stores
                 item.Running = false;
             }
 
-            lock (groupLock)
+            lock (group_lock)
             {
                 foreach (long group in groups)
                 {
-                    if (!pendingByGroup.TryGetValue(group, out int pending))
+                    if (!pending_by_group.TryGetValue(group, out int pending))
                         continue;
 
                     if (pending <= 1)
-                        pendingByGroup.Remove(group);
+                        pending_by_group.Remove(group);
                     else
-                        pendingByGroup[group] = pending - 1;
+                        pending_by_group[group] = pending - 1;
                 }
             }
 
             lock (item)
             {
                 if (!item.Running && item.Groups.Count == 0)
+                {
+                    item.Retired = true;
                     inflight.TryRemove(new KeyValuePair<WorkKey, Inflight>(key, item));
+                }
             }
         }
     }
