@@ -559,6 +559,11 @@ namespace osu.Framework.Graphics.Sprites
             if (!string.IsNullOrEmpty(displayedText) && !ensureGlyphsPrepared(useGlyphTextureArray, forSize))
             {
                 updatePresentationWait();
+
+                // A long size read stops at the frame budget. Do not keep the previous string's width.
+                if (forSize && requiresAutoSizedWidth)
+                    base.Width = Math.Min(Padding.TotalHorizontal + Font.Size * displayedText.Length, MaxWidth);
+
                 return;
             }
 
