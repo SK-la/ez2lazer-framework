@@ -67,10 +67,40 @@ namespace osu.Framework.IO.Stores
 
         internal static long GlyphLoadFrameId { get; private set; }
 
+        private static bool glyphDrawReadySeen;
+        private static bool paceGlyphWork;
+        private static long layoutChargedTicks;
+        private static bool layoutBudgetSpent;
+
+        /// <summary>
+        /// True on frames after some glyph text has already been drawn.
+        /// Later bursts are paced. The first presentation is not.
+        /// </summary>
+        internal static bool ShouldPaceGlyphWork => paceGlyphWork;
+
+        internal static bool IsLayoutBudgetSpent => paceGlyphWork && layoutBudgetSpent;
+
+        internal static void NoteGlyphDrawReady() => glyphDrawReadySeen = true;
+
+        internal static void ChargeLayout(long ticks)
+        {
+            if (!paceGlyphWork || ticks <= 0)
+                return;
+
+            layoutChargedTicks += ticks;
+
+            if (layoutChargedTicks >= glyph_load_budget_ticks)
+                layoutBudgetSpent = true;
+        }
+
         internal static void BeginGlyphLoadFrame()
         {
             GlyphLoadFrameId++;
             rollGlyphLoadWindow();
+            paceGlyphWork = glyphDrawReadySeen;
+            glyphDrawReadySeen = false;
+            layoutChargedTicks = 0;
+            layoutBudgetSpent = false;
         }
 
         internal static bool IsGlyphLoadBudgetSpent

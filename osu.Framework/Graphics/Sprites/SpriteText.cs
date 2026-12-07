@@ -4,6 +4,7 @@
 #nullable disable
 
 using System;
+using System.Diagnostics;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using osu.Framework.Allocation;
@@ -120,6 +121,9 @@ namespace osu.Framework.Graphics.Sprites
             {
                 invalidate(true, true);
             }
+
+            if (glyphDrawReady)
+                FontStore.NoteGlyphDrawReady();
 
             if (!charactersCache.IsValid && store != null && !string.IsNullOrEmpty(displayedText))
                 computeCharacters();
@@ -558,6 +562,14 @@ namespace osu.Framework.Graphics.Sprites
                 return;
             }
 
+            if (FontStore.IsLayoutBudgetSpent)
+            {
+                updatePresentationWait();
+                return;
+            }
+
+            long layoutStart = Stopwatch.GetTimestamp();
+
             glyphTextureArrayRequestedMode = useGlyphTextureArray;
             glyphTextureArrayModeInitialised = true;
 
@@ -612,6 +624,12 @@ namespace osu.Framework.Graphics.Sprites
                 }
             }
 
+            if (!committed)
+            {
+                updatePresentationWait();
+                return;
+            }
+
             if (requiresAutoSizedWidth)
                 base.Width = textBounds.X + Padding.Right;
             if (requiresAutoSizedHeight)
@@ -622,6 +640,7 @@ namespace osu.Framework.Graphics.Sprites
             charactersCache.Validate();
             glyphDrawReady = areGlyphUploadsComplete();
             glyphsBuiltAtGeneration = store.LoadGeneration;
+            FontStore.ChargeLayout(Stopwatch.GetTimestamp() - layoutStart);
             updatePresentationWait();
         }
 
@@ -641,31 +660,35 @@ namespace osu.Framework.Graphics.Sprites
                 return true;
             }
 
-            // A short inline pass keeps Width correct for the caller. The rest of a burst is prepared off the update thread.
-            FontStore.BeginSpriteTextGlyphLoad();
-
-            try
+            // After text is already visible, a large burst is queued. The update thread does not raster it.
+            // The first presentation still inlines within the existing budget.
+            if (!(FontStore.ShouldPaceGlyphWork && missing.Count > 8))
             {
-                for (int i = 0; i < missing.Count; i++)
+                FontStore.BeginSpriteTextGlyphLoad();
+
+                try
                 {
-                    if (FontStore.IsGlyphLoadBudgetSpent || FontStore.SpriteTextGlyphLoadWasDeferred)
-                        break;
+                    for (int i = 0; i < missing.Count; i++)
+                    {
+                        if (FontStore.IsGlyphLoadBudgetSpent || FontStore.SpriteTextGlyphLoadWasDeferred)
+                            break;
 
-                    store.GetForSpriteText(missing[i].fontName, missing[i].codepoint, useGlyphTextureArray);
+                        store.GetForSpriteText(missing[i].fontName, missing[i].codepoint, useGlyphTextureArray);
+                    }
                 }
-            }
-            finally
-            {
-                FontStore.EndSpriteTextGlyphLoad();
-            }
+                finally
+                {
+                    FontStore.EndSpriteTextGlyphLoad();
+                }
 
-            missing.Clear();
-            collectMissingGlyphs(useGlyphTextureArray, fontNames, fontNameCount, missing);
+                missing.Clear();
+                collectMissingGlyphs(useGlyphTextureArray, fontNames, fontNameCount, missing);
 
-            if (missing.Count == 0)
-            {
-                glyphPreparationGroup = 0;
-                return true;
+                if (missing.Count == 0)
+                {
+                    glyphPreparationGroup = 0;
+                    return true;
+                }
             }
 
             long group = FontStore.GlyphLoadFrameId;

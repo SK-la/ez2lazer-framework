@@ -95,10 +95,14 @@ namespace osu.Framework.Graphics.Rendering
 
             if (!bypassBudget && TextureUploadRegionsThisFrame > 0)
             {
+                // After text is already on screen, keep each frame's upload small enough that the GPU
+                // does not spend the next present catching up. The first fill is not paced.
+                int pixelCap = osu.Framework.IO.Stores.FontStore.ShouldPaceGlyphWork ? 4096 : MaxPixelsUploadedPerFrame;
+
                 if (TextureUploadRegionsThisFrame >= MaxUploadsPerFrame)
                     return false;
 
-                if (uploadedPixelsThisFrame + pixels > MaxPixelsUploadedPerFrame)
+                if (uploadedPixelsThisFrame + pixels > pixelCap)
                     return false;
 
                 if (Stopwatch.GetTimestamp() >= textureUploadBudgetEnd)
@@ -1179,7 +1183,7 @@ namespace osu.Framework.Graphics.Rendering
                         continue;
 
                     glyphTextureArraysToUpload.Add(array);
-                    waitForGpu |= array.SampledSinceLastUpload;
+                    waitForGpu |= array.NeedsGpuIdleBeforeUpload;
                 }
             }
 

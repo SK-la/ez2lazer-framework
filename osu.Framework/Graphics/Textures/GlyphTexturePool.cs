@@ -4,6 +4,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using osu.Framework.Configuration;
@@ -684,6 +685,14 @@ namespace osu.Framework.Graphics.Textures
                     StagingReuseBlocked - earlier.StagingReuseBlocked,
                     StagingSlotRecycled - earlier.StagingSlotRecycled);
         }
+    }
+
+    internal static class GlyphUploadPace
+    {
+        private static readonly long slice_ticks = (long)(2d * Stopwatch.Frequency / 1000d);
+
+        public static bool ShouldYield(bool pace, int completedInSlice, long startedAt)
+            => pace && completedInSlice > 0 && Stopwatch.GetTimestamp() - startedAt >= slice_ticks;
     }
 
     // Sub-rectangle of one R8 glyph page, not a FontStore RGBA atlas page.

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using osu.Framework.Development;
 using osu.Framework.Graphics.Rendering;
@@ -72,6 +73,8 @@ namespace osu.Framework.Graphics.OpenGL.Textures
         public ulong LastSampledFrame { get; private set; }
 
         public bool SampledSinceLastUpload { get; private set; }
+
+        public bool NeedsGpuIdleBeforeUpload => SampledSinceLastUpload;
 
         public bool ClosedForNewRegions { get; private set; }
 
@@ -202,6 +205,10 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             GL.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
             GL.PixelStore(PixelStoreParameter.UnpackRowLength, 0);
 
+            bool pace = SampledSinceLastUpload;
+            long paceStart = Stopwatch.GetTimestamp();
+            int paced = 0;
+
             try
             {
                 do
@@ -219,6 +226,10 @@ namespace osu.Framework.Graphics.OpenGL.Textures
                     }
 
                     uploaded = true;
+                    paced++;
+
+                    if (GlyphUploadPace.ShouldYield(pace, paced, paceStart))
+                        break;
                 } while (tryTakeUpload(out upload));
             }
             finally

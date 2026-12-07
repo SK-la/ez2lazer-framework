@@ -198,6 +198,10 @@ namespace osu.Framework.Graphics.Rendering.Deferred
         bool IVeldridRenderer.UseStructuredBuffers
             => VeldridDevice.UseStructuredBuffers;
 
+        ulong IVeldridRenderer.CurrentExecution => Graphics.CurrentExecution;
+
+        ulong IVeldridRenderer.LastCompletedExecution => Graphics.LastCompletedExecution;
+
         GraphicsSurfaceType IVeldridRenderer.SurfaceType
             => VeldridDevice.SurfaceType;
 

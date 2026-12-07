@@ -37,6 +37,16 @@ namespace osu.Framework.Graphics.Veldrid
         GraphicsSurfaceType SurfaceType { get; }
 
         /// <summary>
+        /// The command list currently being recorded.
+        /// </summary>
+        ulong CurrentExecution { get; }
+
+        /// <summary>
+        /// Highest submitted execution whose fence has signaled.
+        /// </summary>
+        ulong LastCompletedExecution { get; }
+
+        /// <summary>
         /// Whether to use shader storage structured buffers if possible.
         /// </summary>
         bool UseStructuredBuffers { get; }

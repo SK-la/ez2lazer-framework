@@ -57,6 +57,10 @@ namespace osu.Framework.Graphics.Veldrid
         public ResourceFactory Factory
             => veldridDevice.Factory;
 
+        ulong IVeldridRenderer.CurrentExecution => graphicsPipeline.CurrentExecution;
+
+        ulong IVeldridRenderer.LastCompletedExecution => graphicsPipeline.LastCompletedExecution;
+
         public GraphicsSurfaceType SurfaceType
             => veldridDevice.SurfaceType;
 

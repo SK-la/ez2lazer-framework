@@ -15,6 +15,12 @@ namespace osu.Framework.Graphics.Rendering
 
         bool SampledSinceLastUpload { get; }
 
+        /// <summary>
+        /// Whether the draw thread must wait for the GPU before writing this page.
+        /// A completed submit is enough; a full device idle is not required once that submit has signaled.
+        /// </summary>
+        bool NeedsGpuIdleBeforeUpload { get; }
+
         bool ClosedForNewRegions { get; }
 
         void MarkSampled(ulong frameIndex);
