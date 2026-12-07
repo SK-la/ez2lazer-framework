@@ -45,22 +45,12 @@ namespace osu.Framework.Graphics.Veldrid
         public bool TryGet(int width, int height, PixelFormat format, out Texture texture)
         {
             List<SlotTexture> slot = slots[currentSlot];
-            ulong completed = pipeline.LastCompletedExecution;
-            int reusable = -1;
+            Span<StagingTextureState> states = stackalloc StagingTextureState[slot.Count];
 
             for (int i = 0; i < slot.Count; i++)
-            {
-                SlotTexture candidate = slot[i];
+                states[i] = new StagingTextureState(slot[i].ExecutionIndex, (int)slot[i].Texture.Width, (int)slot[i].Texture.Height, (int)slot[i].Texture.Format);
 
-                if (candidate.ExecutionIndex > completed)
-                    continue;
-
-                if (candidate.Texture.Width < width || candidate.Texture.Height < height || candidate.Texture.Format != format)
-                    continue;
-
-                reusable = i;
-                break;
-            }
+            int reusable = FindReusableIndex(states, pipeline.LastCompletedExecution, width, height, (int)format);
 
             if (reusable >= 0)
             {
@@ -87,25 +77,24 @@ namespace osu.Framework.Graphics.Veldrid
         {
             for (int i = 0; i < textures.Length; i++)
             {
-                StagingTextureState candidate = textures[i];
-
-                if (candidate.ExecutionIndex > completed)
-                    continue;
-
-                if (candidate.Width < width || candidate.Height < height || candidate.Format != format)
-                    continue;
-
-                return i;
+                if (IsReusable(textures[i], completed, width, height, format))
+                    return i;
             }
 
             return -1;
         }
 
+        internal static bool IsReusable(StagingTextureState candidate, ulong completed, int width, int height, int format)
+            => candidate.ExecutionIndex <= completed
+               && candidate.Width >= width
+               && candidate.Height >= height
+               && candidate.Format == format;
+
         private static void trimCompleted(List<SlotTexture> slot, ulong completed)
         {
-            for (int i = slot.Count - 1; i >= retained_textures; i--)
+            for (int i = slot.Count - 1; i >= 0; i--)
             {
-                if (slot[i].ExecutionIndex > completed)
+                if (!ShouldTrimAt(i, slot[i].ExecutionIndex, completed))
                     continue;
 
                 slot[i].Texture.Dispose();
@@ -113,13 +102,16 @@ namespace osu.Framework.Graphics.Veldrid
             }
         }
 
+        internal static bool ShouldTrimAt(int index, ulong executionIndex, ulong completed)
+            => index >= retained_textures && executionIndex <= completed;
+
         internal static int TrimCompletedCount(ReadOnlySpan<ulong> executionIndexes, ulong completed)
         {
             int count = executionIndexes.Length;
 
-            for (int i = count - 1; i >= retained_textures; i--)
+            for (int i = count - 1; i >= 0; i--)
             {
-                if (executionIndexes[i] > completed)
+                if (!ShouldTrimAt(i, executionIndexes[i], completed))
                     continue;
 
                 count--;
