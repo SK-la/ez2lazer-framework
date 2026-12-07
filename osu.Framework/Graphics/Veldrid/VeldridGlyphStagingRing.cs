@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Generic;
 using osu.Framework.Graphics.Veldrid.Pipelines;
-using osu.Framework.Platform;
 using Veldrid;
 
 namespace osu.Framework.Graphics.Veldrid

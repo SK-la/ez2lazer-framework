@@ -44,9 +44,7 @@ namespace osu.Framework.Graphics.Veldrid.Pipelines
         /// <summary>
         /// The current execution index.
         /// </summary>
-        private ulong executionIndex;
-
-        public ulong CurrentExecution => executionIndex;
+        public ulong CurrentExecution { get; private set; }
 
         /// <summary>
         /// Highest execution whose submit fence has signaled. On D3D11 that fence can signal when the
@@ -78,10 +76,10 @@ namespace osu.Framework.Graphics.Veldrid.Pipelines
         public virtual void Begin()
         {
             updatePendingExecutions();
-            executionIndex++;
+            CurrentExecution++;
 
             Commands.Begin();
-            ExecutionStarted?.Invoke(executionIndex);
+            ExecutionStarted?.Invoke(CurrentExecution);
         }
 
         /// <summary>
@@ -91,7 +89,7 @@ namespace osu.Framework.Graphics.Veldrid.Pipelines
         {
             if (!fencePool.TryDequeue(out Fence? fence))
                 fence = Factory.CreateFence(false);
-            pendingExecutions.Add(new ExecutionCompletionFence(fence, executionIndex));
+            pendingExecutions.Add(new ExecutionCompletionFence(fence, CurrentExecution));
 
             Commands.End();
             VeldridDevice.Device.SubmitCommands(Commands, fence);
