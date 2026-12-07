@@ -562,7 +562,9 @@ namespace osu.Framework.Graphics.Sprites
                 return;
             }
 
-            if (!forSize && FontStore.IsLayoutBudgetSpent)
+            bool shortSizeRead = forSize && displayedText != null && displayedText.Length <= 8;
+
+            if (!shortSizeRead && FontStore.IsLayoutBudgetSpent)
             {
                 updatePresentationWait();
                 return;
@@ -661,8 +663,10 @@ namespace osu.Framework.Graphics.Sprites
             }
 
             // After text is already visible, a large burst is queued. The update thread does not raster it.
-            // The first presentation still inlines within the existing budget.
-            if (force || !(FontStore.ShouldPaceGlyphWork && missing.Count > 8))
+            // A size read still inlines a short string. Anything longer stops at the frame budget.
+            bool finishShortSizeRead = force && missing.Count <= 8;
+
+            if (finishShortSizeRead || !(FontStore.ShouldPaceGlyphWork && missing.Count > 8))
             {
                 FontStore.BeginSpriteTextGlyphLoad();
 
@@ -670,7 +674,7 @@ namespace osu.Framework.Graphics.Sprites
                 {
                     for (int i = 0; i < missing.Count; i++)
                     {
-                        if (!force && (FontStore.IsGlyphLoadBudgetSpent || FontStore.SpriteTextGlyphLoadWasDeferred))
+                        if (!finishShortSizeRead && (FontStore.IsGlyphLoadBudgetSpent || FontStore.SpriteTextGlyphLoadWasDeferred))
                             break;
 
                         store.GetForSpriteText(missing[i].fontName, missing[i].codepoint, useGlyphTextureArray);
