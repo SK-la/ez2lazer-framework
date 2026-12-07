@@ -103,6 +103,7 @@ namespace osu.Framework.IO.Stores
             if (glyphLoadChargedTicks >= glyph_load_budget_ticks)
             {
                 SpriteTextGlyphLoadWasDeferred = true;
+                GlyphUploadDiagnostics.DeferredGlyphLoads++;
                 return false;
             }
 
