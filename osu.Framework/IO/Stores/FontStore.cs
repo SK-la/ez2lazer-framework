@@ -799,7 +799,6 @@ namespace osu.Framework.IO.Stores
         private ITexturedCharacterGlyph get(string fontName, int codepoint, bool useGlyphTextureArray, out object source, out int sourcePriority)
         {
             retry:
-
             if (SpriteTextGlyphLoadWasDeferred)
             {
                 source = null;

@@ -32,16 +32,16 @@ namespace osu.Framework.Tests.Graphics
         [Test]
         public void ExplicitR8ModeThrowsWhenRendererDoesNotSupportGlyphArrays()
         {
-            var fontStore = new FontStore(new DummyRenderer(), useAtlas: false);
+            using var fontStore = new FontStore(new DummyRenderer(), useAtlas: false);
             fontStore.SetGlyphRenderingMode(new Bindable<GlyphRenderingMode>(GlyphRenderingMode.R8Glyph));
 
             try
             {
-                Assert.Throws<NotSupportedException>(() => _ = fontStore.UsesGlyphTextureArray);
+                _ = fontStore.UsesGlyphTextureArray;
+                Assert.Fail("Expected NotSupportedException.");
             }
-            finally
+            catch (NotSupportedException)
             {
-                fontStore.Dispose();
             }
         }
     }
