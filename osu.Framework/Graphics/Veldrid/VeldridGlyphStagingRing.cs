@@ -5,7 +5,6 @@ using System;
 using System.Collections.Generic;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Graphics.Veldrid.Pipelines;
-using osu.Framework.Platform;
 using Veldrid;
 using Texture = Veldrid.Texture;
 
@@ -18,8 +17,8 @@ namespace osu.Framework.Graphics.Veldrid
     /// </summary>
     internal sealed class VeldridGlyphStagingRing : IDisposable
     {
-        internal const int retained_textures = 8;
-        internal const int max_textures = 32;
+        internal const int RETAINED_TEXTURES = 8;
+        internal const int MAX_TEXTURES = 32;
         private const int default_frames_in_flight = 3;
 
         private readonly GraphicsPipeline pipeline;
@@ -61,7 +60,7 @@ namespace osu.Framework.Graphics.Veldrid
                 return true;
             }
 
-            if (slot.Count >= max_textures)
+            if (slot.Count >= MAX_TEXTURES)
             {
                 GlyphUploadDiagnostics.StagingReuseBlocked++;
                 texture = null!;
@@ -103,7 +102,7 @@ namespace osu.Framework.Graphics.Veldrid
         }
 
         internal static bool ShouldTrimAt(int index, ulong executionIndex, ulong completed)
-            => index >= retained_textures && executionIndex <= completed;
+            => index >= RETAINED_TEXTURES && executionIndex <= completed;
 
         internal static int TrimCompletedCount(ReadOnlySpan<ulong> executionIndexes, ulong completed)
         {
