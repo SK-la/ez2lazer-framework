@@ -339,13 +339,14 @@ namespace osu.Framework.Benchmarks
             private readonly int[] flushSamples = new int[sample_frames];
             private int measuredFrames;
             private int framesToMeasure;
-            private long peakTextureBytes;
             public Action? FrameDrawn;
 
             public BenchmarkHost(string path)
                 : base("cjk-sprite-text", 960, 720, path)
             {
             }
+
+            public long PeakTrackedTextureBytes { get; private set; }
 
             public void StartSample(int frames)
             {
@@ -359,7 +360,7 @@ namespace osu.Framework.Benchmarks
                 Array.Clear(FrameStatistics.COUNTERS);
                 base.DrawFrame();
                 FrameDrawn?.Invoke();
-                peakTextureBytes = Math.Max(peakTextureBytes, rgbaBytes.Value + arrayBytes.Value);
+                PeakTrackedTextureBytes = Math.Max(PeakTrackedTextureBytes, rgbaBytes.Value + arrayBytes.Value);
 
                 if (measuredFrames < framesToMeasure)
                     flushSamples[measuredFrames++] = bindFlushes.Value;
@@ -405,7 +406,7 @@ namespace osu.Framework.Benchmarks
                 Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
                     "Texture-bind flushes/frame {0:F2}; peak tracked texture payload {1:N0} bytes; R8 glyphs {2}; R8 fallbacks {3}.",
                     flushSamples.Take(recording.Frames).Average(),
-                    peakTextureBytes,
+                    PeakTrackedTextureBytes,
                     r8Glyphs,
                     r8Fallbacks));
 
@@ -580,17 +581,17 @@ namespace osu.Framework.Benchmarks
                     }
 
                     string readyText = readyFrame < 0
-                        ? $"laid out {ready}/{titles.Length} within {recording.Frames} frames"
-                        : $"all rows laid out at recorded frame {readyFrame} ({readyElapsedMilliseconds:F1} ms wall time)";
+                        ? $"visible rows={ready}/{titles.Length} within {recording.Frames} frames"
+                        : $"all rows visible after GPU completion at recorded frame {readyFrame} ({readyElapsedMilliseconds:F1} ms wall time)";
 
                     double[] sortedRowReadyTimes = rowReadyTimestamps.Where(timestamp => timestamp != 0)
-                                                                      .Select(timestamp => Stopwatch.GetElapsedTime(burstStartedAt, timestamp).TotalMilliseconds)
-                                                                      .Order()
-                                                                      .ToArray();
+                                                                     .Select(timestamp => Stopwatch.GetElapsedTime(burstStartedAt, timestamp).TotalMilliseconds)
+                                                                     .Order()
+                                                                     .ToArray();
                     string rowReadyText = sortedRowReadyTimes.Length == rowBurst
                         ? FormattableString.Invariant(
-                            $"first row={sortedRowReadyTimes[0]:F1} ms, row-ready p95={percentile(sortedRowReadyTimes, 0.95):F1} ms, all rows={readyElapsedMilliseconds:F1} ms ({readyFrame + 1} frames)")
-                        : $"rows ready={sortedRowReadyTimes.Length}/{rowBurst}";
+                            $"first row visible={sortedRowReadyTimes[0]:F1} ms, per-row visible p95={percentile(sortedRowReadyTimes, 0.95):F1} ms, all rows visible={readyElapsedMilliseconds:F1} ms ({readyFrame + 1} frames)")
+                        : $"visible rows={sortedRowReadyTimes.Length}/{rowBurst}";
 
                     Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
                         "Active load ({0} frames) update p95/max {1:F3}/{2:F3} ms (peak frame {3}); draw p95/max {4:F3}/{5:F3} ms; GPU p95/max {6:F3}/{7:F3} ms; frame p95/max {8:F3}/{9:F3} ms; {10}; {11}.",
@@ -606,7 +607,7 @@ namespace osu.Framework.Benchmarks
                         frameTimes.Max(),
                         readyText,
                         rowReadyText));
-                    Console.WriteLine($"R8 glyphs={Fonts.GlyphTextureArrayGlyphCount}; fallbacks={Fonts.GlyphTextureArrayFallbackCount}.");
+                    Console.WriteLine($"R8 pages={Fonts.GlyphTextureArrayPageCount}; glyphs={Fonts.GlyphTextureArrayGlyphCount}; fallbacks={Fonts.GlyphTextureArrayFallbackCount}; peak tracked texture payload={host.PeakTrackedTextureBytes:N0} B.");
                     Console.WriteLine(FormattableString.Invariant(
                         $"First updates: {string.Join(", ", updateTimes.Take(12).Select(time => time.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)))}"));
                     Console.WriteLine(FormattableString.Invariant(
@@ -744,8 +745,8 @@ namespace osu.Framework.Benchmarks
                     if (preloadedCodepoints.Count >= 32)
                     {
                         string spreadTitle = new string(Enumerable.Range(0, 32)
-                            .Select(i => (char)preloadedCodepoints[i * (preloadedCodepoints.Count - 1) / 31])
-                            .ToArray());
+                                                                  .Select(i => (char)preloadedCodepoints[i * (preloadedCodepoints.Count - 1) / 31])
+                                                                  .ToArray());
                         workloadTitles = titles.Append(spreadTitle).ToArray();
                     }
 

@@ -63,9 +63,6 @@ namespace osu.Framework.IO.Stores
         private static int spriteTextGlyphLoadDepth;
 
         [ThreadStatic]
-        private static bool spriteTextGlyphLoadDeferred;
-
-        [ThreadStatic]
         private static long spriteTextGlyphWorkStart;
 
         internal static long GlyphLoadFrameId { get; private set; }
@@ -79,7 +76,8 @@ namespace osu.Framework.IO.Stores
         internal static bool IsGlyphLoadBudgetSpent
             => ThreadSafety.IsUpdateThread && glyphLoadChargedTicks >= glyph_load_budget_ticks;
 
-        internal static bool SpriteTextGlyphLoadWasDeferred => spriteTextGlyphLoadDeferred;
+        [field: ThreadStatic]
+        internal static bool SpriteTextGlyphLoadWasDeferred { get; private set; }
 
         internal static void BeginSpriteTextGlyphLoad() => spriteTextGlyphLoadDepth++;
 
@@ -87,10 +85,10 @@ namespace osu.Framework.IO.Stores
         {
             chargeOutstandingGlyphLoad();
 
-            bool deferred = spriteTextGlyphLoadDeferred;
+            bool deferred = SpriteTextGlyphLoadWasDeferred;
 
             if (--spriteTextGlyphLoadDepth == 0)
-                spriteTextGlyphLoadDeferred = false;
+                SpriteTextGlyphLoadWasDeferred = false;
 
             return deferred;
         }
@@ -104,7 +102,7 @@ namespace osu.Framework.IO.Stores
 
             if (glyphLoadChargedTicks >= glyph_load_budget_ticks)
             {
-                spriteTextGlyphLoadDeferred = true;
+                SpriteTextGlyphLoadWasDeferred = true;
                 return false;
             }
 
@@ -137,6 +135,7 @@ namespace osu.Framework.IO.Stores
         private volatile GlyphTexturePool glyphTexturePool;
 
         private int glyphTexturePoolReleased;
+        private int glyphTextureArrayUnavailable;
 
         private bool glyphTextureArrayForcedForVisualTest;
 
@@ -193,14 +192,18 @@ namespace osu.Framework.IO.Stores
                 if (currentGlyphRenderingMode == GlyphRenderingMode.RGBAGlyph)
                     return false;
 
-                return GlyphTextureArrayPolicy.ShouldUseSharedPool(Renderer, currentGlyphRenderingMode)
-                       && ensureGlyphTexturePool() != null;
+                if (currentGlyphRenderingMode == GlyphRenderingMode.Automatic && Volatile.Read(ref glyphTextureArrayUnavailable) != 0)
+                    return false;
+
+                return ensureGlyphTexturePool() != null;
             }
         }
 
         internal int GlyphTextureArrayFallbackCount => glyphTexturePool?.FallbackCount ?? 0;
 
         internal int GlyphTextureArrayGlyphCount => glyphTexturePool?.GlyphCount ?? 0;
+
+        internal int GlyphTextureArrayPageCount => glyphTexturePool?.PageCount ?? 0;
 
         internal IRenderer Renderer { get; }
 
@@ -232,18 +235,37 @@ namespace osu.Framework.IO.Stores
 
         private GlyphTexturePool ensureGlyphTexturePool()
         {
-            if (glyphTexturePool != null
-                || Volatile.Read(ref glyphTexturePoolReleased) != 0
-                || !GlyphTextureArrayPolicy.ShouldUseSharedPool(Renderer, currentGlyphRenderingMode))
+            if (!glyphTextureArrayForcedForVisualTest
+                && currentGlyphRenderingMode == GlyphRenderingMode.Automatic
+                && Volatile.Read(ref glyphTextureArrayUnavailable) != 0)
+                return null;
+
+            if (glyphTexturePool != null)
                 return glyphTexturePool;
+
+            if (Volatile.Read(ref glyphTexturePoolReleased) != 0)
+                return glyphTextureArrayUnavailableForMode();
+
+            GlyphRenderingMode poolMode = glyphTextureArrayForcedForVisualTest ? GlyphRenderingMode.R8Glyph : currentGlyphRenderingMode;
+
+            if (!GlyphTextureArrayPolicy.ShouldUseSharedPool(Renderer, poolMode))
+                return glyphTextureArrayUnavailableForMode();
 
             lock (arrayGlyphCacheLock)
             {
                 if (glyphTexturePool == null && glyphTexturePoolReleased == 0)
-                    glyphTexturePool = GlyphTexturePool.Create(Renderer, currentGlyphRenderingMode);
+                    glyphTexturePool = GlyphTexturePool.Create(Renderer, poolMode);
 
-                return glyphTexturePool;
+                return glyphTexturePool ?? glyphTextureArrayUnavailableForMode();
             }
+        }
+
+        private GlyphTexturePool glyphTextureArrayUnavailableForMode()
+        {
+            if (currentGlyphRenderingMode == GlyphRenderingMode.R8Glyph && !glyphTextureArrayForcedForVisualTest)
+                throw new NotSupportedException($"R8 glyph rendering is unavailable for {Renderer.GetType().Name}.");
+
+            return null;
         }
 
         public override void AddTextureSource(IResourceStore<TextureUpload> store)
@@ -724,6 +746,8 @@ namespace osu.Framework.IO.Stores
         {
             if (useGlyphTextureArray)
             {
+                var entry = new CachedGlyph(glyph, source, sourceOwner, sourcePriority, lookupPriority);
+
                 lock (arrayGlyphCacheLock)
                 {
                     if (Volatile.Read(ref loadGeneration) != generation)
@@ -732,9 +756,25 @@ namespace osu.Framework.IO.Stores
                         return false;
                     }
 
-                    cachedGlyph = (arrayGlyphCache[key] = new CachedGlyph(glyph, source, sourceOwner, sourcePriority, lookupPriority)).Glyph;
-                    return true;
+                    cachedGlyph = (arrayGlyphCache[key] = entry).Glyph;
                 }
+
+                if (glyph.Texture is GlyphAtlasRegion)
+                    return true;
+
+                // SpriteText rebuilds mixed R8/RGBA lines through the legacy lookup cache.
+                lock (glyphCacheLock)
+                {
+                    if (Volatile.Read(ref loadGeneration) != generation)
+                    {
+                        cachedGlyph = null;
+                        return false;
+                    }
+
+                    namespacedGlyphCache[key] = entry;
+                }
+
+                return true;
             }
 
             lock (glyphCacheLock)
@@ -753,7 +793,8 @@ namespace osu.Framework.IO.Stores
         private ITexturedCharacterGlyph get(string fontName, int codepoint, bool useGlyphTextureArray, out object source, out int sourcePriority)
         {
             retry:
-            if (spriteTextGlyphLoadDeferred)
+
+            if (SpriteTextGlyphLoadWasDeferred)
             {
                 source = null;
                 sourcePriority = -1;
@@ -769,7 +810,8 @@ namespace osu.Framework.IO.Stores
             if (cache.TryGetValue(key, out var existing))
             {
                 // A miss recorded before the face finished loading is not a real miss.
-                if (existing.Glyph != null || !anyFontLoadPending)
+                if (!isLegacyGlyphInExplicitR8Mode(existing, useGlyphTextureArray)
+                    && (existing.Glyph != null || !anyFontLoadPending))
                 {
                     source = existing.Source;
                     sourcePriority = existing.LookupPriority;
@@ -809,7 +851,16 @@ namespace osu.Framework.IO.Stores
                     if (glyphMetrics == null)
                         continue;
 
-                    if (useGlyphTextureArray && !glyphMetrics.HasColour && store is IResourceStore<TextureUpload> textureUploadStore)
+                    var textureUploadStore = store as IResourceStore<TextureUpload>;
+                    var coverageStore = store as IGlyphCoverageSource;
+
+                    if (useGlyphTextureArray && (glyphMetrics.HasColour || textureUploadStore == null && coverageStore == null))
+                    {
+                        handleGlyphTextureArrayFallback(codepoint, glyphMetrics.HasColour ? "colour glyph" : "store has no R8 glyph source");
+                        goto legacy;
+                    }
+
+                    if (useGlyphTextureArray && !glyphMetrics.HasColour)
                     {
                         lock (arrayGlyphCacheLock)
                         {
@@ -818,18 +869,40 @@ namespace osu.Framework.IO.Stores
 
                             if (arrayGlyphCache.TryGetValue(key, out existing))
                             {
-                                source = existing.Source;
-                                sourcePriority = existing.LookupPriority;
-                                return existing.Glyph;
+                                if (!isLegacyGlyphInExplicitR8Mode(existing, useGlyphTextureArray))
+                                {
+                                    source = existing.Source;
+                                    sourcePriority = existing.LookupPriority;
+                                    return existing.Glyph;
+                                }
+
+                                arrayGlyphCache.TryRemove(key, out _);
                             }
 
-                            GlyphCoverageUpload coverage = (store as IGlyphCoverageSource)?.GetCoverage(codepoint);
+                            if (!glyphTexturePool!.TryPreparePageForGlyph())
+                            {
+                                handleGlyphTextureArrayFallback(codepoint, "glyph page unavailable");
+                                goto legacy;
+                            }
+
+                            GlyphCoverageUpload coverage;
+
+                            try
+                            {
+                                coverage = coverageStore?.GetCoverage(codepoint);
+                            }
+                            catch (Exception exception) when (canFallbackFromGlyphTextureArray && exception is not OutOfMemoryException and not AccessViolationException)
+                            {
+                                markGlyphTextureArrayUnavailable(exception, codepoint);
+                                glyphTexturePool.RecordFallback();
+                                goto legacy;
+                            }
 
                             if (coverage != null)
                             {
                                 using (coverage)
                                 {
-                                    if (glyphTexturePool!.TryAdd(coverage, out var directGlyph))
+                                    if (tryAddGlyphTextureArray(coverage, codepoint, out var directGlyph))
                                     {
                                         var coverageGlyph = new TexturedCharacterGlyph(glyphMetrics, directGlyph!, 1 / ScaleAdjust);
 
@@ -843,20 +916,33 @@ namespace osu.Framework.IO.Stores
                                     }
                                 }
 
+                                handleGlyphTextureArrayFallback(codepoint, "coverage could not fit in a glyph page", fallbackAlreadyRecorded: true);
+                                goto legacy;
+                            }
+
+                            if (textureUploadStore == null)
+                            {
+                                handleGlyphTextureArrayFallback(codepoint, "store did not provide glyph coverage");
                                 goto legacy;
                             }
 
                             object uploadResult = textureUploadStore.Get(textureName);
 
                             if (uploadResult is not TextureUpload upload)
+                            {
+                                handleGlyphTextureArrayFallback(codepoint, "store did not provide a glyph texture");
                                 continue;
+                            }
 
                             using (upload)
                             {
                                 if (!isMonochrome(upload.Data))
+                                {
+                                    handleGlyphTextureArrayFallback(codepoint, "glyph texture contains colour");
                                     goto legacy;
+                                }
 
-                                if (glyphTexturePool!.TryAdd(upload, out var arrayGlyph))
+                                if (tryAddGlyphTextureArray(upload, codepoint, out var arrayGlyph))
                                 {
                                     var uploadGlyph = new TexturedCharacterGlyph(glyphMetrics, arrayGlyph!, 1 / ScaleAdjust);
 
@@ -869,6 +955,8 @@ namespace osu.Framework.IO.Stores
                                     return uploadGlyph;
                                 }
                             }
+
+                            handleGlyphTextureArrayFallback(codepoint, "texture could not fit in a glyph page", fallbackAlreadyRecorded: true);
 
                             if (Volatile.Read(ref loadGeneration) != lookupGenerationAtLookup)
                                 goto retry;
@@ -931,7 +1019,7 @@ namespace osu.Framework.IO.Stores
                     nestedSourcePriority = lookupPriority;
                 }
 
-                if (spriteTextGlyphLoadDeferred)
+                if (SpriteTextGlyphLoadWasDeferred)
                 {
                     source = null;
                     sourcePriority = -1;
@@ -1088,6 +1176,60 @@ namespace osu.Framework.IO.Stores
                     glyphTexturePool?.Dispose();
                 }
             }
+        }
+
+        private bool isLegacyGlyphInExplicitR8Mode(CachedGlyph cached, bool useGlyphTextureArray)
+            => useGlyphTextureArray
+               && !canFallbackFromGlyphTextureArray
+               && cached.Glyph != null
+               && cached.Glyph.Texture is not GlyphAtlasRegion;
+
+        private bool canFallbackFromGlyphTextureArray
+            => currentGlyphRenderingMode != GlyphRenderingMode.R8Glyph || glyphTextureArrayForcedForVisualTest;
+
+        private void handleGlyphTextureArrayFallback(int codepoint, string reason, bool fallbackAlreadyRecorded = false)
+        {
+            if (!canFallbackFromGlyphTextureArray)
+                throw new InvalidOperationException($"R8 glyph rendering could not render U+{codepoint:X}: {reason}.");
+
+            if (!fallbackAlreadyRecorded)
+                glyphTexturePool?.RecordFallback();
+        }
+
+        private bool tryAddGlyphTextureArray(GlyphCoverageUpload upload, int codepoint, out GlyphAtlasRegion glyph)
+        {
+            try
+            {
+                return glyphTexturePool!.TryAdd(upload, out glyph);
+            }
+            catch (Exception exception) when (canFallbackFromGlyphTextureArray && exception is not OutOfMemoryException and not AccessViolationException)
+            {
+                glyph = null;
+                glyphTexturePool?.RecordFallback();
+                markGlyphTextureArrayUnavailable(exception, codepoint);
+                return false;
+            }
+        }
+
+        private bool tryAddGlyphTextureArray(TextureUpload upload, int codepoint, out GlyphAtlasRegion glyph)
+        {
+            try
+            {
+                return glyphTexturePool!.TryAdd(upload, out glyph);
+            }
+            catch (Exception exception) when (canFallbackFromGlyphTextureArray && exception is not OutOfMemoryException and not AccessViolationException)
+            {
+                glyph = null;
+                glyphTexturePool?.RecordFallback();
+                markGlyphTextureArrayUnavailable(exception, codepoint);
+                return false;
+            }
+        }
+
+        private void markGlyphTextureArrayUnavailable(Exception exception, int codepoint)
+        {
+            if (Interlocked.Exchange(ref glyphTextureArrayUnavailable, 1) == 0)
+                Logger.Log($"R8 glyph texture array failed for U+{codepoint:X}; using legacy glyph textures for this font store: {exception.Message}", LoggingTarget.Performance);
         }
 
         private static bool isMonochrome(ReadOnlySpan<Rgba32> pixels)

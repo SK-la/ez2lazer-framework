@@ -43,7 +43,7 @@ namespace osu.Framework.Tests.Graphics
                     return;
                 }
 
-                pool = GlyphTexturePool.CreateForTesting(renderer, 128, 2);
+                pool = GlyphTexturePool.CreateForTesting(renderer, 128);
                 upload = new TextureUpload(new RgbaImage(8, 8, new Rgba32(255, 255, 255, 200)));
 
                 Assert.That(pool.TryAdd(upload, out GlyphAtlasRegion? glyph), Is.True);

@@ -3,7 +3,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using osu.Framework.Bindables;
 using osu.Framework.Configuration;
@@ -548,6 +552,219 @@ namespace osu.Framework.Tests.Graphics
             }
         }
 
+        [Test]
+        public void TestUploadedGlyphPageIsNotWritableUntilItsGlyphsAreReleased()
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+
+            var renderer = new VeldridRenderer();
+            GlyphTexturePool? glyphPool = null;
+            TextureUpload? upload = null;
+
+            try
+            {
+                if (!tryInitialiseRenderer(renderer))
+                    return;
+
+                glyphPool = GlyphTexturePool.CreateForTesting(renderer, 128, 1);
+                upload = new TextureUpload(new RgbaImage(glyph_size / 2, glyph_size / 2, new Rgba32(255, 255, 255)));
+
+                Assert.That(glyphPool.TryPreparePageForGlyph(), Is.True);
+                GlyphAtlasRegion? glyph = null;
+                Assert.That(glyphPool.TryAdd(upload, out glyph), Is.True);
+
+                renderer.BeginFrame(new Vector2(target_size));
+                renderer.FinishFrame();
+
+                Assert.That(glyphPool.TryPreparePageForGlyph(), Is.False);
+                Assert.That(glyphPool.TryAdd(upload, out _), Is.False);
+                Assert.That(glyphPool.FallbackCount, Is.EqualTo(1));
+                GC.KeepAlive(glyph);
+            }
+            finally
+            {
+                upload?.Dispose();
+                glyphPool?.Dispose();
+
+                if (renderer.IsInitialised)
+                    renderer.DisposeOffline();
+
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
+        }
+
+        [Test]
+        public void TestStreamingR8AllocatesPagesWithoutLegacyFallback()
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+
+            var renderer = new VeldridRenderer();
+            FontStore? fontStore = null;
+            var glyphStore = new CountingCoverageGlyphStore();
+            var r8Glyphs = new List<ITexturedCharacterGlyph>();
+            var pages = new HashSet<Texture>();
+            const int glyph_count = 24;
+
+            try
+            {
+                if (!tryInitialiseRenderer(renderer))
+                    return;
+
+                fontStore = new FontStore(renderer, useAtlas: true);
+                fontStore.SetGlyphRenderingMode(new Bindable<GlyphRenderingMode>(GlyphRenderingMode.R8Glyph));
+                fontStore.AddTextureSource(glyphStore);
+                int coverageRequestsBeforeGlyphBurst = glyphStore.CoverageRequests;
+
+                for (int i = 0; i < glyph_count; i++)
+                {
+                    ITexturedCharacterGlyph? glyph = fontStore.GetForSpriteText(glyphStore.FontName, 0x4e00 + i, useGlyphTextureArray: true);
+                    Assert.That(glyph?.Texture, Is.TypeOf<GlyphAtlasRegion>());
+                    r8Glyphs.Add(glyph!);
+                    pages.Add(((GlyphAtlasRegion)glyph!.Texture).ArrayTexture);
+
+                    renderer.BeginFrame(new Vector2(target_size));
+                    renderer.FinishFrame();
+                }
+
+                Assert.That(pages, Has.Count.EqualTo(glyph_count));
+                Assert.That(fontStore.GlyphTextureArrayPageCount, Is.EqualTo(glyph_count));
+                Assert.That(fontStore.GlyphTextureArrayFallbackCount, Is.Zero);
+                Assert.That(glyphStore.CoverageRequests - coverageRequestsBeforeGlyphBurst, Is.GreaterThanOrEqualTo(glyph_count));
+                Assert.That(glyphStore.TextureUploadRequests, Is.Zero);
+                GC.KeepAlive(r8Glyphs);
+            }
+            finally
+            {
+                fontStore?.Dispose();
+                glyphStore.Dispose();
+
+                if (renderer.IsInitialised)
+                    renderer.DisposeOffline();
+
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
+        }
+
+        [Test]
+        public void TestAutomaticModeFallsBackForGlyphTooLargeForR8Page()
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+
+            var renderer = new VeldridRenderer();
+            FontStore? fontStore = null;
+            var glyphStore = new CountingCoverageGlyphStore(GlyphTexturePool.DEFAULT_PAGE_SIZE);
+
+            try
+            {
+                if (!tryInitialiseRenderer(renderer))
+                    return;
+
+                fontStore = new FontStore(renderer, useAtlas: true);
+                fontStore.AddTextureSource(glyphStore);
+
+                ITexturedCharacterGlyph? glyph = fontStore.GetForSpriteText(glyphStore.FontName, 0x4e00, useGlyphTextureArray: true);
+
+                Assert.That(glyph, Is.Not.Null);
+                Assert.That(glyph!.Texture, Is.Not.TypeOf<GlyphAtlasRegion>());
+                Assert.That(glyphStore.CoverageRequests, Is.EqualTo(1));
+                Assert.That(glyphStore.TextureUploadRequests, Is.EqualTo(1));
+                Assert.That(fontStore.GlyphTextureArrayFallbackCount, Is.EqualTo(1));
+            }
+            finally
+            {
+                fontStore?.Dispose();
+                glyphStore.Dispose();
+
+                if (renderer.IsInitialised)
+                    renderer.DisposeOffline();
+
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
+        }
+
+        [Test]
+        public void TestExplicitR8ModeDoesNotFallBackForGlyphTooLargeForR8Page()
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+
+            var renderer = new VeldridRenderer();
+            FontStore? fontStore = null;
+            var glyphStore = new CountingCoverageGlyphStore(GlyphTexturePool.DEFAULT_PAGE_SIZE);
+
+            try
+            {
+                if (!tryInitialiseRenderer(renderer))
+                    return;
+
+                fontStore = new FontStore(renderer, useAtlas: true);
+                fontStore.SetGlyphRenderingMode(new Bindable<GlyphRenderingMode>(GlyphRenderingMode.R8Glyph));
+                fontStore.AddTextureSource(glyphStore);
+
+                Assert.Throws<InvalidOperationException>(() =>
+                    fontStore.GetForSpriteText(glyphStore.FontName, 0x4e00, useGlyphTextureArray: true));
+
+                Assert.That(glyphStore.CoverageRequests, Is.EqualTo(1));
+                Assert.That(glyphStore.TextureUploadRequests, Is.Zero);
+                Assert.That(fontStore.GlyphTextureArrayFallbackCount, Is.EqualTo(1));
+            }
+            finally
+            {
+                fontStore?.Dispose();
+                glyphStore.Dispose();
+
+                if (renderer.IsInitialised)
+                    renderer.DisposeOffline();
+
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
+        }
+
+        [Test]
+        public void TestSwitchingToExplicitR8RejectsCachedLegacyGlyph()
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+
+            var renderer = new VeldridRenderer();
+            FontStore? fontStore = null;
+            var glyphStore = new CountingCoverageGlyphStore(GlyphTexturePool.DEFAULT_PAGE_SIZE);
+
+            try
+            {
+                if (!tryInitialiseRenderer(renderer))
+                    return;
+
+                fontStore = new FontStore(renderer, useAtlas: true);
+                var mode = new Bindable<GlyphRenderingMode>(GlyphRenderingMode.Automatic);
+                fontStore.SetGlyphRenderingMode(mode);
+                fontStore.AddTextureSource(glyphStore);
+
+                ITexturedCharacterGlyph? automaticGlyph = fontStore.GetForSpriteText(glyphStore.FontName, 0x4e00, useGlyphTextureArray: true);
+                Assert.That(automaticGlyph?.Texture, Is.Not.TypeOf<GlyphAtlasRegion>());
+                Assert.That(glyphStore.TextureUploadRequests, Is.EqualTo(1));
+
+                mode.Value = GlyphRenderingMode.R8Glyph;
+
+                Assert.Throws<InvalidOperationException>(() =>
+                    fontStore.GetForSpriteText(glyphStore.FontName, 0x4e00, useGlyphTextureArray: true));
+                Assert.That(glyphStore.TextureUploadRequests, Is.EqualTo(1));
+            }
+            finally
+            {
+                fontStore?.Dispose();
+                glyphStore.Dispose();
+
+                if (renderer.IsInitialised)
+                    renderer.DisposeOffline();
+
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static GlyphRegionReference addGlyphReference(GlyphTexturePool glyphPool, TextureUpload upload)
         {
@@ -609,6 +826,71 @@ namespace osu.Framework.Tests.Graphics
                 }
 
                 return new TextureUpload(tintedImage);
+            }
+        }
+
+        private sealed class CountingCoverageGlyphStore : IGlyphStore, IResourceStore<TextureUpload>, IGlyphCoverageSource
+        {
+            private readonly int coverageWidth;
+
+            public CountingCoverageGlyphStore(int coverageWidth = 1)
+            {
+                this.coverageWidth = coverageWidth;
+            }
+
+            public string FontName => "Streaming";
+            public float? Baseline => 0;
+            public int CoverageRequests { get; private set; }
+            public int MetricRequests { get; private set; }
+            public int TextureUploadRequests { get; private set; }
+
+            public Task LoadFontAsync() => Task.CompletedTask;
+
+            public bool HasGlyph(char c) => HasGlyph((int)c);
+
+            public bool HasGlyph(int codepoint) => codepoint is >= 0x4e00 and < 0x4e20;
+
+            public CharacterGlyph? Get(char character) => Get((int)character);
+
+            public CharacterGlyph? Get(int codepoint)
+            {
+                if (!HasGlyph(codepoint))
+                    return null;
+
+                MetricRequests++;
+                return new CharacterGlyph(codepoint, 0, 0, 1, 0, this);
+            }
+
+            public int GetKerning(char left, char right) => 0;
+
+            public int GetKerning(int leftCodepoint, int rightCodepoint) => 0;
+
+            public GlyphCoverageUpload GetCoverage(int codepoint)
+            {
+                CoverageRequests++;
+                return new GlyphCoverageUpload(coverageWidth, 1, Enumerable.Repeat(byte.MaxValue, coverageWidth).ToArray());
+            }
+
+            TextureUpload IResourceStore<TextureUpload>.Get(string name)
+            {
+                TextureUploadRequests++;
+                return new TextureUpload(new RgbaImage(1, 1, new Rgba32(255, 255, 255)));
+            }
+
+            Task<TextureUpload> IResourceStore<TextureUpload>.GetAsync(string name, CancellationToken cancellationToken)
+                => Task.FromResult(((IResourceStore<TextureUpload>)this).Get(name));
+
+            CharacterGlyph IResourceStore<CharacterGlyph>.Get(string name) => null!;
+
+            Task<CharacterGlyph> IResourceStore<CharacterGlyph>.GetAsync(string name, CancellationToken cancellationToken)
+                => Task.FromResult<CharacterGlyph>(null!);
+
+            public Stream GetStream(string name) => null!;
+
+            public IEnumerable<string> GetAvailableResources() => Array.Empty<string>();
+
+            public void Dispose()
+            {
             }
         }
 
