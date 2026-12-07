@@ -33,8 +33,8 @@ namespace osu.Framework.Tests.Visual.Performance
         {
             var textureLoaderStore = host.CreateTextureLoaderStore(new NamespacedResourceStore<byte[]>(game.Resources, @"Textures"));
 
-            sampleTextureUpload = new ReusableTextureUpload(textureLoaderStore.Get(@"sample-texture"));
-            sampleTextureUpload2 = new ReusableTextureUpload(textureLoaderStore.Get(@"sample-texture-2"));
+            sampleTextureUpload = createReusableUpload(textureLoaderStore, @"sample-texture");
+            sampleTextureUpload2 = createReusableUpload(textureLoaderStore, @"sample-texture-2");
         }
 
         protected override void LoadComplete()
@@ -83,35 +83,39 @@ namespace osu.Framework.Tests.Visual.Performance
 
         protected override void Dispose(bool isDisposing)
         {
-            sampleTextureUpload.Dispose();
-            sampleTextureUpload2.Dispose();
             base.Dispose(isDisposing);
+
+            sampleTextureUpload.DisposeBackingStore();
+            sampleTextureUpload2.DisposeBackingStore();
+        }
+
+        private static ReusableTextureUpload createReusableUpload(IResourceStore<TextureUpload> store, string name)
+        {
+            using var upload = store.Get(name) ?? throw new InvalidOperationException($"Missing texture resource '{name}'.");
+
+            return new ReusableTextureUpload(new RgbaImage(upload.Width, upload.Height, upload.Data));
         }
 
         private class ReusableTextureUpload : ITextureUpload
         {
-            private readonly ITextureUpload upload;
+            private readonly RgbaImage image;
 
-            public ReadOnlySpan<Rgba32> Data => upload.Data;
+            public ReadOnlySpan<Rgba32> Data => image.PixelSpan;
 
-            public int Level => upload.Level;
+            public int Level => 0;
 
-            public RectangleI Bounds
+            public RectangleI Bounds { get; set; }
+
+            public ReusableTextureUpload(RgbaImage image)
             {
-                get => upload.Bounds;
-                set => upload.Bounds = value;
+                this.image = image;
             }
 
-            public ReusableTextureUpload(ITextureUpload upload)
-            {
-                this.upload = upload;
-            }
-
-            void IDisposable.Dispose()
+            public void Dispose()
             {
             }
 
-            public void Dispose() => upload.Dispose();
+            public void DisposeBackingStore() => image.Dispose();
         }
     }
 }
