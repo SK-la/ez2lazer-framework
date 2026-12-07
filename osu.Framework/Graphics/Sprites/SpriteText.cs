@@ -377,7 +377,7 @@ namespace osu.Framework.Graphics.Sprites
             get
             {
                 if (requiresAutoSizedWidth)
-                    computeCharacters();
+                    computeCharacters(forSize: true);
                 return base.Width;
             }
             set
@@ -423,7 +423,7 @@ namespace osu.Framework.Graphics.Sprites
             get
             {
                 if (requiresAutoSizedHeight)
-                    computeCharacters();
+                    computeCharacters(forSize: true);
                 return base.Height;
             }
             set
@@ -446,7 +446,7 @@ namespace osu.Framework.Graphics.Sprites
             get
             {
                 if (requiresAutoSizedWidth || requiresAutoSizedHeight)
-                    computeCharacters();
+                    computeCharacters(forSize: true);
                 return base.Size;
             }
             set
@@ -537,7 +537,7 @@ namespace osu.Framework.Graphics.Sprites
         /// <summary>
         /// Compute character textures and positions.
         /// </summary>
-        private void computeCharacters()
+        private void computeCharacters(bool forSize = false)
         {
             if (LoadState >= LoadState.Loaded)
                 ThreadSafety.EnsureUpdateThread();
@@ -556,13 +556,13 @@ namespace osu.Framework.Graphics.Sprites
             if (charactersCache.IsValid)
                 return;
 
-            if (!string.IsNullOrEmpty(displayedText) && !ensureGlyphsPrepared(useGlyphTextureArray))
+            if (!string.IsNullOrEmpty(displayedText) && !ensureGlyphsPrepared(useGlyphTextureArray, forSize))
             {
                 updatePresentationWait();
                 return;
             }
 
-            if (FontStore.IsLayoutBudgetSpent)
+            if (!forSize && FontStore.IsLayoutBudgetSpent)
             {
                 updatePresentationWait();
                 return;
@@ -644,9 +644,9 @@ namespace osu.Framework.Graphics.Sprites
             updatePresentationWait();
         }
 
-        private bool ensureGlyphsPrepared(bool useGlyphTextureArray)
+        private bool ensureGlyphsPrepared(bool useGlyphTextureArray, bool force = false)
         {
-            if (glyphPreparationGroup != 0 && !GlyphPreparation.IsGroupComplete(glyphPreparationGroup))
+            if (!force && glyphPreparationGroup != 0 && !GlyphPreparation.IsGroupComplete(glyphPreparationGroup))
                 return false;
 
             string[] fontNames = new string[3];
@@ -662,7 +662,7 @@ namespace osu.Framework.Graphics.Sprites
 
             // After text is already visible, a large burst is queued. The update thread does not raster it.
             // The first presentation still inlines within the existing budget.
-            if (!(FontStore.ShouldPaceGlyphWork && missing.Count > 8))
+            if (force || !(FontStore.ShouldPaceGlyphWork && missing.Count > 8))
             {
                 FontStore.BeginSpriteTextGlyphLoad();
 
@@ -670,7 +670,7 @@ namespace osu.Framework.Graphics.Sprites
                 {
                     for (int i = 0; i < missing.Count; i++)
                     {
-                        if (FontStore.IsGlyphLoadBudgetSpent || FontStore.SpriteTextGlyphLoadWasDeferred)
+                        if (!force && (FontStore.IsGlyphLoadBudgetSpent || FontStore.SpriteTextGlyphLoadWasDeferred))
                             break;
 
                         store.GetForSpriteText(missing[i].fontName, missing[i].codepoint, useGlyphTextureArray);

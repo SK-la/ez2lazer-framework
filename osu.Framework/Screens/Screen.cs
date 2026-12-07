@@ -67,10 +67,6 @@ namespace osu.Framework.Screens
             return updated;
         }
 
-        public override bool PropagatePositionalInputSubTree => !awaitingFirstPresentation && base.PropagatePositionalInputSubTree;
-
-        public override bool PropagateNonPositionalInputSubTree => !awaitingFirstPresentation && base.PropagateNonPositionalInputSubTree;
-
         internal override void UpdateClock(IFrameBasedClock clock)
         {
             base.UpdateClock(clock);
