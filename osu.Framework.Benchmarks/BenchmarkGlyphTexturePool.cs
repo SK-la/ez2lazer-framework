@@ -30,7 +30,7 @@ namespace osu.Framework.Benchmarks
         private const int warmup_count = 4;
         private const int sample_count = 30;
         private const int mip_page_size = GlyphTexturePool.DEFAULT_PAGE_SIZE;
-        private const int mip_page_count = GlyphTexturePool.DEFAULT_PAGE_COUNT;
+        private const int mip_page_count = 12;
 
         private const string vertex_shader = """
                                              #version 450

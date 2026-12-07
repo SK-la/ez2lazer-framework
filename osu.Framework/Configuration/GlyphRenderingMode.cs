@@ -14,7 +14,7 @@ namespace osu.Framework.Configuration
         /// <summary>
         /// Let the framework choose the default <see cref="Graphics.Sprites.SpriteText"/> monochrome glyph path for the active renderer.
         /// When the shared R8 glyph pool is not used, glyphs are stored through the traditional font-store texture path.
-        /// Eligible monochrome glyphs may still fall back per glyph when the pool is full or the glyph is ineligible.
+        /// Glyphs may fall back to the traditional path when R8 is unavailable or cannot render a particular glyph.
         /// </summary>
         Automatic = 0,
 
@@ -24,7 +24,7 @@ namespace osu.Framework.Configuration
         RGBAGlyph = 1,
 
         /// <summary>
-        /// Prefer the shared R8 glyph texture array whenever the active renderer can support it, including before it becomes the <see cref="Automatic"/> default on a backend.
+        /// Require the shared R8 glyph texture array. Throws when the renderer or a glyph cannot be rendered with R8.
         /// </summary>
         R8Glyph = 2,
 

@@ -43,7 +43,7 @@ namespace osu.Framework.Tests.Graphics
                     return;
                 }
 
-                pool = GlyphTexturePool.CreateForTesting(renderer, 128, 2);
+                pool = GlyphTexturePool.CreateForTesting(renderer, 128);
                 upload = new TextureUpload(new RgbaImage(8, 8, new Rgba32(255, 255, 255, 200)));
 
                 Assert.That(pool.TryAdd(upload, out GlyphAtlasRegion? glyph), Is.True);
@@ -72,7 +72,7 @@ namespace osu.Framework.Tests.Graphics
 
                 Assert.That(array.TrySetRegionDataOwned(0, 24, 24, 8, 8, new byte[8 * 8]), Is.True);
                 Assert.That(array.PrepareForUpload(), Is.True);
-                Assert.That(array.TrySetRegionDataOwned(0, 40, 24, 8, 8, new byte[8 * 8]), Is.False);
+                Assert.That(array.TrySetRegionDataOwned(0, 40, 24, 8, 8, new byte[8 * 8]), Is.True, "A page keeps accepting regions after an upload is queued.");
 
                 renderer.BeginFrame(new Vector2(offline_size));
                 renderer.FinishFrame();
