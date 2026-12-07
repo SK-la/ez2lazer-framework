@@ -24,7 +24,8 @@ namespace osu.Framework.Configuration
         RGBAGlyph = 1,
 
         /// <summary>
-        /// Require the shared R8 glyph texture array. Throws when the renderer or a glyph cannot be rendered with R8.
+        /// Require the shared R8 glyph texture array for monochrome glyphs. Colour glyphs are rendered through the font store texture path.
+        /// Throws when the renderer or a monochrome glyph cannot be rendered with R8.
         /// </summary>
         R8Glyph = 2,
 
