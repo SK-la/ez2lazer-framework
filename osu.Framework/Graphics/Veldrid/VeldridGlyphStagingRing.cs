@@ -3,32 +3,34 @@
 
 using System;
 using System.Collections.Generic;
+using osu.Framework.Graphics.Textures;
 using osu.Framework.Graphics.Veldrid.Pipelines;
+using osu.Framework.Platform;
 using Veldrid;
+using Texture = Veldrid.Texture;
 
 namespace osu.Framework.Graphics.Veldrid
 {
     /// <summary>
-    /// Staging textures for glyph page copies. A CPU frame slot is reused only after the execution
-    /// that last copied from it has signaled. Until then a new texture is allocated instead of
-    /// overwriting memory the GPU may still be reading.
+    /// Staging textures for glyph page copies. A texture is reused only after the execution that last
+    /// copied from it has signaled. A slot can hold other copies that are still in flight; those are
+    /// left alone. New textures stop once the slot is full, and the caller keeps the upload queued.
     /// </summary>
     internal sealed class VeldridGlyphStagingRing : IDisposable
     {
+        internal const int retained_textures = 8;
+        internal const int max_textures = 32;
         private const int default_frames_in_flight = 3;
 
         private readonly GraphicsPipeline pipeline;
         private readonly List<SlotTexture>[] slots;
-        private readonly int[] nextIndex;
         private int currentSlot;
-        private bool recycleCurrentSlot;
 
         public VeldridGlyphStagingRing(GraphicsPipeline pipeline)
         {
             this.pipeline = pipeline;
             int slotCount = FrameworkEnvironment.VertexBufferCount ?? default_frames_in_flight;
             slots = new List<SlotTexture>[slotCount];
-            nextIndex = new int[slotCount];
 
             for (int i = 0; i < slotCount; i++)
                 slots[i] = new List<SlotTexture>();
@@ -37,68 +39,93 @@ namespace osu.Framework.Graphics.Veldrid
         public void BeginFrame(ulong frameIndex)
         {
             currentSlot = (int)(frameIndex % (ulong)slots.Length);
+            trimCompleted(slots[currentSlot], pipeline.LastCompletedExecution);
+        }
 
+        public bool TryGet(int width, int height, PixelFormat format, out Texture texture)
+        {
             List<SlotTexture> slot = slots[currentSlot];
             ulong completed = pipeline.LastCompletedExecution;
-            recycleCurrentSlot = true;
+            int reusable = -1;
 
             for (int i = 0; i < slot.Count; i++)
             {
-                if (slot[i].ExecutionIndex <= completed)
+                SlotTexture candidate = slot[i];
+
+                if (candidate.ExecutionIndex > completed)
                     continue;
 
-                recycleCurrentSlot = false;
-                osu.Framework.Graphics.Textures.GlyphUploadDiagnostics.StagingReuseBlocked++;
-                return;
+                if (candidate.Texture.Width < width || candidate.Texture.Height < height || candidate.Texture.Format != format)
+                    continue;
+
+                reusable = i;
+                break;
             }
 
-            if (slot.Count > 0)
-                osu.Framework.Graphics.Textures.GlyphUploadDiagnostics.StagingSlotRecycled++;
-
-            for (int i = slot.Count - 1; i >= Math.Max(nextIndex[currentSlot], 8); i--)
+            if (reusable >= 0)
             {
+                SlotTexture existing = slot[reusable];
+                slot[reusable] = new SlotTexture(existing.Texture, pipeline.CurrentExecution);
+                GlyphUploadDiagnostics.StagingSlotRecycled++;
+                texture = existing.Texture;
+                return true;
+            }
+
+            if (slot.Count >= max_textures)
+            {
+                GlyphUploadDiagnostics.StagingReuseBlocked++;
+                texture = null!;
+                return false;
+            }
+
+            texture = create(width, height, format);
+            slot.Add(new SlotTexture(texture, pipeline.CurrentExecution));
+            return true;
+        }
+
+        internal static int FindReusableIndex(ReadOnlySpan<StagingTextureState> textures, ulong completed, int width, int height, int format)
+        {
+            for (int i = 0; i < textures.Length; i++)
+            {
+                StagingTextureState candidate = textures[i];
+
+                if (candidate.ExecutionIndex > completed)
+                    continue;
+
+                if (candidate.Width < width || candidate.Height < height || candidate.Format != format)
+                    continue;
+
+                return i;
+            }
+
+            return -1;
+        }
+
+        private static void trimCompleted(List<SlotTexture> slot, ulong completed)
+        {
+            for (int i = slot.Count - 1; i >= retained_textures; i--)
+            {
+                if (slot[i].ExecutionIndex > completed)
+                    continue;
+
                 slot[i].Texture.Dispose();
                 slot.RemoveAt(i);
             }
-
-            nextIndex[currentSlot] = 0;
         }
 
-        public Texture Get(int width, int height, PixelFormat format)
+        internal static int TrimCompletedCount(ReadOnlySpan<ulong> executionIndexes, ulong completed)
         {
-            List<SlotTexture> slot = slots[currentSlot];
+            int count = executionIndexes.Length;
 
-            if (!recycleCurrentSlot)
+            for (int i = count - 1; i >= retained_textures; i--)
             {
-                Texture extra = create(width, height, format);
-                slot.Add(new SlotTexture(extra, pipeline.CurrentExecution));
-                return extra;
+                if (executionIndexes[i] > completed)
+                    continue;
+
+                count--;
             }
 
-            int index = nextIndex[currentSlot];
-
-            if (index < slot.Count)
-            {
-                Texture existing = slot[index].Texture;
-
-                if (existing.Width >= width && existing.Height >= height && existing.Format == format)
-                {
-                    slot[index] = new SlotTexture(existing, pipeline.CurrentExecution);
-                    nextIndex[currentSlot] = index + 1;
-                    return existing;
-                }
-
-                existing.Dispose();
-                Texture replacement = create(width, height, format);
-                slot[index] = new SlotTexture(replacement, pipeline.CurrentExecution);
-                nextIndex[currentSlot] = index + 1;
-                return replacement;
-            }
-
-            Texture created = create(width, height, format);
-            slot.Add(new SlotTexture(created, pipeline.CurrentExecution));
-            nextIndex[currentSlot] = slot.Count;
-            return created;
+            return count;
         }
 
         private Texture create(int width, int height, PixelFormat format)
@@ -119,6 +146,8 @@ namespace osu.Framework.Graphics.Veldrid
             }
         }
 
-        private readonly record struct SlotTexture(Texture Texture, ulong ExecutionIndex);
+        internal readonly record struct SlotTexture(Texture Texture, ulong ExecutionIndex);
+
+        internal readonly record struct StagingTextureState(ulong ExecutionIndex, int Width, int Height, int Format);
     }
 }

@@ -92,7 +92,11 @@ namespace osu.Framework.Graphics.Veldrid
         /// <param name="texture">The texture.</param>
         void EnqueueTextureUpload(IVeldridTexture texture);
 
-        void UpdateTextureArrayLayer(Texture texture, uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> data);
+        /// <summary>
+        /// Copies coverage into one glyph-page layer. Returns false when no staging texture can be used yet;
+        /// the caller keeps the upload queued.
+        /// </summary>
+        bool UpdateTextureArrayLayer(Texture texture, uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> data);
 
         /// <summary>
         /// Generates mipmaps for the given texture.

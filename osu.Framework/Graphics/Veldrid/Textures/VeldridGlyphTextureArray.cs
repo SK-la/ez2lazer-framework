@@ -191,10 +191,20 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                 ClosedForNewRegions = true;
             }
 
-            while (tryTakeUpload(out LayerUpload? upload))
+            while (tryPeekUpload(out LayerUpload? upload))
             {
                 ensureResources();
-                renderer.UpdateTextureArrayLayer(resources!.Texture, upload.Layer, upload.X, upload.Y, upload.Width, upload.Height, upload.Coverage);
+
+                if (!renderer.UpdateTextureArrayLayer(resources!.Texture, upload.Layer, upload.X, upload.Y, upload.Width, upload.Height, upload.Coverage))
+                    break;
+
+                lock (uploads)
+                {
+                    if (uploads.Count > 0 && uploads.Peek() == upload)
+                        uploads.Dequeue();
+                }
+
+                renderer.TryBeginTextureUpload(upload.Width * upload.Height, true);
                 uploaded = true;
             }
 
@@ -228,17 +238,17 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             mipmapsPending = false;
         }
 
-        private bool tryTakeUpload([NotNullWhen(true)] out LayerUpload? upload)
+        private bool tryPeekUpload([NotNullWhen(true)] out LayerUpload? upload)
         {
             lock (uploads)
             {
-                if (uploads.Count == 0 || !renderer.TryBeginTextureUpload(uploads.Peek().Width * uploads.Peek().Height, true))
+                if (uploads.Count == 0)
                 {
                     upload = null;
                     return false;
                 }
 
-                upload = uploads.Dequeue();
+                upload = uploads.Peek();
                 return true;
             }
         }

@@ -432,8 +432,14 @@ namespace osu.Framework.Graphics.Veldrid
         protected override void BeginGlyphPageUploads()
             => glyphStagingRing.BeginFrame(FrameIndex);
 
-        void IVeldridRenderer.UpdateTextureArrayLayer(global::Veldrid.Texture texture, uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> data)
-            => graphicsPipeline.UpdateTextureArrayLayer(glyphStagingRing.Get(width, height, texture.Format), texture, layer, x, y, width, height, data);
+        bool IVeldridRenderer.UpdateTextureArrayLayer(global::Veldrid.Texture texture, uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> data)
+        {
+            if (!glyphStagingRing.TryGet(width, height, texture.Format, out global::Veldrid.Texture? staging))
+                return false;
+
+            graphicsPipeline.UpdateTextureArrayLayer(staging, texture, layer, x, y, width, height, data);
+            return true;
+        }
 
         protected override IShaderPart CreateShaderPart(IShaderStore store, string name, byte[]? rawData, ShaderPartType partType)
             => new VeldridShaderPart(this, rawData, partType, store);

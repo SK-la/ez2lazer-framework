@@ -647,7 +647,6 @@ namespace osu.Framework.Graphics.Textures
         }
     }
 
-    // Sub-rectangle of one R8 glyph page, not a FontStore RGBA atlas page.
     internal static class GlyphUploadDiagnostics
     {
         public static long UploadTicks;
@@ -659,6 +658,7 @@ namespace osu.Framework.Graphics.Textures
         public static int StagingSlotRecycled;
     }
 
+    // Sub-rectangle of one R8 glyph page, not a FontStore RGBA atlas page.
     internal sealed class GlyphAtlasRegion : TextureRegion
     {
         internal int Layer { get; }
