@@ -116,7 +116,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                    out PixelFormatProperties properties)
                && properties.MaxWidth >= GlyphTexturePool.DEFAULT_PAGE_SIZE
                && properties.MaxHeight >= GlyphTexturePool.DEFAULT_PAGE_SIZE
-               && properties.MaxArrayLayers >= GlyphTexturePool.DEFAULT_PAGE_COUNT;
+               && properties.MaxArrayLayers >= 1;
 
         public VeldridGlyphTextureArray(IVeldridRenderer renderer, int width, int height, uint layers, TextureFilteringMode filteringMode = TextureFilteringMode.Linear)
         {

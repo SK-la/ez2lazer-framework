@@ -115,7 +115,7 @@ namespace osu.Framework.Graphics.OpenGL
             MaxRenderBufferSize = GL.GetInteger(GetPName.MaxRenderbufferSize);
             int majorVersion = GL.GetInteger(GetPName.MajorVersion);
             MaxGlyphTextureArrayLayers = majorVersion >= 3 ? GL.GetInteger(GetPName.MaxArrayTextureLayers) : 0;
-            supportsGlyphTextureArrays = MaxGlyphTextureArrayLayers >= GlyphTexturePool.DEFAULT_PAGE_COUNT;
+            supportsGlyphTextureArrays = MaxGlyphTextureArrayLayers >= 1;
 
             // Program binaries are core in OpenGL ES 3.0 and OpenGL 4.1 (ARB_get_program_binary before that); drivers may still offer no formats.
             SupportsProgramBinaries = GL.GetInteger(GetPName.NumProgramBinaryFormats) > 0;
