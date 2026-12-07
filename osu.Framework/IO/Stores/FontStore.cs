@@ -799,6 +799,7 @@ namespace osu.Framework.IO.Stores
         private ITexturedCharacterGlyph get(string fontName, int codepoint, bool useGlyphTextureArray, out object source, out int sourcePriority)
         {
             retry:
+
             if (SpriteTextGlyphLoadWasDeferred)
             {
                 source = null;
@@ -859,9 +860,15 @@ namespace osu.Framework.IO.Stores
                     var textureUploadStore = store as IResourceStore<TextureUpload>;
                     var coverageStore = store as IGlyphCoverageSource;
 
-                    if (useGlyphTextureArray && (glyphMetrics.HasColour || textureUploadStore == null && coverageStore == null))
+                    if (useGlyphTextureArray && glyphMetrics.HasColour)
                     {
-                        handleGlyphTextureArrayFallback(codepoint, glyphMetrics.HasColour ? "colour glyph" : "store has no R8 glyph source");
+                        recordColourGlyphFallback();
+                        goto legacy;
+                    }
+
+                    if (useGlyphTextureArray && textureUploadStore == null && coverageStore == null)
+                    {
+                        handleGlyphTextureArrayFallback(codepoint, "store has no R8 glyph source");
                         goto legacy;
                     }
 
@@ -943,7 +950,7 @@ namespace osu.Framework.IO.Stores
                             {
                                 if (!isMonochrome(upload.Data))
                                 {
-                                    handleGlyphTextureArrayFallback(codepoint, "glyph texture contains colour");
+                                    recordColourGlyphFallback();
                                     goto legacy;
                                 }
 
@@ -1187,10 +1194,18 @@ namespace osu.Framework.IO.Stores
             => useGlyphTextureArray
                && !canFallbackFromGlyphTextureArray
                && cached.Glyph != null
-               && cached.Glyph.Texture is not GlyphAtlasRegion;
+               && cached.Glyph.Texture is not GlyphAtlasRegion
+               && cached.Glyph is not TexturedCharacterGlyph { HasColour: true };
 
         private bool canFallbackFromGlyphTextureArray
             => currentGlyphRenderingMode != GlyphRenderingMode.R8Glyph || glyphTextureArrayForcedForVisualTest;
+
+        // 彩色字形无法用 R8 覆盖图集表示，即使在 R8 模式下也改走 RGBA 纹理，不抛异常。
+        private void recordColourGlyphFallback()
+        {
+            if (canFallbackFromGlyphTextureArray)
+                glyphTexturePool?.RecordFallback();
+        }
 
         private void handleGlyphTextureArrayFallback(int codepoint, string reason, bool fallbackAlreadyRecorded = false)
         {

@@ -538,6 +538,26 @@ namespace osu.Framework.Tests.Graphics
             });
         }
 
+        [Test]
+        public void TestExplicitR8ModeRendersColourGlyphThroughTextureFallback()
+        {
+            runWithInitialisedVeldridRenderer(renderer =>
+            {
+                using var fontStore = new FontStore(renderer, useAtlas: false);
+                fontStore.SetGlyphRenderingMode(new Bindable<GlyphRenderingMode>(GlyphRenderingMode.R8Glyph));
+
+                var resources = new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(GlyphTextureArrayRenderingTest).Assembly), "Resources");
+                using var glyphStore = new TintedGlyphStore(resources, "Fonts/Roboto/Roboto-Regular");
+                glyphStore.LoadFontAsync().GetAwaiter().GetResult();
+                fontStore.AddTextureSource(glyphStore);
+
+                var glyph = fontStore.GetForSpriteText(null, 'a', useGlyphTextureArray: true) as TexturedCharacterGlyph;
+
+                Assert.That(glyph, Is.Not.Null);
+                Assert.That(glyph!.Texture, Is.TypeOf<Texture>());
+            });
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static GlyphRegionReference addGlyphReference(GlyphTexturePool glyphPool, TextureUpload upload)
         {
