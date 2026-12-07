@@ -46,6 +46,14 @@ namespace osu.Framework.Graphics.Veldrid.Pipelines
         /// </summary>
         private ulong executionIndex;
 
+        public ulong CurrentExecution => executionIndex;
+
+        /// <summary>
+        /// Highest execution whose submit fence has signaled. On D3D11 that fence can signal when the
+        /// command list has been executed, before the GPU has finished reading staging memory.
+        /// </summary>
+        public ulong LastCompletedExecution { get; private set; }
+
         /// <summary>
         /// A list of fences which tracks in-flight executions for the purpose of knowing the last completed execution.
         /// </summary>
@@ -97,6 +105,9 @@ namespace osu.Framework.Graphics.Veldrid.Pipelines
 
                 if (!fence.Fence.Signaled)
                     continue;
+
+                if (fence.Index > LastCompletedExecution)
+                    LastCompletedExecution = fence.Index;
 
                 ExecutionFinished?.Invoke(fence.Index);
 

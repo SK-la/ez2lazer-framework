@@ -183,7 +183,10 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             lock (uploads)
             {
                 if (uploads.Count == 0)
+                {
+                    ClosedForNewRegions = false;
                     return false;
+                }
 
                 ClosedForNewRegions = true;
             }
@@ -204,6 +207,12 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             {
                 mipmapsPending = true;
                 SampledSinceLastUpload = false;
+            }
+
+            lock (uploads)
+            {
+                if (uploads.Count == 0)
+                    ClosedForNewRegions = false;
             }
 
             return uploaded;

@@ -609,6 +609,8 @@ namespace osu.Framework.Benchmarks
                         rowReadyText));
                     Console.WriteLine($"R8 pages={Fonts.GlyphTextureArrayPageCount}; glyphs={Fonts.GlyphTextureArrayGlyphCount}; fallbacks={Fonts.GlyphTextureArrayFallbackCount}; peak tracked texture payload={host.PeakTrackedTextureBytes:N0} B.");
                     Console.WriteLine(FormattableString.Invariant(
+                        $"Glyph budget deferrals={GlyphUploadDiagnostics.DeferredGlyphLoads}; raster={Stopwatch.GetElapsedTime(0, GlyphUploadDiagnostics.RasterTicks).TotalMilliseconds:F1} ms; frame-start upload={Stopwatch.GetElapsedTime(0, GlyphUploadDiagnostics.UploadTicks).TotalMilliseconds:F1} ms; mip={Stopwatch.GetElapsedTime(0, GlyphUploadDiagnostics.MipmapTicks).TotalMilliseconds:F1} ms; gpu wait before upload={Stopwatch.GetElapsedTime(0, GlyphUploadDiagnostics.GpuWaitTicks).TotalMilliseconds:F1} ms; staging slots recycled after submit={GlyphUploadDiagnostics.StagingSlotRecycled}; staging reuse blocked={GlyphUploadDiagnostics.StagingReuseBlocked}."));
+                    Console.WriteLine(FormattableString.Invariant(
                         $"First updates: {string.Join(", ", updateTimes.Take(12).Select(time => time.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)))}"));
                     Console.WriteLine(FormattableString.Invariant(
                         $"Updates >= 2 ms: {string.Join(", ", updateTimes.Select((time, index) => (time, index)).Where(sample => sample.time >= 2).Select(sample => $"{sample.index}:{sample.time:F2}"))}"));

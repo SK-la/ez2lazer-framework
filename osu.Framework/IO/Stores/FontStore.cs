@@ -103,6 +103,7 @@ namespace osu.Framework.IO.Stores
             if (glyphLoadChargedTicks >= glyph_load_budget_ticks)
             {
                 SpriteTextGlyphLoadWasDeferred = true;
+                GlyphUploadDiagnostics.DeferredGlyphLoads++;
                 return false;
             }
 
@@ -115,7 +116,9 @@ namespace osu.Framework.IO.Stores
             if (spriteTextGlyphWorkStart == 0)
                 return;
 
-            glyphLoadChargedTicks += Stopwatch.GetTimestamp() - spriteTextGlyphWorkStart;
+            long elapsed = Stopwatch.GetTimestamp() - spriteTextGlyphWorkStart;
+            glyphLoadChargedTicks += elapsed;
+            GlyphUploadDiagnostics.RasterTicks += elapsed;
             spriteTextGlyphWorkStart = 0;
         }
 

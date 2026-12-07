@@ -1184,11 +1184,17 @@ namespace osu.Framework.Graphics.Rendering
             }
 
             if (waitForGpu)
+            {
+                long waitStart = Stopwatch.GetTimestamp();
                 WaitUntilIdle();
+                GlyphUploadDiagnostics.GpuWaitTicks += Stopwatch.GetTimestamp() - waitStart;
+            }
 
             lock (glyphTextureArraysLock)
             {
                 glyphTextureArraysForMipFlush.RemoveAll(a => !a.Available);
+
+                long uploadStart = Stopwatch.GetTimestamp();
 
                 foreach (var array in glyphTextureArraysToUpload)
                 {
@@ -1196,8 +1202,14 @@ namespace osu.Framework.Graphics.Rendering
                         array.Upload();
                 }
 
+                GlyphUploadDiagnostics.UploadTicks += Stopwatch.GetTimestamp() - uploadStart;
+
+                long mipStart = Stopwatch.GetTimestamp();
+
                 foreach (var array in glyphTextureArraysForMipFlush)
                     array.FlushPendingMipmaps();
+
+                GlyphUploadDiagnostics.MipmapTicks += Stopwatch.GetTimestamp() - mipStart;
 
                 glyphTextureArraysToUpload.Clear();
             }

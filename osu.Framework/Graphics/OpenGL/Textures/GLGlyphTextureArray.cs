@@ -181,7 +181,10 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             lock (uploads)
             {
                 if (uploads.Count == 0)
+                {
+                    ClosedForNewRegions = false;
                     return false;
+                }
 
                 ClosedForNewRegions = true;
             }
@@ -234,6 +237,12 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
             if (!BypassTextureUploadQueueing && !UploadComplete)
                 renderer.EnqueueTextureUpload(this);
+
+            lock (uploads)
+            {
+                if (uploads.Count == 0)
+                    ClosedForNewRegions = false;
+            }
 
             return uploaded;
         }
