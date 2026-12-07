@@ -29,14 +29,14 @@ namespace osu.Framework.IO.Stores
 
         private static readonly BlockingCollection<WorkKey> queue = new BlockingCollection<WorkKey>(new ConcurrentQueue<WorkKey>());
         private static readonly ConcurrentDictionary<WorkKey, Inflight> inflight = new ConcurrentDictionary<WorkKey, Inflight>();
-        private static readonly Dictionary<long, int> pending_by_group = new Dictionary<long, int>();
-        private static readonly Lock group_lock = new Lock();
+        private static readonly Dictionary<long, int> pendingByGroup = new Dictionary<long, int>();
+        private static readonly Lock groupLock = new Lock();
         private static int started;
 
         public static bool IsGroupComplete(long group)
         {
-            lock (group_lock)
-                return !pending_by_group.TryGetValue(group, out int pending) || pending <= 0;
+            lock (groupLock)
+                return !pendingByGroup.TryGetValue(group, out int pending) || pending <= 0;
         }
 
         public static void Enqueue(FontStore store, string fontName, int codepoint, bool useArray, long group)
@@ -44,14 +44,15 @@ namespace osu.Framework.IO.Stores
             ensureStarted();
 
             var key = new WorkKey(store, fontName ?? string.Empty, codepoint, useArray);
+            Inflight item = inflight.GetOrAdd(key, _ => new Inflight());
             bool start = false;
 
-            lock (group_lock)
+            lock (item)
             {
-                Inflight item = inflight.GetOrAdd(key, static _ => new Inflight());
                 item.Groups.Add(group);
-                pending_by_group[group] = pending_by_group.TryGetValue(group, out int count) ? count + 1 : 1;
-                GlyphUploadDiagnostics.QueuedGlyphLoads++;
+                lock (groupLock)
+                    pendingByGroup[group] = pendingByGroup.TryGetValue(group, out int count) ? count + 1 : 1;
+                GlyphUploadDiagnostics.DeferredGlyphLoads++;
 
                 if (!item.Running)
                 {
@@ -101,27 +102,35 @@ namespace osu.Framework.IO.Stores
 
         private static void complete(WorkKey key)
         {
-            lock (group_lock)
-            {
-                if (!inflight.TryGetValue(key, out Inflight item))
-                    return;
+            if (!inflight.TryGetValue(key, out Inflight item))
+                return;
 
-                long[] groups = item.Groups.ToArray();
+            long[] groups;
+
+            lock (item)
+            {
+                groups = item.Groups.ToArray();
                 item.Groups.Clear();
                 item.Running = false;
+            }
 
+            lock (groupLock)
+            {
                 foreach (long group in groups)
                 {
-                    if (!pending_by_group.TryGetValue(group, out int pending))
+                    if (!pendingByGroup.TryGetValue(group, out int pending))
                         continue;
 
                     if (pending <= 1)
-                        pending_by_group.Remove(group);
+                        pendingByGroup.Remove(group);
                     else
-                        pending_by_group[group] = pending - 1;
+                        pendingByGroup[group] = pending - 1;
                 }
+            }
 
-                if (item.Groups.Count == 0)
+            lock (item)
+            {
+                if (!item.Running && item.Groups.Count == 0)
                     inflight.TryRemove(new KeyValuePair<WorkKey, Inflight>(key, item));
             }
         }

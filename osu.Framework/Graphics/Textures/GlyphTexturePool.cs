@@ -654,7 +654,6 @@ namespace osu.Framework.Graphics.Textures
         public static long GpuWaitTicks;
         public static long RasterTicks;
         public static int DeferredGlyphLoads;
-        public static int QueuedGlyphLoads;
         public static int StagingReuseBlocked;
         public static int StagingSlotRecycled;
 
@@ -664,7 +663,6 @@ namespace osu.Framework.Graphics.Textures
             long GpuWaitTicks,
             long RasterTicks,
             int DeferredGlyphLoads,
-            int QueuedGlyphLoads,
             int StagingReuseBlocked,
             int StagingSlotRecycled)
         {
@@ -674,7 +672,6 @@ namespace osu.Framework.Graphics.Textures
                     GlyphUploadDiagnostics.GpuWaitTicks,
                     GlyphUploadDiagnostics.RasterTicks,
                     GlyphUploadDiagnostics.DeferredGlyphLoads,
-                    GlyphUploadDiagnostics.QueuedGlyphLoads,
                     GlyphUploadDiagnostics.StagingReuseBlocked,
                     GlyphUploadDiagnostics.StagingSlotRecycled);
 
@@ -684,7 +681,6 @@ namespace osu.Framework.Graphics.Textures
                     GpuWaitTicks - earlier.GpuWaitTicks,
                     RasterTicks - earlier.RasterTicks,
                     DeferredGlyphLoads - earlier.DeferredGlyphLoads,
-                    QueuedGlyphLoads - earlier.QueuedGlyphLoads,
                     StagingReuseBlocked - earlier.StagingReuseBlocked,
                     StagingSlotRecycled - earlier.StagingSlotRecycled);
         }
