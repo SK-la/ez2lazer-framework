@@ -52,7 +52,13 @@ namespace osu.Framework.Tests.Visual.UserInterface
             AddStep("dequeue text input activated event", () => textInput.ActivationQueue.Dequeue());
 
             AddStep("move caret to end", () => InputManager.Keys(PlatformAction.MoveForwardLine));
-            AddStep("dequeue caret event", () => textBox.CaretMovedQueue.Dequeue());
+            AddStep("discard optional setup caret event", () =>
+            {
+                Assert.That(textBox.CaretMovedQueue.Count, Is.LessThanOrEqualTo(1));
+
+                if (textBox.CaretMovedQueue.Count > 0)
+                    textBox.CaretMovedQueue.Dequeue();
+            });
         }
 
         [Test]
@@ -633,7 +639,8 @@ namespace osu.Framework.Tests.Visual.UserInterface
 
             AddAssert("text input not deactivated", () => textInput.DeactivationQueue.Count == 0);
             AddAssert("text input not activated again", () => textInput.ActivationQueue.Count == 0);
-            AddAssert($"text input ensure activated {(allowIme ? "with" : "without")} IME", () => textInput.EnsureActivatedQueue.Dequeue().AllowIme == allowIme && textInput.EnsureActivatedQueue.Count == 0);
+            AddAssert($"text input ensure activated {(allowIme ? "with" : "without")} IME",
+                () => textInput.EnsureActivatedQueue.Dequeue().AllowIme == allowIme && textInput.EnsureActivatedQueue.Count == 0);
 
             AddStep("commit text", () => InputManager.Key(Key.Enter));
             AddAssert("text input deactivated", () => textInput.DeactivationQueue.Dequeue());

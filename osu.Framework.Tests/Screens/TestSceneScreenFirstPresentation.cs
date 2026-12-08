@@ -21,7 +21,7 @@ namespace osu.Framework.Tests.Screens
     public partial class TestSceneScreenFirstPresentation : FrameworkTestScene
     {
         [SetUp]
-        public void SetUp() => Schedule(() => Clear());
+        public void SetUp() => Schedule(Clear);
 
         [Test]
         public void TestScreenDrawsWhileFirstGlyphsArePending()

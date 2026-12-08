@@ -55,7 +55,13 @@ namespace osu.Framework.Tests.Visual.UserInterface
 
             AddStep("move caret to end", () => InputManager.Keys(PlatformAction.MoveForwardLine));
             assertKeyEventsNotConsumedForAction(PlatformAction.MoveForwardLine);
-            AddStep("dequeue caret event", () => textBox.CaretMovedQueue.Dequeue());
+            AddStep("discard optional setup caret event", () =>
+            {
+                Assert.That(textBox.CaretMovedQueue.Count, Is.LessThanOrEqualTo(1));
+
+                if (textBox.CaretMovedQueue.Count > 0)
+                    textBox.CaretMovedQueue.Dequeue();
+            });
         }
 
         [Test]

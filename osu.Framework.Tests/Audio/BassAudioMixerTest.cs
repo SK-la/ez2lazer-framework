@@ -4,6 +4,7 @@
 #nullable disable
 
 using System;
+using System.Diagnostics;
 using System.Threading;
 using ManagedBass;
 using ManagedBass.Mix;
@@ -146,11 +147,17 @@ namespace osu.Framework.Tests.Audio
 
             bass.Update();
 
-            Assert.That(() =>
+            var timeout = TimeSpan.FromSeconds(3);
+            var elapsed = Stopwatch.StartNew();
+
+            while (track.IsRunning && elapsed.Elapsed < timeout)
             {
                 bass.Update();
-                return !track.IsRunning;
-            }, Is.True.After(3000));
+                Thread.Sleep(50);
+            }
+
+            Assert.That(track.IsRunning, Is.False,
+                $"Track did not stop within {timeout}. Current time: {track.CurrentTime}ms; length: {track.Length}ms.");
         }
 
         [Test]
