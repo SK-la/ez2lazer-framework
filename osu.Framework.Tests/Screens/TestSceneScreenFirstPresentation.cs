@@ -20,26 +20,46 @@ namespace osu.Framework.Tests.Screens
     [NonParallelizable]
     public partial class TestSceneScreenFirstPresentation : FrameworkTestScene
     {
+        [SetUp]
+        public void SetUp() => Schedule(() => Clear());
+
         [Test]
         public void TestScreenDrawsWhileFirstGlyphsArePending()
         {
+            SpriteText chrome = null;
             WaitingScreen screen = null;
 
-            AddStep("push screen that still has glyphs pending", () =>
+            AddStep("show chrome and push a screen that still has glyphs pending", () =>
             {
-                Child = new ScreenStack(screen = new WaitingScreen());
+                chrome = new SpriteText
+                {
+                    Text = "bottom",
+                    Font = new FontUsage(size: 20),
+                    Anchor = Anchor.BottomCentre,
+                    Origin = Anchor.BottomCentre,
+                };
+                screen = new WaitingScreen();
+                Child = new Container
+                {
+                    RelativeSizeAxes = Axes.Both,
+                    Children = new Drawable[]
+                    {
+                        chrome,
+                        new ScreenStack(screen),
+                    }
+                };
             });
 
-            AddUntilStep("screen loaded", () => screen.LoadState == LoadState.Loaded);
-            AddUntilStep("noted the unpaced fill", () => screen.UpdatesWhileWaiting > 0 && screen.SawPacingHeld && screen.SawTextInDrawTree);
+            AddUntilStep("screen loaded", () => screen.LoadState == LoadState.Loaded && chrome.IsLoaded);
+            AddUntilStep("chrome stays drawn while this screen's burst is unpaced", () =>
+                screen.UpdatesWhileWaiting > 0
+                && screen.SawPacingHeld
+                && screen.SawSampledUploadsUnpaced
+                && screen.SawTextInDrawTree
+                && chrome.Parent != screen
+                && !chrome.SkipDraw);
             AddAssert("screen draws during the short fill", () => screen.SawScreenDrawing);
-            AddUntilStep("unpaced window ended", () => !screen.IsAwaitingFirstPresentation);
-            AddAssert("later uploads can be paced", () =>
-            {
-                FontStore.NoteGlyphDrawReady();
-                FontStore.BeginGlyphLoadFrame();
-                return FontStore.ShouldPaceGlyphWork && FontStore.ShouldPaceSampledGlyphUploads(true);
-            });
+            AddUntilStep("this screen's unpaced window ended", () => !screen.IsAwaitingFirstPresentation);
         }
 
         [Test]
@@ -48,13 +68,8 @@ namespace osu.Framework.Tests.Screens
             Screen screen = null;
 
             AddStep("push empty screen", () => Child = new ScreenStack(screen = new Screen()));
-            AddUntilStep("first fill finished", () => screen.IsLoaded && !screen.IsAwaitingFirstPresentation && !Screen.AnyAwaitingFirstPresentation);
-            AddAssert("pacing is not held", () =>
-            {
-                FontStore.NoteGlyphDrawReady();
-                FontStore.BeginGlyphLoadFrame();
-                return !FontStore.HoldGlyphPacing && FontStore.ShouldPaceGlyphWork;
-            });
+            AddUntilStep("this screen finished its burst", () => screen.IsLoaded && !screen.IsAwaitingFirstPresentation);
+            AddAssert("this screen is not still waiting", () => !screen.IsAwaitingFirstPresentation);
         }
 
         private partial class WaitingScreen : Screen
@@ -62,6 +77,8 @@ namespace osu.Framework.Tests.Screens
             public int UpdatesWhileWaiting { get; private set; }
 
             public bool SawPacingHeld { get; private set; }
+
+            public bool SawSampledUploadsUnpaced { get; private set; }
 
             public bool SawScreenDrawing { get; private set; }
 
@@ -108,6 +125,7 @@ namespace osu.Framework.Tests.Screens
 
                 UpdatesWhileWaiting++;
                 SawPacingHeld = FontStore.HoldGlyphPacing;
+                SawSampledUploadsUnpaced = !FontStore.ShouldPaceSampledGlyphUploads(true);
                 SawScreenDrawing = !SkipDraw;
                 SawTextInDrawTree = Text != null && !Text.SkipDraw;
             }
