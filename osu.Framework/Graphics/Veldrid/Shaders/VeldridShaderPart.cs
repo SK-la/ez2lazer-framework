@@ -192,6 +192,91 @@ namespace osu.Framework.Graphics.Veldrid.Shaders
             return part;
         }
 
+        public VeldridShaderPart WithDefaultOutputs(IReadOnlyList<VeldridShaderAttribute> attributes)
+        {
+            var (result, outputAttributes) = AddDefaultOutputs(code, Outputs, attributes);
+
+            if (outputAttributes.Count == 0)
+                return this;
+
+            Debug.Assert(Type == ShaderPartType.Vertex);
+
+            var part = new VeldridShaderPart(result, header, Type, store);
+            part.Inputs.AddRange(Inputs);
+            part.Outputs.AddRange(Outputs.Concat(outputAttributes));
+            return part;
+        }
+
+        internal static (string Code, List<VeldridShaderAttribute> Outputs) AddDefaultOutputs(string code, IReadOnlyList<VeldridShaderAttribute> outputs, IReadOnlyList<VeldridShaderAttribute> inputs)
+        {
+            var missingOutputs = inputs.DistinctBy(input => input.Location)
+                                       .Where(input => outputs.All(output => output.Location != input.Location))
+                                       .ToList();
+
+            if (missingOutputs.Count == 0)
+                return (code, missingOutputs);
+
+            var declarations = new StringBuilder();
+            var assignments = new StringBuilder();
+
+            foreach (VeldridShaderAttribute output in missingOutputs)
+            {
+                string name = $"__default_output_{output.Location}";
+                string type = output.Type.Split(' ').Last();
+
+                declarations.AppendLine($"layout (location = {output.Location}) out {output.Type} {name};");
+                assignments.AppendLine($"{name} = {defaultValueFor(type)};");
+            }
+
+            int versionEnd = code.StartsWith("#version", StringComparison.Ordinal) ? code.IndexOf('\n') + 1 : 0;
+            string result = code.Insert(versionEnd, declarations.ToString());
+            const string main_call = "__internal_real_main();";
+            int mainCallIndex = result.IndexOf(main_call, StringComparison.Ordinal);
+
+            if (mainCallIndex < 0)
+                throw new InvalidOperationException("Unable to add default vertex outputs because the internal vertex shader wrapper was not found.");
+
+            result = result.Insert(mainCallIndex + main_call.Length, Environment.NewLine + assignments);
+            return (result, missingOutputs);
+        }
+
+        private static string defaultValueFor(string type)
+        {
+            if (type.StartsWith("bvec", StringComparison.Ordinal))
+                return $"{type}(false)";
+
+            if (type.StartsWith("ivec", StringComparison.Ordinal))
+                return $"{type}(0)";
+
+            if (type.StartsWith("uvec", StringComparison.Ordinal))
+                return $"{type}(0u)";
+
+            if (type.StartsWith("vec", StringComparison.Ordinal) || type.StartsWith("dvec", StringComparison.Ordinal))
+                return $"{type}(0.0)";
+
+            Match matrixMatch = Regex.Match(type, @"^(?<double>d)?mat(?<columns>[2-4])(?:x(?<rows>[2-4]))?$");
+
+            if (matrixMatch.Success)
+            {
+                int columns = int.Parse(matrixMatch.Groups["columns"].Value, CultureInfo.InvariantCulture);
+                int rows = matrixMatch.Groups["rows"].Success
+                    ? int.Parse(matrixMatch.Groups["rows"].Value, CultureInfo.InvariantCulture)
+                    : columns;
+                string vectorType = $"{(matrixMatch.Groups["double"].Success ? "d" : string.Empty)}vec{rows}";
+                string zeroColumn = $"{vectorType}(0.0)";
+                return $"{type}({string.Join(", ", Enumerable.Repeat(zeroColumn, columns))})";
+            }
+
+            return type switch
+            {
+                "bool" => "false",
+                "int" => "0",
+                "uint" => "0u",
+                "float" or "double" => "0.0",
+                _ => throw new InvalidOperationException($"Cannot provide a default value for shader interface type '{type}'.")
+            };
+        }
+
         public string GetRawText() => header + '\n' + code;
 
         #region IDisposable Support
