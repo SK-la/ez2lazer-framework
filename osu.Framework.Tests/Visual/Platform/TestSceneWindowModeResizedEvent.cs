@@ -73,7 +73,7 @@ namespace osu.Framework.Tests.Visual.Platform
         [TestCase(WindowMode.Windowed, WindowMode.Fullscreen)]
         [TestCase(WindowMode.Fullscreen, WindowMode.Windowed)]
         [TestCase(WindowMode.Borderless, WindowMode.Windowed)]
-        public void TestModeSwitchWindowed([Values] WindowMode startingMode, [Values] WindowMode finalMode)
+        public void TestModeSwitchWindowed(WindowMode startingMode, WindowMode finalMode)
         {
             setUp(startingMode, finalMode);
             AddAssert("only one resize event", () => resizeInvokes, () => Has.Count.EqualTo(1));
