@@ -8,6 +8,7 @@ using System.Diagnostics.CodeAnalysis;
 using osu.Framework.Development;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Textures;
+using osu.Framework.IO.Stores;
 using osu.Framework.Platform;
 using osuTK.Graphics.ES30;
 
@@ -145,7 +146,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             BypassTextureUploadQueueing = true;
         }
 
-        public bool TrySetRegionDataOwned(uint layer, int x, int y, int width, int height, byte[] coverage)
+        public bool TrySetRegionDataOwned(uint layer, int x, int y, int width, int height, byte[] coverage, Action? onUploaded = null)
         {
             ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(layer, layerCount);
             if (x < 0 || y < 0 || width <= 0 || height <= 0 || x > Width - width || y > Height - height)
@@ -159,7 +160,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
                 bool enqueue = uploads.Count == 0;
 
-                uploads.Enqueue(new LayerUpload(layer, x, y, width, height, coverage));
+                uploads.Enqueue(new LayerUpload(layer, x, y, width, height, coverage, onUploaded));
                 TextureUploadDrainer.LogIfQueueLarge(this, uploads.Count);
 
                 if (enqueue && !BypassTextureUploadQueueing)
@@ -205,7 +206,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             GL.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
             GL.PixelStore(PixelStoreParameter.UnpackRowLength, 0);
 
-            bool pace = SampledSinceLastUpload;
+            bool pace = FontStore.ShouldPaceSampledGlyphUploads(SampledSinceLastUpload);
             long paceStart = Stopwatch.GetTimestamp();
             int paced = 0;
 
@@ -227,6 +228,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
                     uploaded = true;
                     paced++;
+                    upload.OnUploaded?.Invoke();
 
                     if (GlyphUploadPace.ShouldYield(pace, paced, paceStart))
                         break;
@@ -355,6 +357,6 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             }, this);
         }
 
-        private sealed record LayerUpload(uint Layer, int X, int Y, int Width, int Height, byte[] Coverage);
+        private sealed record LayerUpload(uint Layer, int X, int Y, int Width, int Height, byte[] Coverage, Action? OnUploaded);
     }
 }

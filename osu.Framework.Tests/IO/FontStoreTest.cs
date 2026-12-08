@@ -208,6 +208,33 @@ namespace osu.Framework.Tests.IO
         }
 
         [Test]
+        [NonParallelizable]
+        public void TestFirstFillIsNotPacedWhileAScreenIsWaiting()
+        {
+            bool previousHold = FontStore.HoldGlyphPacing;
+
+            try
+            {
+                FontStore.NoteGlyphDrawReady();
+                FontStore.BeginGlyphLoadFrame();
+                FontStore.HoldGlyphPacing = false;
+
+                Assert.That(FontStore.ShouldPaceGlyphWork, Is.True);
+                Assert.That(FontStore.ShouldPaceSampledGlyphUploads(true), Is.True);
+                Assert.That(FontStore.ShouldPaceSampledGlyphUploads(false), Is.False);
+
+                FontStore.HoldGlyphPacing = true;
+
+                Assert.That(FontStore.ShouldPaceGlyphWork, Is.False);
+                Assert.That(FontStore.ShouldPaceSampledGlyphUploads(true), Is.False);
+            }
+            finally
+            {
+                FontStore.HoldGlyphPacing = previousHold;
+            }
+        }
+
+        [Test]
         public void TestNoCrashOnMissingResources()
         {
             using (var glyphStore = new RawCachingGlyphStore(fontResourceStore, "DoesntExist"))

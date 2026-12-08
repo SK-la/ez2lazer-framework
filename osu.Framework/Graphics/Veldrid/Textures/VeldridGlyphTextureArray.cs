@@ -8,6 +8,7 @@ using System.Diagnostics.CodeAnalysis;
 using osu.Framework.Development;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Textures;
+using osu.Framework.IO.Stores;
 using osu.Framework.Platform;
 using Veldrid;
 using PixelFormat = Veldrid.PixelFormat;
@@ -150,7 +151,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                 throw new InvalidOperationException("Glyph page no longer accepts coverage writes.");
         }
 
-        public bool TrySetRegionDataOwned(uint layer, int x, int y, int width, int height, byte[] coverage)
+        public bool TrySetRegionDataOwned(uint layer, int x, int y, int width, int height, byte[] coverage, Action? onUploaded = null)
         {
             ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(layer, layerCount);
             if (x < 0 || y < 0 || width <= 0 || height <= 0 || x > Width - width || y > Height - height)
@@ -164,7 +165,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
 
                 bool enqueue = uploads.Count == 0;
 
-                uploads.Enqueue(new LayerUpload(layer, x, y, width, height, coverage));
+                uploads.Enqueue(new LayerUpload(layer, x, y, width, height, coverage, onUploaded));
                 TextureUploadDrainer.LogIfQueueLarge(this, uploads.Count);
 
                 if (enqueue && !BypassTextureUploadQueueing)
@@ -197,7 +198,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                 ClosedForNewRegions = true;
             }
 
-            bool pace = SampledSinceLastUpload;
+            bool pace = FontStore.ShouldPaceSampledGlyphUploads(SampledSinceLastUpload);
             long paceStart = Stopwatch.GetTimestamp();
             int paced = 0;
 
@@ -219,6 +220,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                         uploads.Dequeue();
                 }
 
+                upload.OnUploaded?.Invoke();
                 renderer.TryBeginTextureUpload(upload.Width * upload.Height, true);
                 uploaded = true;
             }
@@ -335,6 +337,6 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             }, this);
         }
 
-        private sealed record LayerUpload(uint Layer, int X, int Y, int Width, int Height, byte[] Coverage);
+        private sealed record LayerUpload(uint Layer, int X, int Y, int Width, int Height, byte[] Coverage, Action? OnUploaded);
     }
 }

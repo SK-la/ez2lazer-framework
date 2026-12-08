@@ -779,6 +779,14 @@ namespace osu.Framework.Graphics.Sprites
             {
                 Texture texture = charactersBacking[i].Texture;
 
+                if (texture is GlyphAtlasRegion region)
+                {
+                    if (!region.IsResident)
+                        return false;
+
+                    continue;
+                }
+
                 if (!texture.UploadComplete)
                     return false;
             }

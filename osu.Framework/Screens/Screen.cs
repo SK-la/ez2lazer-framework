@@ -2,10 +2,12 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Diagnostics;
+using System.Threading;
 using osu.Framework.Allocation;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
-using osu.Framework.Logging;
+using osu.Framework.IO.Stores;
 using osu.Framework.Timing;
 
 namespace osu.Framework.Screens
@@ -26,17 +28,23 @@ namespace osu.Framework.Screens
             RelativeSizeAxes = Axes.Both;
         }
 
-        private const int glyph_presentation_frame_limit = 600;
+        // Long enough for the first filter to queue its titles, short enough that a settings scroll
+        // is not still uploading without a budget.
+        private const double first_presentation_settle_milliseconds = 100;
+
+        private static int awaitingFirstPresentationCount;
 
         private int glyphPresentationHolds;
-        private int glyphPresentationFrames;
+        private long awaitingSince;
+        private bool notedAwaiting;
 
         /// <summary>
-        /// The first draw waits until sprite text queued for this screen has glyphs resident on the GPU.
+        /// The screen has not yet finished its short unpaced glyph burst.
+        /// Text still draws as soon as its own glyphs are resident. This does not hide the screen.
         /// </summary>
         internal bool IsAwaitingFirstPresentation { get; private set; } = true;
 
-        internal override bool SkipDraw => IsAwaitingFirstPresentation;
+        internal static bool AnyAwaitingFirstPresentation => Volatile.Read(ref awaitingFirstPresentationCount) > 0;
 
         internal override bool UpdateSubTreeWhenNotPresent => IsAwaitingFirstPresentation;
 
@@ -50,20 +58,49 @@ namespace osu.Framework.Screens
 
         public override bool UpdateSubTree()
         {
+            if (IsAwaitingFirstPresentation && LoadState >= LoadState.Ready)
+                noteAwaiting();
+
             bool updated = base.UpdateSubTree();
 
             if (!IsAwaitingFirstPresentation)
                 return updated;
 
-            if (glyphPresentationHolds == 0)
-                IsAwaitingFirstPresentation = false;
-            else if (++glyphPresentationFrames >= glyph_presentation_frame_limit)
-            {
-                Logger.Log($"Showing {GetType().Name} with {glyphPresentationHolds} sprite texts still waiting for glyphs.", LoggingTarget.Performance);
-                IsAwaitingFirstPresentation = false;
-            }
+            if (notedAwaiting && Stopwatch.GetElapsedTime(awaitingSince).TotalMilliseconds >= first_presentation_settle_milliseconds)
+                finishFirstPresentation();
 
             return updated;
+        }
+
+        private void noteAwaiting()
+        {
+            if (notedAwaiting)
+                return;
+
+            notedAwaiting = true;
+            awaitingSince = Stopwatch.GetTimestamp();
+
+            if (Interlocked.Increment(ref awaitingFirstPresentationCount) == 1)
+                FontStore.HoldGlyphPacing = true;
+        }
+
+        private void finishFirstPresentation()
+        {
+            IsAwaitingFirstPresentation = false;
+
+            if (!notedAwaiting)
+                return;
+
+            notedAwaiting = false;
+
+            if (Interlocked.Decrement(ref awaitingFirstPresentationCount) == 0)
+                FontStore.HoldGlyphPacing = false;
+        }
+
+        protected override void Dispose(bool isDisposing)
+        {
+            finishFirstPresentation();
+            base.Dispose(isDisposing);
         }
 
         internal override void UpdateClock(IFrameBasedClock clock)

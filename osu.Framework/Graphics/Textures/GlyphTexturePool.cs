@@ -183,22 +183,37 @@ namespace osu.Framework.Graphics.Textures
 
         private bool tryCommitGlyph(GlyphPage page, int x, int y, int uploadWidth, int uploadHeight, byte[] coverage, int glyphWidth, int glyphHeight, out GlyphAtlasRegion? glyph)
         {
-            if (!page.Native.TrySetRegionDataOwned(0, x, y, uploadWidth, uploadHeight, coverage))
+            if (!tryQueueGlyph(page, x, y, uploadWidth, uploadHeight, coverage, glyphWidth, glyphHeight, out glyph))
             {
                 if (!tryAllocateGlyph(glyphWidth, glyphHeight, out GlyphPage? retryPage, out x, out y)
-                    || !retryPage!.Native.TrySetRegionDataOwned(0, x, y, uploadWidth, uploadHeight, coverage))
+                    || !tryQueueGlyph(retryPage!, x, y, uploadWidth, uploadHeight, coverage, glyphWidth, glyphHeight, out glyph))
                 {
                     glyph = null;
                     return false;
                 }
 
-                page = retryPage;
+                page = retryPage!;
             }
 
-            glyph = new GlyphAtlasRegion(page.Texture, new RectangleI(x + glyph_padding, y + glyph_padding, glyphWidth, glyphHeight), 0);
-            page.Allocations.Add(new GlyphAllocation(x, y, uploadWidth, uploadHeight, new WeakReference<GlyphAtlasRegion>(glyph)));
+            page.Allocations.Add(new GlyphAllocation(x, y, uploadWidth, uploadHeight, new WeakReference<GlyphAtlasRegion>(glyph!)));
             Interlocked.Increment(ref glyphCount);
             return true;
+        }
+
+        private static bool tryQueueGlyph(GlyphPage page, int x, int y, int uploadWidth, int uploadHeight, byte[] coverage, int glyphWidth, int glyphHeight, out GlyphAtlasRegion? glyph)
+        {
+            glyph = new GlyphAtlasRegion(page.Texture, new RectangleI(x + glyph_padding, y + glyph_padding, glyphWidth, glyphHeight), 0);
+            var resident = new WeakReference<GlyphAtlasRegion>(glyph);
+
+            if (page.Native.TrySetRegionDataOwned(0, x, y, uploadWidth, uploadHeight, coverage, () =>
+                {
+                    if (resident.TryGetTarget(out GlyphAtlasRegion? region))
+                        region.MarkUploaded();
+                }))
+                return true;
+
+            glyph = null;
+            return false;
         }
 
         private bool tryAllocateGlyph(int width, int height, out GlyphPage? page, out int x, out int y)
@@ -693,11 +708,21 @@ namespace osu.Framework.Graphics.Textures
 
         internal bool IsArrayGlyph => true;
 
+        private volatile bool resident;
+
+        /// <summary>
+        /// True after this glyph's own coverage has been uploaded.
+        /// Other glyphs still waiting on the same page do not keep this one blank.
+        /// </summary>
+        internal bool IsResident => resident;
+
         public GlyphAtlasRegion(Texture parent, RectangleI bounds, int layer)
             : base(parent, bounds, WrapMode.None, WrapMode.None)
         {
             ArrayTexture = parent;
             Layer = layer;
         }
+
+        internal void MarkUploaded() => resident = true;
     }
 }
