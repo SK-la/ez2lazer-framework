@@ -13,7 +13,7 @@ using osu.Framework.Graphics.Sprites;
 using osu.Framework.Graphics.Textures;
 using osuTK;
 
-namespace osu.Framework.Tests.Visual.Sprites
+namespace osu.Framework.Tests.Visual.Ez
 {
     public partial class TestSceneColorize : FrameworkTestScene
     {
