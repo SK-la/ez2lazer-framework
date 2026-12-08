@@ -97,7 +97,7 @@ namespace osu.Framework.Graphics.Rendering
             {
                 // After text is already on screen, keep each frame's upload small enough that the GPU
                 // does not spend the next present catching up. The first fill is not paced.
-                int pixelCap = osu.Framework.IO.Stores.FontStore.ShouldPaceGlyphWork ? 4096 : MaxPixelsUploadedPerFrame;
+                int pixelCap = FontStore.ShouldPaceGlyphWork ? 4096 : MaxPixelsUploadedPerFrame;
 
                 if (TextureUploadRegionsThisFrame >= MaxUploadsPerFrame)
                     return false;

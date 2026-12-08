@@ -667,23 +667,12 @@ namespace osu.Framework.Graphics.Textures
             int StagingReuseBlocked,
             int StagingSlotRecycled)
         {
-            public static Snapshot Capture()
-                => new(GlyphUploadDiagnostics.UploadTicks,
-                    GlyphUploadDiagnostics.MipmapTicks,
-                    GlyphUploadDiagnostics.GpuWaitTicks,
-                    GlyphUploadDiagnostics.RasterTicks,
-                    GlyphUploadDiagnostics.DeferredGlyphLoads,
-                    GlyphUploadDiagnostics.StagingReuseBlocked,
-                    GlyphUploadDiagnostics.StagingSlotRecycled);
+            public static Snapshot Capture() => new Snapshot(GlyphUploadDiagnostics.UploadTicks, GlyphUploadDiagnostics.MipmapTicks, GlyphUploadDiagnostics.GpuWaitTicks,
+                GlyphUploadDiagnostics.RasterTicks, GlyphUploadDiagnostics.DeferredGlyphLoads, GlyphUploadDiagnostics.StagingReuseBlocked, GlyphUploadDiagnostics.StagingSlotRecycled);
 
-            public Snapshot Minus(Snapshot earlier)
-                => new(UploadTicks - earlier.UploadTicks,
-                    MipmapTicks - earlier.MipmapTicks,
-                    GpuWaitTicks - earlier.GpuWaitTicks,
-                    RasterTicks - earlier.RasterTicks,
-                    DeferredGlyphLoads - earlier.DeferredGlyphLoads,
-                    StagingReuseBlocked - earlier.StagingReuseBlocked,
-                    StagingSlotRecycled - earlier.StagingSlotRecycled);
+            public Snapshot Minus(Snapshot earlier) => new Snapshot(UploadTicks - earlier.UploadTicks, MipmapTicks - earlier.MipmapTicks, GpuWaitTicks - earlier.GpuWaitTicks,
+                RasterTicks - earlier.RasterTicks, DeferredGlyphLoads - earlier.DeferredGlyphLoads, StagingReuseBlocked - earlier.StagingReuseBlocked,
+                StagingSlotRecycled - earlier.StagingSlotRecycled);
         }
     }
 

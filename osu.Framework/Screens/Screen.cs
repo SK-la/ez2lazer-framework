@@ -30,16 +30,15 @@ namespace osu.Framework.Screens
 
         private int glyphPresentationHolds;
         private int glyphPresentationFrames;
-        private bool awaitingFirstPresentation = true;
 
         /// <summary>
         /// The first draw waits until sprite text queued for this screen has glyphs resident on the GPU.
         /// </summary>
-        internal bool IsAwaitingFirstPresentation => awaitingFirstPresentation;
+        internal bool IsAwaitingFirstPresentation { get; private set; } = true;
 
-        internal override bool SkipDraw => awaitingFirstPresentation;
+        internal override bool SkipDraw => IsAwaitingFirstPresentation;
 
-        internal override bool UpdateSubTreeWhenNotPresent => awaitingFirstPresentation;
+        internal override bool UpdateSubTreeWhenNotPresent => IsAwaitingFirstPresentation;
 
         internal void RetainGlyphPresentation() => glyphPresentationHolds++;
 
@@ -53,15 +52,15 @@ namespace osu.Framework.Screens
         {
             bool updated = base.UpdateSubTree();
 
-            if (!awaitingFirstPresentation)
+            if (!IsAwaitingFirstPresentation)
                 return updated;
 
             if (glyphPresentationHolds == 0)
-                awaitingFirstPresentation = false;
+                IsAwaitingFirstPresentation = false;
             else if (++glyphPresentationFrames >= glyph_presentation_frame_limit)
             {
                 Logger.Log($"Showing {GetType().Name} with {glyphPresentationHolds} sprite texts still waiting for glyphs.", LoggingTarget.Performance);
-                awaitingFirstPresentation = false;
+                IsAwaitingFirstPresentation = false;
             }
 
             return updated;

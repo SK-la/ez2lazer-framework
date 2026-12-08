@@ -672,7 +672,7 @@ namespace osu.Framework.Benchmarks
                 glyphStore.LoadFontAsync().WaitSafely();
                 Fonts.AddTextureSource(glyphStore);
 
-                int needed = (1 + later_waves) * rows_per_wave * glyphs_per_row;
+                const int needed = (1 + later_waves) * rows_per_wave * glyphs_per_row;
                 var codepoints = new List<int>(needed);
 
                 for (int codepoint = 0x4e00; codepoint <= 0x9fff && codepoints.Count < needed; codepoint++)
@@ -747,24 +747,18 @@ namespace osu.Framework.Benchmarks
 
             private void markReady(int recorded)
             {
-                for (int wave = 0; wave < wavesAdded; wave++)
+                outer: for (int wave = 0; wave < wavesAdded; wave++)
                 {
                     if (waveReadyFrame[wave] >= 0)
                         continue;
-
-                    bool ready = true;
 
                     for (int i = 0; i < waves[wave].Count; i++)
                     {
                         if (!waves[wave][i].IsGlyphDrawReady)
                         {
-                            ready = false;
-                            break;
+                            continue outer;
                         }
                     }
-
-                    if (!ready)
-                        continue;
 
                     waveReadyFrame[wave] = recorded;
 
@@ -814,10 +808,10 @@ namespace osu.Framework.Benchmarks
 
                     if (from >= 0 && to >= from)
                     {
-                        for (int frameIndex = from; frameIndex <= to && frameIndex < recording.Frames; frameIndex++)
+                        for (int index = from; index <= to && index < recording.Frames; index++)
                         {
                             waveMax = Math.Max(waveMax,
-                                recording.UpdateTimes[frameIndex] + recording.DrawTimes[frameIndex] + recording.GpuTimes[frameIndex]);
+                                recording.UpdateTimes[index] + recording.DrawTimes[index] + recording.GpuTimes[index]);
                         }
                     }
 

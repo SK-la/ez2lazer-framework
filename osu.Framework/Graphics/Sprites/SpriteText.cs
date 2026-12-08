@@ -122,7 +122,7 @@ namespace osu.Framework.Graphics.Sprites
                 invalidate(true, true);
             }
 
-            if (glyphDrawReady)
+            if (IsGlyphDrawReady)
                 FontStore.NoteGlyphDrawReady();
 
             if (!charactersCache.IsValid && store != null && !string.IsNullOrEmpty(displayedText))
@@ -130,9 +130,9 @@ namespace osu.Framework.Graphics.Sprites
 
             bool uploadsReady = charactersCache.IsValid && areGlyphUploadsComplete();
 
-            if (uploadsReady != glyphDrawReady)
+            if (uploadsReady != IsGlyphDrawReady)
             {
-                glyphDrawReady = uploadsReady;
+                IsGlyphDrawReady = uploadsReady;
                 Invalidate(Invalidation.DrawNode);
             }
 
@@ -506,8 +506,6 @@ namespace osu.Framework.Graphics.Sprites
 
         private long glyphPreparationGroup;
 
-        private bool glyphDrawReady;
-
         private bool holdingScreenPresentation;
 
         private Screen presentationScreen;
@@ -515,7 +513,7 @@ namespace osu.Framework.Graphics.Sprites
         /// <summary>
         /// True after the current line has been laid out and its textures have been uploaded.
         /// </summary>
-        internal bool IsGlyphDrawReady => glyphDrawReady;
+        internal bool IsGlyphDrawReady { get; private set; }
 
         /// <summary>
         /// Glyph list to be passed to <see cref="TextBuilder"/>.
@@ -645,7 +643,7 @@ namespace osu.Framework.Graphics.Sprites
             base.Width = Math.Min(base.Width, MaxWidth);
 
             charactersCache.Validate();
-            glyphDrawReady = areGlyphUploadsComplete();
+            IsGlyphDrawReady = areGlyphUploadsComplete();
             glyphsBuiltAtGeneration = store.LoadGeneration;
             FontStore.ChargeLayout(Stopwatch.GetTimestamp() - layoutStart);
             updatePresentationWait();
@@ -781,7 +779,7 @@ namespace osu.Framework.Graphics.Sprites
             {
                 Texture texture = charactersBacking[i].Texture;
 
-                if (texture != null && !texture.UploadComplete)
+                if (!texture.UploadComplete)
                     return false;
             }
 
@@ -805,7 +803,7 @@ namespace osu.Framework.Graphics.Sprites
             bool wait = screen != null
                         && screen.IsAwaitingFirstPresentation
                         && !string.IsNullOrEmpty(displayedText)
-                        && !glyphDrawReady;
+                        && !IsGlyphDrawReady;
 
             if (wait && holdingScreenPresentation && presentationScreen == screen)
                 return;
