@@ -75,8 +75,6 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
         public bool SampledSinceLastUpload { get; private set; }
 
-        public bool NeedsGpuIdleBeforeUpload => SampledSinceLastUpload;
-
         public bool ClosedForNewRegions { get; private set; }
 
         public void MarkSampled(ulong frameIndex)

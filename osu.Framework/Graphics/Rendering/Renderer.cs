@@ -1170,8 +1170,6 @@ namespace osu.Framework.Graphics.Rendering
         {
             BeginGlyphPageUploads();
 
-            bool waitForGpu = false;
-
             lock (glyphTextureArraysLock)
             {
                 glyphTextureArraysToUpload.Clear();
@@ -1183,15 +1181,7 @@ namespace osu.Framework.Graphics.Rendering
                         continue;
 
                     glyphTextureArraysToUpload.Add(array);
-                    waitForGpu |= array.NeedsGpuIdleBeforeUpload;
                 }
-            }
-
-            if (waitForGpu)
-            {
-                long waitStart = Stopwatch.GetTimestamp();
-                WaitUntilIdle();
-                GlyphUploadDiagnostics.GpuWaitTicks += Stopwatch.GetTimestamp() - waitStart;
             }
 
             lock (glyphTextureArraysLock)
@@ -1200,6 +1190,8 @@ namespace osu.Framework.Graphics.Rendering
 
                 long uploadStart = Stopwatch.GetTimestamp();
 
+                // Glyph sampling and page updates are ordered on this renderer's command stream.
+                // Keep the dependency page-local instead of idling the entire GPU.
                 foreach (var array in glyphTextureArraysToUpload)
                 {
                     if (array.Available)
