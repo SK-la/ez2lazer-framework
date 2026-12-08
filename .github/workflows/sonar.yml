@@ -4,7 +4,7 @@ name: SonarQube
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [ opened, synchronize, reopened, ready_for_review ]
 
   push:
     branches:
@@ -13,10 +13,11 @@ on:
       - '**'
 
   issue_comment:
-    types: [created]
+    types: [ created ]
 
 env:
   SONAR_PROJECT_KEY: SK-la_ez2lazer-framework
+  OSU_TESTS_LOCAL_HTTPBIN: 1
 
 permissions:
   contents: read
@@ -49,6 +50,18 @@ jobs:
         with:
           dotnet-version: "11.0.x"
 
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: 1.26.1
+          cache: false
+
+      - name: Install httpbin
+        run: go install github.com/mccutchen/go-httpbin/v2/cmd/go-httpbin@v2.26.0
+
+      - name: Install .NET coverage tool
+        run: dotnet tool install dotnet-coverage --tool-path "${{ runner.temp }}\coverage" --version 18.12.0
+
       - name: Cache SonarQube Cloud packages
         uses: actions/cache@v4
         with:
@@ -71,6 +84,33 @@ jobs:
           New-Item -Path ${{ runner.temp }}\scanner -ItemType Directory -Force
           dotnet tool update dotnet-sonarscanner --tool-path ${{ runner.temp }}\scanner
 
+      - name: Run httpbin
+        shell: powershell
+        run: |
+          $goPath = (go env GOPATH).Trim()
+          $httpbinPath = Join-Path $goPath "bin\go-httpbin.exe"
+          $httpbinProcess = Start-Process -FilePath $httpbinPath -PassThru -WindowStyle Hidden
+          $deadline = [DateTime]::UtcNow.AddSeconds(30)
+
+          do {
+            try {
+              $response = Invoke-WebRequest -Uri "http://127.0.0.1:8080/status/200" -TimeoutSec 2
+              if ($response.StatusCode -eq 200) {
+                Write-Host "httpbin ready"
+                exit 0
+              }
+            } catch {
+            }
+
+            Start-Sleep -Seconds 1
+          } while ([DateTime]::UtcNow -lt $deadline)
+
+          if (-not $httpbinProcess.HasExited) {
+            Stop-Process -Id $httpbinProcess.Id -Force
+          }
+
+          throw "httpbin did not become ready"
+
       - name: Build and analyze
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -85,6 +125,7 @@ jobs:
             "/k:$env:SONAR_PROJECT_KEY",
             "/o:sk-la",
             "/d:sonar.token=$env:SONAR_TOKEN",
+            "/d:sonar.cs.vscoveragexml.reportsPaths=TestResults/coverage.xml",
             "/d:sonar.pullrequest.key=${env:PR_NUMBER}",
             "/d:sonar.pullrequest.branch=${env:PR_HEAD_REF}",
             "/d:sonar.pullrequest.base=${env:PR_BASE_REF}"
@@ -92,6 +133,13 @@ jobs:
           & "${{ runner.temp }}\scanner\dotnet-sonarscanner" @beginArgs
 
           dotnet build -c Release osu-framework.Desktop.slnf
+
+          New-Item -Path TestResults -ItemType Directory -Force | Out-Null
+          $coverageTool = Join-Path $env:RUNNER_TEMP "coverage\dotnet-coverage.exe"
+          & $coverageTool collect -f xml -o TestResults/coverage.xml dotnet test osu-framework.Desktop.slnf --configuration Release --no-build
+          if ($LASTEXITCODE -ne 0) {
+            throw "Tests failed with exit code $LASTEXITCODE"
+          }
 
           & "${{ runner.temp }}\scanner\dotnet-sonarscanner" end "/d:sonar.token=$env:SONAR_TOKEN"
 
@@ -120,6 +168,18 @@ jobs:
         with:
           dotnet-version: "11.0.x"
 
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: 1.26.1
+          cache: false
+
+      - name: Install httpbin
+        run: go install github.com/mccutchen/go-httpbin/v2/cmd/go-httpbin@v2.26.0
+
+      - name: Install .NET coverage tool
+        run: dotnet tool install dotnet-coverage --tool-path "${{ runner.temp }}\coverage" --version 18.12.0
+
       - name: Cache SonarQube Cloud packages
         uses: actions/cache@v4
         with:
@@ -142,6 +202,33 @@ jobs:
           New-Item -Path ${{ runner.temp }}\scanner -ItemType Directory -Force
           dotnet tool update dotnet-sonarscanner --tool-path ${{ runner.temp }}\scanner
 
+      - name: Run httpbin
+        shell: powershell
+        run: |
+          $goPath = (go env GOPATH).Trim()
+          $httpbinPath = Join-Path $goPath "bin\go-httpbin.exe"
+          $httpbinProcess = Start-Process -FilePath $httpbinPath -PassThru -WindowStyle Hidden
+          $deadline = [DateTime]::UtcNow.AddSeconds(30)
+
+          do {
+            try {
+              $response = Invoke-WebRequest -Uri "http://127.0.0.1:8080/status/200" -TimeoutSec 2
+              if ($response.StatusCode -eq 200) {
+                Write-Host "httpbin ready"
+                exit 0
+              }
+            } catch {
+            }
+
+            Start-Sleep -Seconds 1
+          } while ([DateTime]::UtcNow -lt $deadline)
+
+          if (-not $httpbinProcess.HasExited) {
+            Stop-Process -Id $httpbinProcess.Id -Force
+          }
+
+          throw "httpbin did not become ready"
+
       - name: Build and analyze
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -151,11 +238,19 @@ jobs:
             "begin",
             "/k:$env:SONAR_PROJECT_KEY",
             "/o:sk-la",
-            "/d:sonar.token=$env:SONAR_TOKEN"
+            "/d:sonar.token=$env:SONAR_TOKEN",
+            "/d:sonar.cs.vscoveragexml.reportsPaths=TestResults/coverage.xml"
           )
           & "${{ runner.temp }}\scanner\dotnet-sonarscanner" @beginArgs
 
           dotnet build -c Release osu-framework.Desktop.slnf
+
+          New-Item -Path TestResults -ItemType Directory -Force | Out-Null
+          $coverageTool = Join-Path $env:RUNNER_TEMP "coverage\dotnet-coverage.exe"
+          & $coverageTool collect -f xml -o TestResults/coverage.xml dotnet test osu-framework.Desktop.slnf --configuration Release --no-build
+          if ($LASTEXITCODE -ne 0) {
+            throw "Tests failed with exit code $LASTEXITCODE"
+          }
 
           & "${{ runner.temp }}\scanner\dotnet-sonarscanner" end "/d:sonar.token=$env:SONAR_TOKEN"
 
@@ -224,6 +319,18 @@ jobs:
         with:
           dotnet-version: "11.0.x"
 
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: 1.26.1
+          cache: false
+
+      - name: Install httpbin
+        run: go install github.com/mccutchen/go-httpbin/v2/cmd/go-httpbin@v2.26.0
+
+      - name: Install .NET coverage tool
+        run: dotnet tool install dotnet-coverage --tool-path "${{ runner.temp }}\coverage" --version 18.12.0
+
       - name: Cache SonarQube Cloud packages
         uses: actions/cache@v4
         with:
@@ -246,6 +353,33 @@ jobs:
           New-Item -Path ${{ runner.temp }}\scanner -ItemType Directory -Force
           dotnet tool update dotnet-sonarscanner --tool-path ${{ runner.temp }}\scanner
 
+      - name: Run httpbin
+        shell: powershell
+        run: |
+          $goPath = (go env GOPATH).Trim()
+          $httpbinPath = Join-Path $goPath "bin\go-httpbin.exe"
+          $httpbinProcess = Start-Process -FilePath $httpbinPath -PassThru -WindowStyle Hidden
+          $deadline = [DateTime]::UtcNow.AddSeconds(30)
+
+          do {
+            try {
+              $response = Invoke-WebRequest -Uri "http://127.0.0.1:8080/status/200" -TimeoutSec 2
+              if ($response.StatusCode -eq 200) {
+                Write-Host "httpbin ready"
+                exit 0
+              }
+            } catch {
+            }
+
+            Start-Sleep -Seconds 1
+          } while ([DateTime]::UtcNow -lt $deadline)
+
+          if (-not $httpbinProcess.HasExited) {
+            Stop-Process -Id $httpbinProcess.Id -Force
+          }
+
+          throw "httpbin did not become ready"
+
       - name: Build and analyze
         if: steps.pr.outputs.same_repo == 'true'
         env:
@@ -261,6 +395,7 @@ jobs:
             "/k:$env:SONAR_PROJECT_KEY",
             "/o:sk-la",
             "/d:sonar.token=$env:SONAR_TOKEN",
+            "/d:sonar.cs.vscoveragexml.reportsPaths=TestResults/coverage.xml",
             "/d:sonar.pullrequest.key=${env:PR_NUMBER}",
             "/d:sonar.pullrequest.branch=${env:PR_HEAD_REF}",
             "/d:sonar.pullrequest.base=${env:PR_BASE_REF}"
@@ -268,5 +403,12 @@ jobs:
           & "${{ runner.temp }}\scanner\dotnet-sonarscanner" @beginArgs
 
           dotnet build -c Release osu-framework.Desktop.slnf
+
+          New-Item -Path TestResults -ItemType Directory -Force | Out-Null
+          $coverageTool = Join-Path $env:RUNNER_TEMP "coverage\dotnet-coverage.exe"
+          & $coverageTool collect -f xml -o TestResults/coverage.xml dotnet test osu-framework.Desktop.slnf --configuration Release --no-build
+          if ($LASTEXITCODE -ne 0) {
+            throw "Tests failed with exit code $LASTEXITCODE"
+          }
 
           & "${{ runner.temp }}\scanner\dotnet-sonarscanner" end "/d:sonar.token=$env:SONAR_TOKEN"
