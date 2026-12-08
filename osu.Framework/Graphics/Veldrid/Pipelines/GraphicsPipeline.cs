@@ -362,8 +362,7 @@ namespace osu.Framework.Graphics.Veldrid.Pipelines
             if (currentIndexBuffer == null)
                 throw new InvalidOperationException("No index buffer bound.");
 
-            // A shader cannot be drawn until all its texture layouts have a resource set.
-            // Check before pipeline creation, as missing layouts leave null slots in the pipeline description.
+            // A shader cannot be drawn until every texture set has a resource. The layout object itself is filled below.
             for (int unit = 0; currentShader.GetTextureLayout(unit) != null; unit++)
             {
                 if (!attachedTextures.ContainsKey(unit))
@@ -373,25 +372,12 @@ namespace osu.Framework.Graphics.Veldrid.Pipelines
             pipelineDesc.PrimitiveTopology = topology;
             Array.Resize(ref pipelineDesc.ResourceLayouts, currentShader.LayoutCount);
 
-            // Activate texture layouts.
-            foreach (var (unit, _) in attachedTextures)
-            {
-                var layout = currentShader.GetTextureLayout(unit);
-                if (layout == null)
-                    continue;
-
-                pipelineDesc.ResourceLayouts[layout.Set] = layout.Layout;
-            }
-
-            // Activate uniform buffer layouts.
-            foreach (var (name, _) in attachedUniformBuffers)
-            {
-                var layout = currentShader.GetUniformBufferLayout(name);
-                if (layout == null)
-                    continue;
-
-                pipelineDesc.ResourceLayouts[layout.Set] = layout.Layout;
-            }
+            // D3D11 getConstantBufferBase dereferences every ResourceLayout below the slot being bound.
+            // Release builds strip that assert, so a null hole is a NullReferenceException.
+            // Array.Resize leaves new slots null and keeps stale layouts from the previous shader.
+            // Write every layout the shader declared before any resource set is bound.
+            if (!currentShader.FillResourceLayouts(pipelineDesc.ResourceLayouts))
+                return;
 
             // Activate the pipeline.
             Commands.SetPipeline(createPipeline());
