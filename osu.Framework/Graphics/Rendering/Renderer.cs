@@ -95,10 +95,14 @@ namespace osu.Framework.Graphics.Rendering
 
             if (!bypassBudget && TextureUploadRegionsThisFrame > 0)
             {
+                // After text is already on screen, keep each frame's upload small enough that the GPU
+                // does not spend the next present catching up. The first fill is not paced.
+                int pixelCap = FontStore.ShouldPaceGlyphWork ? 4096 : MaxPixelsUploadedPerFrame;
+
                 if (TextureUploadRegionsThisFrame >= MaxUploadsPerFrame)
                     return false;
 
-                if (uploadedPixelsThisFrame + pixels > MaxPixelsUploadedPerFrame)
+                if (uploadedPixelsThisFrame + pixels > pixelCap)
                     return false;
 
                 if (Stopwatch.GetTimestamp() >= textureUploadBudgetEnd)
@@ -1179,16 +1183,22 @@ namespace osu.Framework.Graphics.Rendering
                         continue;
 
                     glyphTextureArraysToUpload.Add(array);
-                    waitForGpu |= array.SampledSinceLastUpload;
+                    waitForGpu |= array.NeedsGpuIdleBeforeUpload;
                 }
             }
 
             if (waitForGpu)
+            {
+                long waitStart = Stopwatch.GetTimestamp();
                 WaitUntilIdle();
+                GlyphUploadDiagnostics.GpuWaitTicks += Stopwatch.GetTimestamp() - waitStart;
+            }
 
             lock (glyphTextureArraysLock)
             {
                 glyphTextureArraysForMipFlush.RemoveAll(a => !a.Available);
+
+                long uploadStart = Stopwatch.GetTimestamp();
 
                 foreach (var array in glyphTextureArraysToUpload)
                 {
@@ -1196,8 +1206,14 @@ namespace osu.Framework.Graphics.Rendering
                         array.Upload();
                 }
 
+                GlyphUploadDiagnostics.UploadTicks += Stopwatch.GetTimestamp() - uploadStart;
+
+                long mipStart = Stopwatch.GetTimestamp();
+
                 foreach (var array in glyphTextureArraysForMipFlush)
                     array.FlushPendingMipmaps();
+
+                GlyphUploadDiagnostics.MipmapTicks += Stopwatch.GetTimestamp() - mipStart;
 
                 glyphTextureArraysToUpload.Clear();
             }

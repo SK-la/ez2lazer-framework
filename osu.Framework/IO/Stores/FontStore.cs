@@ -67,10 +67,39 @@ namespace osu.Framework.IO.Stores
 
         internal static long GlyphLoadFrameId { get; private set; }
 
+        private static bool glyphDrawReadySeen;
+        private static long layoutChargedTicks;
+        private static bool layoutBudgetSpent;
+
+        /// <summary>
+        /// True on frames after some glyph text has already been drawn.
+        /// Later bursts are paced. The first presentation is not.
+        /// </summary>
+        internal static bool ShouldPaceGlyphWork { get; private set; }
+
+        internal static bool IsLayoutBudgetSpent => ShouldPaceGlyphWork && layoutBudgetSpent;
+
+        internal static void NoteGlyphDrawReady() => glyphDrawReadySeen = true;
+
+        internal static void ChargeLayout(long ticks)
+        {
+            if (!ShouldPaceGlyphWork || ticks <= 0)
+                return;
+
+            layoutChargedTicks += ticks;
+
+            if (layoutChargedTicks >= glyph_load_budget_ticks)
+                layoutBudgetSpent = true;
+        }
+
         internal static void BeginGlyphLoadFrame()
         {
             GlyphLoadFrameId++;
             rollGlyphLoadWindow();
+            ShouldPaceGlyphWork = glyphDrawReadySeen;
+            glyphDrawReadySeen = false;
+            layoutChargedTicks = 0;
+            layoutBudgetSpent = false;
         }
 
         internal static bool IsGlyphLoadBudgetSpent
@@ -115,7 +144,9 @@ namespace osu.Framework.IO.Stores
             if (spriteTextGlyphWorkStart == 0)
                 return;
 
-            glyphLoadChargedTicks += Stopwatch.GetTimestamp() - spriteTextGlyphWorkStart;
+            long elapsed = Stopwatch.GetTimestamp() - spriteTextGlyphWorkStart;
+            glyphLoadChargedTicks += elapsed;
+            GlyphUploadDiagnostics.RasterTicks += elapsed;
             spriteTextGlyphWorkStart = 0;
         }
 
@@ -718,6 +749,27 @@ namespace osu.Framework.IO.Stores
 
         internal virtual ITexturedCharacterGlyph GetForSpriteText(string fontName, int codepoint, bool useGlyphTextureArray)
             => get(fontName, codepoint, useGlyphTextureArray && ensureGlyphTexturePool() != null, out _, out _);
+
+        /// <summary>
+        /// True when this codepoint has a cache entry for the current load generation.
+        /// A cached null means the lookup already missed; it does not mean the glyph is drawable.
+        /// </summary>
+        internal bool TryGetCachedSpriteTextGlyph(string fontName, int codepoint, bool useGlyphTextureArray, out ITexturedCharacterGlyph glyph)
+        {
+            bool array = useGlyphTextureArray && ensureGlyphTexturePool() != null;
+            var cache = array ? arrayGlyphCache : namespacedGlyphCache;
+
+            if (!cache.TryGetValue((fontName, codepoint), out CachedGlyph existing)
+                || isLegacyGlyphInExplicitR8Mode(existing, array)
+                || (existing.Glyph == null && anyFontLoadPending))
+            {
+                glyph = null;
+                return false;
+            }
+
+            glyph = existing.Glyph;
+            return true;
+        }
 
         private ITexturedCharacterGlyph getForSpriteTextWithSource(string fontName, int codepoint, bool useGlyphTextureArray, out object source, out FontStore sourceOwner, out int sourcePriority)
         {

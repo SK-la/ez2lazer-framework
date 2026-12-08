@@ -177,8 +177,14 @@ namespace osu.Framework.Graphics.Rendering.Deferred
         protected override void BeginGlyphPageUploads()
             => glyphStagingRing.BeginFrame(FrameIndex);
 
-        void IVeldridRenderer.UpdateTextureArrayLayer(Texture texture, uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> data)
-            => Graphics.UpdateTextureArrayLayer(glyphStagingRing.Get(width, height, texture.Format), texture, layer, x, y, width, height, data);
+        bool IVeldridRenderer.UpdateTextureArrayLayer(Texture texture, uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> data)
+        {
+            if (!glyphStagingRing.TryGet(width, height, texture.Format, out Texture staging))
+                return false;
+
+            Graphics.UpdateTextureArrayLayer(staging, texture, layer, x, y, width, height, data);
+            return true;
+        }
 
         void IVeldridRenderer.GenerateMipmaps(VeldridTexture texture)
             => Graphics.Commands.GenerateMipmaps(texture.GetResourceList().Single().Texture);
@@ -191,6 +197,10 @@ namespace osu.Framework.Graphics.Rendering.Deferred
 
         bool IVeldridRenderer.UseStructuredBuffers
             => VeldridDevice.UseStructuredBuffers;
+
+        ulong IVeldridRenderer.CurrentExecution => Graphics.CurrentExecution;
+
+        ulong IVeldridRenderer.LastCompletedExecution => Graphics.LastCompletedExecution;
 
         GraphicsSurfaceType IVeldridRenderer.SurfaceType
             => VeldridDevice.SurfaceType;

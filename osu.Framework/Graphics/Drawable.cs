@@ -497,7 +497,7 @@ namespace osu.Framework.Graphics
 
             UpdateTransforms();
 
-            if (!IsPresent)
+            if (!IsPresent && !UpdateSubTreeWhenNotPresent)
                 return true;
 
             if (scheduler != null)
@@ -1354,6 +1354,18 @@ namespace osu.Framework.Graphics
         /// Can be forced always on with <see cref="AlwaysPresent"/>.
         /// </summary>
         public virtual bool IsPresent => AlwaysPresent || (Alpha > visibility_cutoff && DrawScale.X != 0 && DrawScale.Y != 0);
+
+        /// <summary>
+        /// When true, this drawable is updated while <see cref="IsPresent"/> is false.
+        /// Drawing is unchanged.
+        /// </summary>
+        internal virtual bool UpdateSubTreeWhenNotPresent => false;
+
+        /// <summary>
+        /// When true, this drawable and its children are left out of the draw tree.
+        /// Updates still run.
+        /// </summary>
+        internal virtual bool SkipDraw => false;
 
         private bool alwaysPresent;
 

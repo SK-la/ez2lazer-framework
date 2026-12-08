@@ -38,6 +38,13 @@ namespace osu.Framework.Graphics.Sprites
             {
                 base.ApplyState();
 
+                if (!Source.IsGlyphDrawReady)
+                {
+                    // Keep the previous quads until the replacement line's textures are uploaded.
+                    parts ??= new List<ScreenSpaceCharacterPart>();
+                    return;
+                }
+
                 updateScreenSpaceCharacters();
                 useGlyphTextureArray = Source.UsesGlyphTextureArrayLayout && Source.UsesDefaultTextureShader;
                 glyphArrayShader = Source.GlyphArrayTextureShader;
