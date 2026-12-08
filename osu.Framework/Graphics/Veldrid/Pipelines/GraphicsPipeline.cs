@@ -6,8 +6,8 @@ using System.Collections.Generic;
 using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Veldrid.Buffers;
+using osu.Framework.Graphics.Veldrid.Shaders;
 using osu.Framework.Graphics.Veldrid.Textures;
-using osu.Framework.Logging;
 using osu.Framework.Statistics;
 using Veldrid;
 
@@ -372,11 +372,12 @@ namespace osu.Framework.Graphics.Veldrid.Pipelines
             pipelineDesc.PrimitiveTopology = topology;
             Array.Resize(ref pipelineDesc.ResourceLayouts, currentShader.LayoutCount);
 
+            // D3D11 getConstantBufferBase dereferences every ResourceLayout below the slot being bound.
+            // Release builds strip that assert, so a null hole is a NullReferenceException.
+            // Array.Resize leaves new slots null and keeps stale layouts from the previous shader.
+            // Write every layout the shader declared before any resource set is bound.
             if (!currentShader.FillResourceLayouts(pipelineDesc.ResourceLayouts))
-            {
-                Logger.Log($"Shader '{currentShader}' declares resource layouts with missing or out-of-range sets; skipping draw.", LoggingTarget.Runtime, LogLevel.Error);
                 return;
-            }
 
             // Activate the pipeline.
             Commands.SetPipeline(createPipeline());
