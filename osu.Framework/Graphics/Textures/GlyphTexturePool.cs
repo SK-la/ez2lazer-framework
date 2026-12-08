@@ -203,8 +203,13 @@ namespace osu.Framework.Graphics.Textures
         private static bool tryQueueGlyph(GlyphPage page, int x, int y, int uploadWidth, int uploadHeight, byte[] coverage, int glyphWidth, int glyphHeight, out GlyphAtlasRegion? glyph)
         {
             glyph = new GlyphAtlasRegion(page.Texture, new RectangleI(x + glyph_padding, y + glyph_padding, glyphWidth, glyphHeight), 0);
+            var resident = new WeakReference<GlyphAtlasRegion>(glyph);
 
-            if (page.Native.TrySetRegionDataOwned(0, x, y, uploadWidth, uploadHeight, coverage, glyph.MarkUploaded))
+            if (page.Native.TrySetRegionDataOwned(0, x, y, uploadWidth, uploadHeight, coverage, () =>
+                {
+                    if (resident.TryGetTarget(out GlyphAtlasRegion? region))
+                        region.MarkUploaded();
+                }))
                 return true;
 
             glyph = null;
