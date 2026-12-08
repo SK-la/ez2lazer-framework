@@ -139,6 +139,9 @@ namespace osu.Framework.Graphics.Veldrid.Shaders
             VeldridShaderPart vertex = parts.Single(p => p.Type == ShaderPartType.Vertex);
             VeldridShaderPart fragment = parts.Single(p => p.Type == ShaderPartType.Fragment);
 
+            // Legacy vertex shaders may not provide newer fragment inputs. Supply defaults before linking.
+            vertex = vertex.WithDefaultOutputs(fragment.Inputs);
+
             // some attributes from the vertex output may not be used by the fragment shader, but that could break some renderers (e.g. D3D11).
             // therefore include any unused vertex output to a fragment shader as fragment input & output.
             fragment = fragment.WithPassthroughInput(vertex.Outputs);
