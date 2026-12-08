@@ -8,6 +8,7 @@ using System.Diagnostics.CodeAnalysis;
 using osu.Framework.Development;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Textures;
+using osu.Framework.IO.Stores;
 using osu.Framework.Platform;
 using Veldrid;
 using PixelFormat = Veldrid.PixelFormat;
@@ -197,7 +198,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                 ClosedForNewRegions = true;
             }
 
-            bool pace = SampledSinceLastUpload;
+            bool pace = FontStore.ShouldPaceSampledGlyphUploads(SampledSinceLastUpload);
             long paceStart = Stopwatch.GetTimestamp();
             int paced = 0;
 

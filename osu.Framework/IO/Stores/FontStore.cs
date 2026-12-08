@@ -72,10 +72,25 @@ namespace osu.Framework.IO.Stores
         private static bool layoutBudgetSpent;
 
         /// <summary>
-        /// True on frames after some glyph text has already been drawn.
-        /// Later bursts are paced. The first presentation is not.
+        /// True on frames after some glyph text has already been drawn,
+        /// unless a screen is still filling its first glyphs.
+        /// Later bursts are paced. That first fill is not, even when other chrome is already sampling the atlas.
         /// </summary>
-        internal static bool ShouldPaceGlyphWork { get; private set; }
+        internal static bool ShouldPaceGlyphWork => glyphWorkWasReady && !HoldGlyphPacing;
+
+        private static bool glyphWorkWasReady;
+
+        private static volatile bool holdGlyphPacing;
+
+        /// <summary>
+        /// Set while any screen is still in its first glyph fill.
+        /// Read on the draw thread when deciding whether a sampled atlas upload should yield.
+        /// </summary>
+        internal static bool HoldGlyphPacing
+        {
+            get => holdGlyphPacing;
+            set => holdGlyphPacing = value;
+        }
 
         internal static bool IsLayoutBudgetSpent => ShouldPaceGlyphWork && layoutBudgetSpent;
 
@@ -96,7 +111,7 @@ namespace osu.Framework.IO.Stores
         {
             GlyphLoadFrameId++;
             rollGlyphLoadWindow();
-            ShouldPaceGlyphWork = glyphDrawReadySeen;
+            glyphWorkWasReady = glyphDrawReadySeen;
             glyphDrawReadySeen = false;
             layoutChargedTicks = 0;
             layoutBudgetSpent = false;
@@ -104,6 +119,9 @@ namespace osu.Framework.IO.Stores
 
         internal static bool IsGlyphLoadBudgetSpent
             => ThreadSafety.IsUpdateThread && glyphLoadChargedTicks >= glyph_load_budget_ticks;
+
+        internal static bool ShouldPaceSampledGlyphUploads(bool sampledSinceLastUpload)
+            => sampledSinceLastUpload && ShouldPaceGlyphWork;
 
         [field: ThreadStatic]
         internal static bool SpriteTextGlyphLoadWasDeferred { get; private set; }

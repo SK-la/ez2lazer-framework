@@ -8,6 +8,7 @@ using System.Diagnostics.CodeAnalysis;
 using osu.Framework.Development;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Textures;
+using osu.Framework.IO.Stores;
 using osu.Framework.Platform;
 using osuTK.Graphics.ES30;
 
@@ -205,7 +206,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             GL.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
             GL.PixelStore(PixelStoreParameter.UnpackRowLength, 0);
 
-            bool pace = SampledSinceLastUpload;
+            bool pace = FontStore.ShouldPaceSampledGlyphUploads(SampledSinceLastUpload);
             long paceStart = Stopwatch.GetTimestamp();
             int paced = 0;
 
