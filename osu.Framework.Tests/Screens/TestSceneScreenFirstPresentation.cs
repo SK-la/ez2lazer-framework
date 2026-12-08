@@ -31,13 +31,9 @@ namespace osu.Framework.Tests.Screens
             });
 
             AddUntilStep("screen loaded", () => screen.LoadState == LoadState.Loaded);
-            AddUntilStep("noted the unpaced fill", () => screen.UpdatesWhileWaiting > 0);
-            AddAssert("screen is in the draw tree", () => screen.IsPresent && !screen.SkipDraw && screen.IsAwaitingFirstPresentation);
-            AddAssert("titles stay out until the fill finishes", () => screen.Text.SkipDraw);
-            AddAssert("already-visible chrome does not pace this fill", () => screen.SawPacingHeld && FontStore.HoldGlyphPacing);
-            AddStep("glyphs arrive", () => screen.ReleaseHold());
-            AddUntilStep("first fill finished", () => !screen.IsAwaitingFirstPresentation);
-            AddAssert("titles draw with the finished fill", () => !screen.Text.SkipDraw);
+            AddUntilStep("noted the unpaced fill", () => screen.UpdatesWhileWaiting > 0 && screen.SawPacingHeld && screen.SawTextInDrawTree);
+            AddAssert("screen draws during the short fill", () => screen.SawScreenDrawing);
+            AddUntilStep("unpaced window ended", () => !screen.IsAwaitingFirstPresentation);
             AddAssert("later uploads can be paced", () =>
             {
                 FontStore.NoteGlyphDrawReady();
@@ -66,6 +62,10 @@ namespace osu.Framework.Tests.Screens
             public int UpdatesWhileWaiting { get; private set; }
 
             public bool SawPacingHeld { get; private set; }
+
+            public bool SawScreenDrawing { get; private set; }
+
+            public bool SawTextInDrawTree { get; private set; }
 
             public SpriteText Text { get; private set; }
 
@@ -108,6 +108,8 @@ namespace osu.Framework.Tests.Screens
 
                 UpdatesWhileWaiting++;
                 SawPacingHeld = FontStore.HoldGlyphPacing;
+                SawScreenDrawing = !SkipDraw;
+                SawTextInDrawTree = Text != null && !Text.SkipDraw;
             }
 
             public void ReleaseHold()

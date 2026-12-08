@@ -516,12 +516,6 @@ namespace osu.Framework.Graphics.Sprites
         internal bool IsGlyphDrawReady { get; private set; }
 
         /// <summary>
-        /// Lines on a screen stay out of the draw tree until that screen's first fill is ready, so they appear together.
-        /// Non-text siblings keep drawing.
-        /// </summary>
-        internal override bool SkipDraw => presentationScreen?.IsAwaitingFirstPresentation == true;
-
-        /// <summary>
         /// Glyph list to be passed to <see cref="TextBuilder"/>.
         /// </summary>
         private readonly List<TextBuilderGlyph> charactersBacking = new List<TextBuilderGlyph>();
@@ -784,6 +778,14 @@ namespace osu.Framework.Graphics.Sprites
             for (int i = 0; i < charactersBacking.Count; i++)
             {
                 Texture texture = charactersBacking[i].Texture;
+
+                if (texture is GlyphAtlasRegion region)
+                {
+                    if (!region.IsResident)
+                        return false;
+
+                    continue;
+                }
 
                 if (!texture.UploadComplete)
                     return false;

@@ -8,7 +8,6 @@ using osu.Framework.Allocation;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.IO.Stores;
-using osu.Framework.Logging;
 using osu.Framework.Timing;
 
 namespace osu.Framework.Screens
@@ -29,23 +28,19 @@ namespace osu.Framework.Screens
             RelativeSizeAxes = Axes.Both;
         }
 
-        private const int glyph_presentation_frame_limit = 600;
-
-        // The first filter often binds text in UpdateAfterChildren, one update after this screen starts.
-        // Keep the unpaced fill open briefly so that text can register before pacing resumes.
+        // Long enough for the first filter to queue its titles, short enough that a settings scroll
+        // is not still uploading without a budget.
         private const double first_presentation_settle_milliseconds = 100;
 
         private static int awaitingFirstPresentationCount;
 
         private int glyphPresentationHolds;
-        private int glyphPresentationFrames;
         private long awaitingSince;
         private bool notedAwaiting;
 
         /// <summary>
-        /// Sprite text on this screen is still in its first glyph fill.
-        /// The screen keeps drawing. Uploads stay unpaced until the fill finishes,
-        /// so chrome that is already on screen cannot slice that fill into a multi-second blank.
+        /// The screen has not yet finished its short unpaced glyph burst.
+        /// Text still draws as soon as its own glyphs are resident. This does not hide the screen.
         /// </summary>
         internal bool IsAwaitingFirstPresentation { get; private set; } = true;
 
@@ -71,13 +66,8 @@ namespace osu.Framework.Screens
             if (!IsAwaitingFirstPresentation)
                 return updated;
 
-            if (glyphPresentationHolds == 0)
-            {
-                if (notedAwaiting && Stopwatch.GetElapsedTime(awaitingSince).TotalMilliseconds >= first_presentation_settle_milliseconds)
-                    finishFirstPresentation(false);
-            }
-            else if (++glyphPresentationFrames >= glyph_presentation_frame_limit)
-                finishFirstPresentation(true);
+            if (notedAwaiting && Stopwatch.GetElapsedTime(awaitingSince).TotalMilliseconds >= first_presentation_settle_milliseconds)
+                finishFirstPresentation();
 
             return updated;
         }
@@ -94,11 +84,8 @@ namespace osu.Framework.Screens
                 FontStore.HoldGlyphPacing = true;
         }
 
-        private void finishFirstPresentation(bool timedOut)
+        private void finishFirstPresentation()
         {
-            if (timedOut && glyphPresentationHolds > 0)
-                Logger.Log($"Showing {GetType().Name} with {glyphPresentationHolds} sprite texts still waiting for glyphs.", LoggingTarget.Performance);
-
             IsAwaitingFirstPresentation = false;
 
             if (!notedAwaiting)
@@ -112,7 +99,7 @@ namespace osu.Framework.Screens
 
         protected override void Dispose(bool isDisposing)
         {
-            finishFirstPresentation(false);
+            finishFirstPresentation();
             base.Dispose(isDisposing);
         }
 
