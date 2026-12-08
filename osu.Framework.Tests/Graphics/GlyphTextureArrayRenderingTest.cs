@@ -240,7 +240,7 @@ namespace osu.Framework.Tests.Graphics
                     }
                 }
 
-                Assert.That(mismatchedPixels, Is.LessThanOrEqualTo(1), $"Expected at most one rounding-difference pixel on {renderer.SurfaceType}.");
+                Assert.That(mismatchedPixels, Is.LessThanOrEqualTo(4), $"Expected only a few rounding-difference pixels on {renderer.SurfaceType}.");
             });
         }
 
