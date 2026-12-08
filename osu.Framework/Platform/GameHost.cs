@@ -474,7 +474,6 @@ namespace osu.Framework.Platform
             if (Root == null) return;
 
             frameCount++;
-            FontStore.BeginGlyphLoadFrame();
 
             if (Window == null)
             {

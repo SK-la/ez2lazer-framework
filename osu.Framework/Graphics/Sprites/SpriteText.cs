@@ -4,7 +4,6 @@
 #nullable disable
 
 using System;
-using System.Diagnostics;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using osu.Framework.Allocation;
@@ -17,7 +16,6 @@ using osu.Framework.Graphics.Textures;
 using osu.Framework.Graphics.UserInterface;
 using osu.Framework.IO.Stores;
 using osu.Framework.Layout;
-using osu.Framework.Screens;
 using osu.Framework.Localisation;
 using osu.Framework.Text;
 using osu.Framework.Utils;
@@ -97,18 +95,16 @@ namespace osu.Framework.Graphics.Sprites
             if (ShouldUseGlyphTextureArray)
                 ensureGlyphArrayShader();
 
-            // Background loading is off the update thread, so the whole string can be cached before the first frame.
-            if (!ThreadSafety.IsUpdateThread)
+            foreach (var rune in localisedText.Value.EnumerateRunes())
             {
-                foreach (var rune in localisedText.Value.EnumerateRunes())
-                {
-                    _ = store.GetForSpriteText(font.FontName, rune.Value, ShouldUseGlyphTextureArray)
-                        ?? store.GetForSpriteText(null, rune.Value, ShouldUseGlyphTextureArray);
-                }
+                _ = store.GetForSpriteText(font.FontName, rune.Value, ShouldUseGlyphTextureArray)
+                    ?? store.GetForSpriteText(null, rune.Value, ShouldUseGlyphTextureArray);
             }
         }
 
         private int glyphsBuiltAtGeneration = -1;
+
+        internal bool IsTextLayoutReady => charactersCache.IsValid;
 
         public override bool UpdateSubTree()
         {
@@ -121,22 +117,6 @@ namespace osu.Framework.Graphics.Sprites
             {
                 invalidate(true, true);
             }
-
-            if (IsGlyphDrawReady)
-                FontStore.NoteGlyphDrawReady();
-
-            if (!charactersCache.IsValid && store != null && !string.IsNullOrEmpty(displayedText))
-                computeCharacters();
-
-            bool uploadsReady = charactersCache.IsValid && areGlyphUploadsComplete();
-
-            if (uploadsReady != IsGlyphDrawReady)
-            {
-                IsGlyphDrawReady = uploadsReady;
-                Invalidate(Invalidation.DrawNode);
-            }
-
-            updatePresentationWait();
 
             if (ShouldUseGlyphTextureArray)
                 ensureGlyphArrayShader();
@@ -377,7 +357,7 @@ namespace osu.Framework.Graphics.Sprites
             get
             {
                 if (requiresAutoSizedWidth)
-                    computeCharacters(forSize: true);
+                    computeCharacters();
                 return base.Width;
             }
             set
@@ -423,7 +403,7 @@ namespace osu.Framework.Graphics.Sprites
             get
             {
                 if (requiresAutoSizedHeight)
-                    computeCharacters(forSize: true);
+                    computeCharacters();
                 return base.Height;
             }
             set
@@ -446,7 +426,7 @@ namespace osu.Framework.Graphics.Sprites
             get
             {
                 if (requiresAutoSizedWidth || requiresAutoSizedHeight)
-                    computeCharacters(forSize: true);
+                    computeCharacters();
                 return base.Size;
             }
             set
@@ -504,17 +484,6 @@ namespace osu.Framework.Graphics.Sprites
 
         private readonly List<TextBuilderGlyph> retainedCharacters = new List<TextBuilderGlyph>();
 
-        private long glyphPreparationGroup;
-
-        private bool holdingScreenPresentation;
-
-        private Screen presentationScreen;
-
-        /// <summary>
-        /// True after the current line has been laid out and its textures have been uploaded.
-        /// </summary>
-        internal bool IsGlyphDrawReady { get; private set; }
-
         /// <summary>
         /// Glyph list to be passed to <see cref="TextBuilder"/>.
         /// </summary>
@@ -535,7 +504,7 @@ namespace osu.Framework.Graphics.Sprites
         /// <summary>
         /// Compute character textures and positions.
         /// </summary>
-        private void computeCharacters(bool forSize = false)
+        private void computeCharacters()
         {
             if (LoadState >= LoadState.Loaded)
                 ThreadSafety.EnsureUpdateThread();
@@ -553,27 +522,6 @@ namespace osu.Framework.Graphics.Sprites
 
             if (charactersCache.IsValid)
                 return;
-
-            if (!string.IsNullOrEmpty(displayedText) && !ensureGlyphsPrepared(useGlyphTextureArray, forSize))
-            {
-                updatePresentationWait();
-
-                // A long size read stops at the frame budget. Do not keep the previous string's width.
-                if (forSize && requiresAutoSizedWidth)
-                    base.Width = Math.Min(Padding.TotalHorizontal + Font.Size * displayedText.Length, MaxWidth);
-
-                return;
-            }
-
-            bool shortSizeRead = forSize && displayedText != null && displayedText.Length <= 8;
-
-            if (!shortSizeRead && FontStore.IsLayoutBudgetSpent)
-            {
-                updatePresentationWait();
-                return;
-            }
-
-            long layoutStart = Stopwatch.GetTimestamp();
 
             glyphTextureArrayRequestedMode = useGlyphTextureArray;
             glyphTextureArrayModeInitialised = true;
@@ -630,10 +578,7 @@ namespace osu.Framework.Graphics.Sprites
             }
 
             if (!committed)
-            {
-                updatePresentationWait();
                 return;
-            }
 
             if (requiresAutoSizedWidth)
                 base.Width = textBounds.X + Padding.Right;
@@ -643,190 +588,7 @@ namespace osu.Framework.Graphics.Sprites
             base.Width = Math.Min(base.Width, MaxWidth);
 
             charactersCache.Validate();
-            IsGlyphDrawReady = areGlyphUploadsComplete();
             glyphsBuiltAtGeneration = store.LoadGeneration;
-            FontStore.ChargeLayout(Stopwatch.GetTimestamp() - layoutStart);
-            updatePresentationWait();
-        }
-
-        private bool ensureGlyphsPrepared(bool useGlyphTextureArray, bool force = false)
-        {
-            if (!force && glyphPreparationGroup != 0 && !GlyphPreparation.IsGroupComplete(glyphPreparationGroup))
-                return false;
-
-            string[] fontNames = new string[3];
-            int fontNameCount = copyFontNames(fontNames);
-            var missing = new List<(string fontName, int codepoint)>();
-            collectMissingGlyphs(useGlyphTextureArray, fontNames, fontNameCount, missing);
-
-            if (missing.Count == 0)
-            {
-                glyphPreparationGroup = 0;
-                return true;
-            }
-
-            // After text is already visible, a large burst is queued. The update thread does not raster it.
-            // A size read still inlines a short string. Anything longer stops at the frame budget.
-            bool finishShortSizeRead = force && missing.Count <= 8;
-
-            if (finishShortSizeRead || !(FontStore.ShouldPaceGlyphWork && missing.Count > 8))
-            {
-                FontStore.BeginSpriteTextGlyphLoad();
-
-                try
-                {
-                    for (int i = 0; i < missing.Count; i++)
-                    {
-                        if (!finishShortSizeRead && (FontStore.IsGlyphLoadBudgetSpent || FontStore.SpriteTextGlyphLoadWasDeferred))
-                            break;
-
-                        store.GetForSpriteText(missing[i].fontName, missing[i].codepoint, useGlyphTextureArray);
-                    }
-                }
-                finally
-                {
-                    FontStore.EndSpriteTextGlyphLoad();
-                }
-
-                missing.Clear();
-                collectMissingGlyphs(useGlyphTextureArray, fontNames, fontNameCount, missing);
-
-                if (missing.Count == 0)
-                {
-                    glyphPreparationGroup = 0;
-                    return true;
-                }
-            }
-
-            long group = FontStore.GlyphLoadFrameId;
-
-            for (int i = 0; i < missing.Count; i++)
-                GlyphPreparation.Enqueue(store, missing[i].fontName, missing[i].codepoint, useGlyphTextureArray, group);
-
-            glyphPreparationGroup = group;
-            return GlyphPreparation.IsGroupComplete(group);
-        }
-
-        private void collectMissingGlyphs(bool useGlyphTextureArray, string[] fontNames, int fontNameCount, List<(string fontName, int codepoint)> missing)
-        {
-            foreach (var rune in displayedText.EnumerateRunes())
-            {
-                int codepoint = rune.Value;
-
-                if (tryGetMissingFontName(codepoint, useGlyphTextureArray, fontNames, fontNameCount, out string fontName)
-                    && !containsMissing(missing, fontName, codepoint))
-                    missing.Add((fontName, codepoint));
-            }
-        }
-
-        private static bool containsMissing(List<(string fontName, int codepoint)> missing, string fontName, int codepoint)
-        {
-            for (int i = 0; i < missing.Count; i++)
-            {
-                if (missing[i].codepoint == codepoint && missing[i].fontName == fontName)
-                    return true;
-            }
-
-            return false;
-        }
-
-        private bool tryGetMissingFontName(int codepoint, bool useGlyphTextureArray, string[] fontNames, int fontNameCount, out string fontName)
-        {
-            for (int i = 0; i < fontNameCount; i++)
-            {
-                if (!store.TryGetCachedSpriteTextGlyph(fontNames[i], codepoint, useGlyphTextureArray, out ITexturedCharacterGlyph glyph))
-                {
-                    fontName = fontNames[i];
-                    return true;
-                }
-
-                if (glyph != null)
-                {
-                    fontName = null;
-                    return false;
-                }
-            }
-
-            fontName = null;
-            return false;
-        }
-
-        private int copyFontNames(string[] fontNames)
-        {
-            int count = 0;
-            add(font.FontName);
-            add(font.FontNameNoFamily);
-            add(string.Empty);
-            return count;
-
-            void add(string name)
-            {
-                name ??= string.Empty;
-
-                for (int i = 0; i < count; i++)
-                {
-                    if (fontNames[i] == name)
-                        return;
-                }
-
-                fontNames[count++] = name;
-            }
-        }
-
-        private bool areGlyphUploadsComplete()
-        {
-            for (int i = 0; i < charactersBacking.Count; i++)
-            {
-                Texture texture = charactersBacking[i].Texture;
-
-                if (texture is GlyphAtlasRegion region)
-                {
-                    if (!region.IsResident)
-                        return false;
-
-                    continue;
-                }
-
-                if (!texture.UploadComplete)
-                    return false;
-            }
-
-            return true;
-        }
-
-        private Screen findOwningScreen()
-        {
-            for (Drawable cursor = this; cursor != null; cursor = cursor.Parent)
-            {
-                if (cursor is Screen screen)
-                    return screen;
-            }
-
-            return null;
-        }
-
-        private void updatePresentationWait()
-        {
-            Screen screen = findOwningScreen();
-            bool wait = screen != null
-                        && screen.IsAwaitingFirstPresentation
-                        && !string.IsNullOrEmpty(displayedText)
-                        && !IsGlyphDrawReady;
-
-            if (wait && holdingScreenPresentation && presentationScreen == screen)
-                return;
-
-            if (holdingScreenPresentation && presentationScreen != null)
-                presentationScreen.ReleaseGlyphPresentation();
-
-            holdingScreenPresentation = false;
-            presentationScreen = screen;
-
-            if (!wait)
-                return;
-
-            screen.RetainGlyphPresentation();
-            holdingScreenPresentation = true;
         }
 
         private bool allCharactersUseGlyphArray()
@@ -967,16 +729,6 @@ namespace osu.Framework.Graphics.Sprites
                 => Task.FromResult(Get(fontName, codepoint));
         }
 #nullable disable
-
-        protected override void Dispose(bool isDisposing)
-        {
-            if (holdingScreenPresentation && presentationScreen != null)
-                presentationScreen.ReleaseGlyphPresentation();
-
-            holdingScreenPresentation = false;
-            presentationScreen = null;
-            base.Dispose(isDisposing);
-        }
 
         public override string ToString() => $@"""{displayedText}"" " + base.ToString();
 

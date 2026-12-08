@@ -11,7 +11,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using osu.Framework.Bindables;
 using osu.Framework.Configuration;
-using osu.Framework.Development;
 using osu.Framework.Graphics.Imaging;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Textures;
@@ -47,137 +46,6 @@ namespace osu.Framework.IO.Stores
         private readonly Lock arrayGlyphCacheLock = new Lock();
 
         private readonly SemaphoreSlim glyphPreloadLock = new SemaphoreSlim(1, 1);
-
-        // Uncached SpriteText glyphs are rasterised on the update thread. Work past the budget
-        // stays uncached so one tick cannot absorb a whole list of new characters.
-        private const double glyph_load_window_milliseconds = 8;
-        private const double glyph_load_budget_milliseconds = 2;
-
-        private static readonly long glyph_load_window_ticks = (long)(glyph_load_window_milliseconds * Stopwatch.Frequency / 1000d);
-        private static readonly long glyph_load_budget_ticks = (long)(glyph_load_budget_milliseconds * Stopwatch.Frequency / 1000d);
-
-        private static long glyphLoadWindowStart;
-        private static long glyphLoadChargedTicks;
-
-        [ThreadStatic]
-        private static int spriteTextGlyphLoadDepth;
-
-        [ThreadStatic]
-        private static long spriteTextGlyphWorkStart;
-
-        internal static long GlyphLoadFrameId { get; private set; }
-
-        private static bool glyphDrawReadySeen;
-        private static long layoutChargedTicks;
-        private static bool layoutBudgetSpent;
-
-        /// <summary>
-        /// True on frames after some glyph text has already been drawn,
-        /// unless a screen is still filling its first glyphs.
-        /// Later bursts are paced. That first fill is not, even when other chrome is already sampling the atlas.
-        /// </summary>
-        internal static bool ShouldPaceGlyphWork => glyphWorkWasReady && !HoldGlyphPacing;
-
-        private static bool glyphWorkWasReady;
-
-        private static volatile bool holdGlyphPacing;
-
-        /// <summary>
-        /// Set while any screen is still in its first glyph fill.
-        /// Read on the draw thread when deciding whether a sampled atlas upload should yield.
-        /// </summary>
-        internal static bool HoldGlyphPacing
-        {
-            get => holdGlyphPacing;
-            set => holdGlyphPacing = value;
-        }
-
-        internal static bool IsLayoutBudgetSpent => ShouldPaceGlyphWork && layoutBudgetSpent;
-
-        internal static void NoteGlyphDrawReady() => glyphDrawReadySeen = true;
-
-        internal static void ChargeLayout(long ticks)
-        {
-            if (!ShouldPaceGlyphWork || ticks <= 0)
-                return;
-
-            layoutChargedTicks += ticks;
-
-            if (layoutChargedTicks >= glyph_load_budget_ticks)
-                layoutBudgetSpent = true;
-        }
-
-        internal static void BeginGlyphLoadFrame()
-        {
-            GlyphLoadFrameId++;
-            rollGlyphLoadWindow();
-            glyphWorkWasReady = glyphDrawReadySeen;
-            glyphDrawReadySeen = false;
-            layoutChargedTicks = 0;
-            layoutBudgetSpent = false;
-        }
-
-        internal static bool IsGlyphLoadBudgetSpent
-            => ThreadSafety.IsUpdateThread && glyphLoadChargedTicks >= glyph_load_budget_ticks;
-
-        internal static bool ShouldPaceSampledGlyphUploads(bool sampledSinceLastUpload)
-            => sampledSinceLastUpload && ShouldPaceGlyphWork;
-
-        [field: ThreadStatic]
-        internal static bool SpriteTextGlyphLoadWasDeferred { get; private set; }
-
-        internal static void BeginSpriteTextGlyphLoad() => spriteTextGlyphLoadDepth++;
-
-        internal static bool EndSpriteTextGlyphLoad()
-        {
-            chargeOutstandingGlyphLoad();
-
-            bool deferred = SpriteTextGlyphLoadWasDeferred;
-
-            if (--spriteTextGlyphLoadDepth == 0)
-                SpriteTextGlyphLoadWasDeferred = false;
-
-            return deferred;
-        }
-
-        private static bool tryReserveGlyphLoad()
-        {
-            if (spriteTextGlyphLoadDepth <= 0 || !ThreadSafety.IsUpdateThread)
-                return true;
-
-            chargeOutstandingGlyphLoad();
-
-            if (glyphLoadChargedTicks >= glyph_load_budget_ticks)
-            {
-                SpriteTextGlyphLoadWasDeferred = true;
-                return false;
-            }
-
-            spriteTextGlyphWorkStart = Stopwatch.GetTimestamp();
-            return true;
-        }
-
-        private static void chargeOutstandingGlyphLoad()
-        {
-            if (spriteTextGlyphWorkStart == 0)
-                return;
-
-            long elapsed = Stopwatch.GetTimestamp() - spriteTextGlyphWorkStart;
-            glyphLoadChargedTicks += elapsed;
-            GlyphUploadDiagnostics.RasterTicks += elapsed;
-            spriteTextGlyphWorkStart = 0;
-        }
-
-        private static void rollGlyphLoadWindow()
-        {
-            long now = Stopwatch.GetTimestamp();
-
-            if (glyphLoadWindowStart != 0 && now - glyphLoadWindowStart < glyph_load_window_ticks)
-                return;
-
-            glyphLoadWindowStart = now;
-            glyphLoadChargedTicks = 0;
-        }
 
         private readonly Lock childStoreLoadLock = new Lock();
 
@@ -229,6 +97,9 @@ namespace osu.Framework.IO.Stores
         {
             this.cacheStorage = cacheStorage;
             Renderer = renderer;
+
+            if (Atlas != null)
+                Atlas.DrainUploadsCompletely = true;
         }
 
         internal bool UsesGlyphTextureArray
@@ -768,27 +639,6 @@ namespace osu.Framework.IO.Stores
         internal virtual ITexturedCharacterGlyph GetForSpriteText(string fontName, int codepoint, bool useGlyphTextureArray)
             => get(fontName, codepoint, useGlyphTextureArray && ensureGlyphTexturePool() != null, out _, out _);
 
-        /// <summary>
-        /// True when this codepoint has a cache entry for the current load generation.
-        /// A cached null means the lookup already missed; it does not mean the glyph is drawable.
-        /// </summary>
-        internal bool TryGetCachedSpriteTextGlyph(string fontName, int codepoint, bool useGlyphTextureArray, out ITexturedCharacterGlyph glyph)
-        {
-            bool array = useGlyphTextureArray && ensureGlyphTexturePool() != null;
-            var cache = array ? arrayGlyphCache : namespacedGlyphCache;
-
-            if (!cache.TryGetValue((fontName, codepoint), out CachedGlyph existing)
-                || isLegacyGlyphInExplicitR8Mode(existing, array)
-                || (existing.Glyph == null && anyFontLoadPending))
-            {
-                glyph = null;
-                return false;
-            }
-
-            glyph = existing.Glyph;
-            return true;
-        }
-
         private ITexturedCharacterGlyph getForSpriteTextWithSource(string fontName, int codepoint, bool useGlyphTextureArray, out object source, out FontStore sourceOwner, out int sourcePriority)
         {
             ITexturedCharacterGlyph glyph = GetForSpriteText(fontName, codepoint, useGlyphTextureArray);
@@ -870,13 +720,6 @@ namespace osu.Framework.IO.Stores
         {
             retry:
 
-            if (SpriteTextGlyphLoadWasDeferred)
-            {
-                source = null;
-                sourcePriority = -1;
-                return null;
-            }
-
             var key = (fontName, codepoint);
             source = null;
             sourcePriority = -1;
@@ -912,13 +755,6 @@ namespace osu.Framework.IO.Stores
 
                 if ((fontNameMatches || useColourEmojiStore) && store.HasGlyph(codepoint))
                 {
-                    if (!tryReserveGlyphLoad())
-                    {
-                        source = null;
-                        sourcePriority = -1;
-                        return null;
-                    }
-
                     string textureName = codepoint <= char.MaxValue && shouldUseLiteralGlyphKey((char)codepoint)
                         ? $"{store.FontName}/{(char)codepoint}"
                         : $"{store.FontName}/{codepoint:x4}";
@@ -1099,13 +935,6 @@ namespace osu.Framework.IO.Stores
                     nestedSource = store;
                     nestedSourceOwner = this;
                     nestedSourcePriority = lookupPriority;
-                }
-
-                if (SpriteTextGlyphLoadWasDeferred)
-                {
-                    source = null;
-                    sourcePriority = -1;
-                    return null;
                 }
 
                 if (nestedGlyph != null)

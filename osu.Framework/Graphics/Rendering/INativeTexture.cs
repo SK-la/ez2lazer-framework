@@ -72,6 +72,8 @@ namespace osu.Framework.Graphics.Rendering
         /// </summary>
         bool BypassTextureUploadQueueing { get; set; }
 
+        internal bool DrainUploadsCompletely { get; set; }
+
         /// <summary>
         /// Whether the latest data has been uploaded.
         /// </summary>

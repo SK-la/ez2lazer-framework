@@ -72,26 +72,26 @@ namespace osu.Framework.Graphics.Veldrid
                 }
             }
 
-            Span<StagingTextureState> states = stackalloc StagingTextureState[MAX_TEXTURES];
-            int stateCount = 0;
+            int reusableSlotIndex = -1;
 
             for (int i = 0; i < slot.Count; i++)
             {
                 SlotTexture candidate = slot[i];
 
-                if (candidate.IsPageTexture)
+                if (candidate.IsPageTexture
+                    || !IsReusable(
+                        new StagingTextureState(candidate.ExecutionIndex, (int)candidate.Texture.Width, (int)candidate.Texture.Height, (int)candidate.Texture.Format),
+                        pipeline.LastCompletedExecution, width, height, (int)format))
                     continue;
 
-                states[stateCount++] = new StagingTextureState(candidate.ExecutionIndex, (int)candidate.Texture.Width, (int)candidate.Texture.Height,
-                    (int)candidate.Texture.Format);
+                reusableSlotIndex = i;
+                break;
             }
 
-            int reusable = FindReusableIndex(states[..stateCount], pipeline.LastCompletedExecution, width, height, (int)format);
-
-            if (reusable >= 0)
+            if (reusableSlotIndex >= 0)
             {
-                SlotTexture existing = slot[reusable];
-                slot[reusable] = existing with { ExecutionIndex = pipeline.CurrentExecution };
+                SlotTexture existing = slot[reusableSlotIndex];
+                slot[reusableSlotIndex] = existing with { ExecutionIndex = pipeline.CurrentExecution };
                 GlyphUploadDiagnostics.StagingSlotRecycled++;
                 texture = existing.Texture;
                 sourceX = 0;
@@ -116,7 +116,7 @@ namespace osu.Framework.Graphics.Veldrid
                 return true;
             }
 
-            GlyphUploadDiagnostics.StagingReuseBlocked++;
+            GlyphUploadDiagnostics.PageStagingFallbackCount++;
             texture = create((int)destination.Width, (int)destination.Height, format);
             slot.Add(new SlotTexture(texture, pipeline.CurrentExecution, destination, IsPageTexture: true));
             sourceX = x;

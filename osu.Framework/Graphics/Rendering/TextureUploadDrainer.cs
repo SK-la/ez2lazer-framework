@@ -10,7 +10,7 @@ namespace osu.Framework.Graphics.Rendering
 {
     /// <summary>
     /// Shared drain path for a texture's local <see cref="ITextureUpload"/> queue.
-    /// Respects the renderer's per-frame region / pixel / time budget so one atlas cannot dump thousands of uploads in a single draw call.
+    /// Drains the local queue, respecting frame budgets unless the caller requires a complete upload.
     /// </summary>
     internal static class TextureUploadDrainer
     {
@@ -23,7 +23,7 @@ namespace osu.Framework.Graphics.Rendering
             Logger.Log($"Texture [{name}] {texture.Width}x{texture.Height} upload queue is large ({queueCount})", LoggingTarget.Performance);
         }
 
-        public static int Drain(Queue<ITextureUpload> uploadQueue, IRenderer renderer, bool bypassQueueing, Action<ITextureUpload> performUpload)
+        public static int Drain(Queue<ITextureUpload> uploadQueue, IRenderer renderer, bool bypassQueueing, bool drainCompletely, Action<ITextureUpload> performUpload)
         {
             int uploaded = 0;
 
@@ -39,7 +39,7 @@ namespace osu.Framework.Graphics.Rendering
                     upload = uploadQueue.Peek();
                     int pixels = Math.Max(0, upload.Bounds.Width * upload.Bounds.Height);
 
-                    if (!renderer.TryBeginTextureUpload(pixels, bypassQueueing))
+                    if (!renderer.TryBeginTextureUpload(pixels, bypassBudget: bypassQueueing || drainCompletely, consumeBudget: !drainCompletely))
                         break;
 
                     uploadQueue.Dequeue();

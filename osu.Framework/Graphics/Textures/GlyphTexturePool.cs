@@ -4,7 +4,6 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using osu.Framework.Configuration;
@@ -668,35 +667,22 @@ namespace osu.Framework.Graphics.Textures
         public static long UploadTicks;
         public static long MipmapTicks;
         public static long GpuWaitTicks;
-        public static long RasterTicks;
-        public static int DeferredGlyphLoads;
-        public static int StagingReuseBlocked;
+        public static int PageStagingFallbackCount;
         public static int StagingSlotRecycled;
 
         internal readonly record struct Snapshot(
             long UploadTicks,
             long MipmapTicks,
             long GpuWaitTicks,
-            long RasterTicks,
-            int DeferredGlyphLoads,
-            int StagingReuseBlocked,
+            int PageStagingFallbacks,
             int StagingSlotRecycled)
         {
             public static Snapshot Capture() => new Snapshot(GlyphUploadDiagnostics.UploadTicks, GlyphUploadDiagnostics.MipmapTicks, GlyphUploadDiagnostics.GpuWaitTicks,
-                GlyphUploadDiagnostics.RasterTicks, GlyphUploadDiagnostics.DeferredGlyphLoads, GlyphUploadDiagnostics.StagingReuseBlocked, GlyphUploadDiagnostics.StagingSlotRecycled);
+                GlyphUploadDiagnostics.PageStagingFallbackCount, GlyphUploadDiagnostics.StagingSlotRecycled);
 
             public Snapshot Minus(Snapshot earlier) => new Snapshot(UploadTicks - earlier.UploadTicks, MipmapTicks - earlier.MipmapTicks, GpuWaitTicks - earlier.GpuWaitTicks,
-                RasterTicks - earlier.RasterTicks, DeferredGlyphLoads - earlier.DeferredGlyphLoads, StagingReuseBlocked - earlier.StagingReuseBlocked,
-                StagingSlotRecycled - earlier.StagingSlotRecycled);
+                PageStagingFallbacks - earlier.PageStagingFallbacks, StagingSlotRecycled - earlier.StagingSlotRecycled);
         }
-    }
-
-    internal static class GlyphUploadPace
-    {
-        private static readonly long slice_ticks = (long)(2d * Stopwatch.Frequency / 1000d);
-
-        public static bool ShouldYield(bool pace, int completedInSlice, long startedAt)
-            => pace && completedInSlice > 0 && Stopwatch.GetTimestamp() - startedAt >= slice_ticks;
     }
 
     // Sub-rectangle of one R8 glyph page, not a FontStore RGBA atlas page.

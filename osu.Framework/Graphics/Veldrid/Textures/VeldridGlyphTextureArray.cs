@@ -3,12 +3,10 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using osu.Framework.Development;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Textures;
-using osu.Framework.IO.Stores;
 using osu.Framework.Platform;
 using Veldrid;
 using PixelFormat = Veldrid.PixelFormat;
@@ -102,6 +100,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
         ulong INativeTexture.TotalBindCount { get; set; }
 
         public bool BypassTextureUploadQueueing { get; set; }
+        bool INativeTexture.DrainUploadsCompletely { get; set; }
 
         public bool UploadComplete
         {
@@ -192,21 +191,12 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                 ClosedForNewRegions = true;
             }
 
-            bool pace = FontStore.ShouldPaceSampledGlyphUploads(SampledSinceLastUpload);
-            long paceStart = Stopwatch.GetTimestamp();
-            int paced = 0;
-
             while (tryPeekUpload(out LayerUpload? upload))
             {
-                if (GlyphUploadPace.ShouldYield(pace, paced, paceStart))
-                    break;
-
                 ensureResources();
 
                 if (!renderer.UpdateTextureArrayLayer(resources!.Texture, upload.Layer, upload.X, upload.Y, upload.Width, upload.Height, upload.Coverage))
                     break;
-
-                paced++;
 
                 lock (uploads)
                 {
