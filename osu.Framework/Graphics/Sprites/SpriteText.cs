@@ -128,6 +128,9 @@ namespace osu.Framework.Graphics.Sprites
             if (charactersCache.IsValid && glyphTextureArrayModeInitialised && glyphTextureArrayRequestedMode != ShouldUseGlyphTextureArray)
                 invalidate(true, true);
 
+            if (IsGlyphDrawReady && glyphTextureArrayModeInitialised && glyphTextureArrayRequestedMode && ShouldUseGlyphTextureArray)
+                FontStore.NoteGlyphDrawReady();
+
             if (!charactersCache.IsValid && store != null && !string.IsNullOrEmpty(displayedText))
                 computeCharacters();
 
@@ -562,10 +565,7 @@ namespace osu.Framework.Graphics.Sprites
                 // Keep the previous committed size until replacement glyph metrics are available.
                 if (forSize && requiresAutoSizedWidth)
                 {
-                    if (charactersBacking.Count == 0)
-                        base.Width = Math.Min(Padding.TotalHorizontal + Font.Size * displayedText.Length, MaxWidth);
-                    else
-                        base.Width = Math.Min(base.Width, MaxWidth);
+                    base.Width = charactersBacking.Count == 0 ? Math.Min(Padding.TotalHorizontal + Font.Size * displayedText.Length, MaxWidth) : Math.Min(base.Width, MaxWidth);
                 }
 
                 return;
@@ -674,33 +674,7 @@ namespace osu.Framework.Graphics.Sprites
             if (missing.Count == 0)
                 return true;
 
-            // Paced layouts never raster missing glyphs on the update thread.
-            if (useGlyphTextureArray || !FontStore.ShouldPaceGlyphWork)
-            {
-                FontStore.BeginSpriteTextGlyphLoad();
-
-                try
-                {
-                    for (int i = 0; i < missing.Count; i++)
-                    {
-                        if (!useGlyphTextureArray && (FontStore.IsGlyphLoadBudgetSpent || FontStore.SpriteTextGlyphLoadWasDeferred))
-                            break;
-
-                        store.GetForSpriteText(missing[i].fontName, missing[i].codepoint, useGlyphTextureArray);
-                    }
-                }
-                finally
-                {
-                    FontStore.EndSpriteTextGlyphLoad();
-                }
-
-                missing.Clear();
-                collectMissingGlyphs(useGlyphTextureArray, fontNames, fontNameCount, missing);
-
-                if (missing.Count == 0)
-                    return true;
-            }
-
+            // R8 misses are prepared off the update thread to avoid unbounded first-fill rasterisation.
             var group = new GlyphPreparation.Group();
 
             for (int i = 0; i < missing.Count; i++)
