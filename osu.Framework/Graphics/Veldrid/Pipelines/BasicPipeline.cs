@@ -144,9 +144,12 @@ namespace osu.Framework.Graphics.Veldrid.Pipelines
             => UpdateTextureArrayLayer(stagingPool.Get(width, height, texture.Format), texture, layer, x, y, width, height, data);
 
         public void UpdateTextureArrayLayer(Texture staging, Texture texture, uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> data)
+            => UpdateTextureArrayLayer(staging, texture, layer, x, y, width, height, data, 0, 0);
+
+        public void UpdateTextureArrayLayer(Texture staging, Texture texture, uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> data, int stagingX, int stagingY)
         {
-            VeldridDevice.Device.UpdateTexture(staging, data, 0, 0, 0, (uint)width, (uint)height, 1, 0, 0);
-            Commands.CopyTexture(staging, 0, 0, 0, 0, 0, texture, (uint)x, (uint)y, 0, 0, layer, (uint)width, (uint)height, 1, 1);
+            VeldridDevice.Device.UpdateTexture(staging, data, (uint)stagingX, (uint)stagingY, 0, (uint)width, (uint)height, 1, 0, 0);
+            Commands.CopyTexture(staging, (uint)stagingX, (uint)stagingY, 0, 0, 0, texture, (uint)x, (uint)y, 0, 0, layer, (uint)width, (uint)height, 1, 1);
         }
 
         /// <summary>

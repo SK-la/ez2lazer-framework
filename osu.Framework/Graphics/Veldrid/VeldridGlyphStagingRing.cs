@@ -12,13 +12,14 @@ namespace osu.Framework.Graphics.Veldrid
 {
     /// <summary>
     /// Staging textures for glyph page copies. A texture is reused only after the execution that last
-    /// copied from it has signaled. A slot can hold other copies that are still in flight; those are
-    /// left alone. New textures stop once the slot is full, and the caller keeps the upload queued.
+    /// copied from it has signaled. When a frame slot reaches its small-texture limit, further glyphs
+    /// share a page-sized staging texture using their non-overlapping atlas coordinates.
     /// </summary>
     internal sealed class VeldridGlyphStagingRing : IDisposable
     {
         internal const int RETAINED_TEXTURES = 8;
         internal const int MAX_TEXTURES = 32;
+        private const int retained_page_textures = 4;
         private const int default_frames_in_flight = 3;
 
         private readonly GraphicsPipeline pipeline;
@@ -41,34 +42,85 @@ namespace osu.Framework.Graphics.Veldrid
             trimCompleted(slots[currentSlot], pipeline.LastCompletedExecution);
         }
 
-        public bool TryGet(int width, int height, PixelFormat format, out Texture texture)
+        public bool TryGet(Texture destination, int x, int y, int width, int height, PixelFormat format, out Texture texture, out int sourceX, out int sourceY)
         {
             List<SlotTexture> slot = slots[currentSlot];
-            Span<StagingTextureState> states = stackalloc StagingTextureState[slot.Count];
+
+            for (int i = slot.Count - 1; i >= 0; i--)
+            {
+                SlotTexture existing = slot[i];
+
+                if (!existing.IsPageTexture || !ReferenceEquals(existing.Destination, destination) || existing.Texture.Format != format)
+                    continue;
+
+                if (existing.ExecutionIndex == pipeline.CurrentExecution)
+                {
+                    texture = existing.Texture;
+                    sourceX = x;
+                    sourceY = y;
+                    return true;
+                }
+
+                if (existing.ExecutionIndex <= pipeline.LastCompletedExecution)
+                {
+                    slot[i] = existing with { ExecutionIndex = pipeline.CurrentExecution };
+                    texture = existing.Texture;
+                    sourceX = x;
+                    sourceY = y;
+                    GlyphUploadDiagnostics.StagingSlotRecycled++;
+                    return true;
+                }
+            }
+
+            Span<StagingTextureState> states = stackalloc StagingTextureState[MAX_TEXTURES];
+            int stateCount = 0;
 
             for (int i = 0; i < slot.Count; i++)
-                states[i] = new StagingTextureState(slot[i].ExecutionIndex, (int)slot[i].Texture.Width, (int)slot[i].Texture.Height, (int)slot[i].Texture.Format);
+            {
+                SlotTexture candidate = slot[i];
 
-            int reusable = FindReusableIndex(states, pipeline.LastCompletedExecution, width, height, (int)format);
+                if (candidate.IsPageTexture)
+                    continue;
+
+                states[stateCount++] = new StagingTextureState(candidate.ExecutionIndex, (int)candidate.Texture.Width, (int)candidate.Texture.Height,
+                    (int)candidate.Texture.Format);
+            }
+
+            int reusable = FindReusableIndex(states[..stateCount], pipeline.LastCompletedExecution, width, height, (int)format);
 
             if (reusable >= 0)
             {
                 SlotTexture existing = slot[reusable];
-                slot[reusable] = new SlotTexture(existing.Texture, pipeline.CurrentExecution);
+                slot[reusable] = existing with { ExecutionIndex = pipeline.CurrentExecution };
                 GlyphUploadDiagnostics.StagingSlotRecycled++;
                 texture = existing.Texture;
+                sourceX = 0;
+                sourceY = 0;
                 return true;
             }
 
-            if (slot.Count >= MAX_TEXTURES)
+            int smallTextureCount = 0;
+
+            foreach (SlotTexture existing in slot)
             {
-                GlyphUploadDiagnostics.StagingReuseBlocked++;
-                texture = null!;
-                return false;
+                if (!existing.IsPageTexture)
+                    smallTextureCount++;
             }
 
-            texture = create(width, height, format);
-            slot.Add(new SlotTexture(texture, pipeline.CurrentExecution));
+            if (smallTextureCount < MAX_TEXTURES)
+            {
+                texture = create(width, height, format);
+                slot.Add(new SlotTexture(texture, pipeline.CurrentExecution, null, IsPageTexture: false));
+                sourceX = 0;
+                sourceY = 0;
+                return true;
+            }
+
+            GlyphUploadDiagnostics.StagingReuseBlocked++;
+            texture = create((int)destination.Width, (int)destination.Height, format);
+            slot.Add(new SlotTexture(texture, pipeline.CurrentExecution, destination, IsPageTexture: true));
+            sourceX = x;
+            sourceY = y;
             return true;
         }
 
@@ -91,12 +143,22 @@ namespace osu.Framework.Graphics.Veldrid
 
         private static void trimCompleted(List<SlotTexture> slot, ulong completed)
         {
+            int retainedSmallTextures = 0;
+            int retainedPageTextures = 0;
+
             for (int i = slot.Count - 1; i >= 0; i--)
             {
-                if (!ShouldTrimAt(i, slot[i].ExecutionIndex, completed))
+                SlotTexture candidate = slot[i];
+
+                if (candidate.ExecutionIndex > completed)
                     continue;
 
-                slot[i].Texture.Dispose();
+                if (candidate.IsPageTexture
+                        ? retainedPageTextures++ < retained_page_textures
+                        : retainedSmallTextures++ < RETAINED_TEXTURES)
+                    continue;
+
+                candidate.Texture.Dispose();
                 slot.RemoveAt(i);
             }
         }
@@ -137,7 +199,7 @@ namespace osu.Framework.Graphics.Veldrid
             }
         }
 
-        internal readonly record struct SlotTexture(Texture Texture, ulong ExecutionIndex);
+        internal readonly record struct SlotTexture(Texture Texture, ulong ExecutionIndex, Texture? Destination, bool IsPageTexture);
 
         internal readonly record struct StagingTextureState(ulong ExecutionIndex, int Width, int Height, int Format);
     }

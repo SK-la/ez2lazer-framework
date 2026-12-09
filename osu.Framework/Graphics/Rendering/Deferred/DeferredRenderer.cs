@@ -179,10 +179,10 @@ namespace osu.Framework.Graphics.Rendering.Deferred
 
         bool IVeldridRenderer.UpdateTextureArrayLayer(Texture texture, uint layer, int x, int y, int width, int height, ReadOnlySpan<byte> data)
         {
-            if (!glyphStagingRing.TryGet(width, height, texture.Format, out Texture staging))
+            if (!glyphStagingRing.TryGet(texture, x, y, width, height, texture.Format, out Texture staging, out int stagingX, out int stagingY))
                 return false;
 
-            Graphics.UpdateTextureArrayLayer(staging, texture, layer, x, y, width, height, data);
+            Graphics.UpdateTextureArrayLayer(staging, texture, layer, x, y, width, height, data, stagingX, stagingY);
             return true;
         }
 
