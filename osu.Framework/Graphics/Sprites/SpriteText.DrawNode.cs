@@ -46,7 +46,7 @@ namespace osu.Framework.Graphics.Sprites
                     shadowOffset = Source.premultipliedShadowOffset;
                 }
 
-                if (!Source.IsGlyphDrawReady && !Source.UsesGlyphTextureArrayLayoutForCurrentMode)
+                if (Source.ShouldUseGlyphTextureArray && !Source.IsGlyphDrawReady && !Source.UsesGlyphTextureArrayLayoutForCurrentMode)
                 {
                     parts ??= new List<ScreenSpaceCharacterPart>();
                     updateScreenSpaceCharacterQuads();

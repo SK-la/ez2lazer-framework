@@ -100,14 +100,14 @@ namespace osu.Framework.Graphics.Sprites
             if (ShouldUseGlyphTextureArray)
                 ensureGlyphArrayShader();
 
-            // Background loading is off the update thread, so the whole string can be cached before the first frame.
-            if (!ThreadSafety.IsUpdateThread)
+            // R8 can defer update-thread rasterisation; the legacy path prepares glyphs as upstream does.
+            if (ShouldUseGlyphTextureArray && ThreadSafety.IsUpdateThread)
+                return;
+
+            foreach (var rune in localisedText.Value.EnumerateRunes())
             {
-                foreach (var rune in localisedText.Value.EnumerateRunes())
-                {
-                    _ = store.GetForSpriteText(font.FontName, rune.Value, ShouldUseGlyphTextureArray)
-                        ?? store.GetForSpriteText(null, rune.Value, ShouldUseGlyphTextureArray);
-                }
+                _ = store.GetForSpriteText(font.FontName, rune.Value, ShouldUseGlyphTextureArray)
+                    ?? store.GetForSpriteText(null, rune.Value, ShouldUseGlyphTextureArray);
             }
         }
 
@@ -128,13 +128,11 @@ namespace osu.Framework.Graphics.Sprites
             if (charactersCache.IsValid && glyphTextureArrayModeInitialised && glyphTextureArrayRequestedMode != ShouldUseGlyphTextureArray)
                 invalidate(true, true);
 
-            if (IsGlyphDrawReady && glyphTextureArrayModeInitialised && !glyphTextureArrayRequestedMode && !ShouldUseGlyphTextureArray)
-                FontStore.NoteGlyphDrawReady();
-
             if (!charactersCache.IsValid && store != null && !string.IsNullOrEmpty(displayedText))
                 computeCharacters();
 
-            bool uploadsReady = charactersCache.IsValid && (UsesGlyphTextureArrayLayoutForCurrentMode || areGlyphUploadsComplete());
+            bool uploadsReady = charactersCache.IsValid
+                                && (!ShouldUseGlyphTextureArray || UsesGlyphTextureArrayLayoutForCurrentMode || areGlyphUploadsComplete());
 
             if (uploadsReady != IsGlyphDrawReady)
             {
@@ -557,7 +555,7 @@ namespace osu.Framework.Graphics.Sprites
             if (charactersCache.IsValid)
                 return;
 
-            if (!string.IsNullOrEmpty(displayedText) && !ensureGlyphsPrepared(useGlyphTextureArray))
+            if (useGlyphTextureArray && !string.IsNullOrEmpty(displayedText) && !ensureGlyphsPrepared(useGlyphTextureArray))
             {
                 updatePresentationWait();
 
@@ -575,7 +573,7 @@ namespace osu.Framework.Graphics.Sprites
 
             bool shortSizeRead = forSize && displayedText != null && displayedText.Length <= 8;
 
-            if (!useGlyphTextureArray && !shortSizeRead && FontStore.IsLayoutBudgetSpent)
+            if (useGlyphTextureArray && !shortSizeRead && FontStore.IsLayoutBudgetSpent)
             {
                 updatePresentationWait();
                 return;
@@ -651,15 +649,18 @@ namespace osu.Framework.Graphics.Sprites
             base.Width = Math.Min(base.Width, MaxWidth);
 
             charactersCache.Validate();
-            IsGlyphDrawReady = UsesGlyphTextureArrayLayout || areGlyphUploadsComplete();
+            IsGlyphDrawReady = !useGlyphTextureArray || UsesGlyphTextureArrayLayout || areGlyphUploadsComplete();
             glyphsBuiltAtGeneration = store.LoadGeneration;
-            if (!useGlyphTextureArray)
+            if (useGlyphTextureArray)
                 FontStore.ChargeLayout(Stopwatch.GetTimestamp() - layoutStart);
             updatePresentationWait();
         }
 
         private bool ensureGlyphsPrepared(bool useGlyphTextureArray)
         {
+            if (!useGlyphTextureArray)
+                return true;
+
             if (glyphPreparationGroup is { IsComplete: false })
                 return false;
 
@@ -810,7 +811,8 @@ namespace osu.Framework.Graphics.Sprites
         private void updatePresentationWait()
         {
             Screen screen = findOwningScreen();
-            bool wait = screen != null
+            bool wait = ShouldUseGlyphTextureArray
+                        && screen != null
                         && screen.IsAwaitingFirstPresentation
                         && !string.IsNullOrEmpty(displayedText)
                         && !IsGlyphDrawReady;

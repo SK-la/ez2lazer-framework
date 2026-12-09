@@ -225,6 +225,8 @@ namespace osu.Framework.IO.Stores
         {
             this.cacheStorage = cacheStorage;
             Renderer = renderer;
+
+            Atlas?.DrainUploadsCompletely = true;
         }
 
         internal bool UsesGlyphTextureArray
