@@ -235,6 +235,30 @@ namespace osu.Framework.Tests.IO
         }
 
         [Test]
+        public void TestGlyphPreparationGroupsCompleteIndependently()
+        {
+            var first = new GlyphPreparation.Group();
+            var second = new GlyphPreparation.Group();
+
+            first.AddWork();
+            first.AddWork();
+            second.AddWork();
+            first.CompleteWork();
+
+            Assert.That(first.IsComplete, Is.False);
+            Assert.That(second.IsComplete, Is.False);
+
+            second.CompleteWork();
+
+            Assert.That(second.IsComplete, Is.True);
+            Assert.That(first.IsComplete, Is.False);
+
+            first.CompleteWork();
+
+            Assert.That(first.IsComplete, Is.True);
+        }
+
+        [Test]
         public void TestNoCrashOnMissingResources()
         {
             using (var glyphStore = new RawCachingGlyphStore(fontResourceStore, "DoesntExist"))

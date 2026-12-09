@@ -95,9 +95,10 @@ namespace osu.Framework.Graphics.Rendering
         /// Always succeeds for the first region of a frame so progress cannot stall.
         /// </summary>
         /// <param name="pixelCount">The pixel count of the pending upload (typically bounds width × height).</param>
-        /// <param name="bypassBudget">When true, the region is counted but never rejected (every-frame uploads).</param>
+        /// <param name="bypassBudget">When true, the upload is not rejected by the per-frame budget check.</param>
+        /// <param name="consumeBudget">Whether to include the upload in the frame's aggregate budget.</param>
         /// <returns>Whether the caller may perform this upload now.</returns>
-        internal bool TryBeginTextureUpload(int pixelCount, bool bypassBudget);
+        internal bool TryBeginTextureUpload(int pixelCount, bool bypassBudget, bool consumeBudget = true);
 
         /// <summary>
         /// Whether another region may be uploaded this frame under the current budget.
@@ -439,7 +440,10 @@ namespace osu.Framework.Graphics.Rendering
         /// <param name="renderBufferFormats">Any render buffer formats.</param>
         /// <param name="filteringMode">The texture filtering mode.</param>
         /// <returns>The <see cref="IFrameBuffer"/>.</returns>
-        IFrameBuffer CreateFrameBuffer(TexturePixelFormat textureFormat = TexturePixelFormat.R8G8B8A8Float, RenderBufferFormat[]? renderBufferFormats = null, TextureFilteringMode filteringMode = TextureFilteringMode.Linear);
+        IFrameBuffer CreateFrameBuffer(TexturePixelFormat textureFormat =
+                                           TexturePixelFormat.R8G8B8A8Float,
+                                       RenderBufferFormat[]? renderBufferFormats = null,
+                                       TextureFilteringMode filteringMode = TextureFilteringMode.Linear);
 
         /// <summary>
         /// Creates a new <see cref="Texture"/>.
@@ -452,8 +456,13 @@ namespace osu.Framework.Graphics.Rendering
         /// <param name="wrapModeS">The texture's horizontal wrap mode.</param>
         /// <param name="wrapModeT">The texture's vertex wrap mode.</param>
         /// <returns>The <see cref="Texture"/>.</returns>
-        Texture CreateTexture(int width, int height, bool manualMipmaps = false, TextureFilteringMode filteringMode = TextureFilteringMode.Linear, WrapMode wrapModeS = WrapMode.None,
-                              WrapMode wrapModeT = WrapMode.None, Color4? initialisationColour = null);
+        Texture CreateTexture(int width,
+                              int height,
+                              bool manualMipmaps = false,
+                              TextureFilteringMode filteringMode = TextureFilteringMode.Linear,
+                              WrapMode wrapModeS = WrapMode.None,
+                              WrapMode wrapModeT = WrapMode.None,
+                              Color4? initialisationColour = null);
 
         /// <summary>
         /// Creates a new video texture.

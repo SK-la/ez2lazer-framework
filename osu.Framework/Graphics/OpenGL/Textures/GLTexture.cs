@@ -65,6 +65,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
         ulong INativeTexture.TotalBindCount { get; set; }
 
         public bool BypassTextureUploadQueueing { get; set; }
+        bool INativeTexture.DrainUploadsCompletely { get; set; }
 
         protected TextureComponentCount InternalFormat { get; private set; }
         protected All InternalFilteringMode { get; private set; }
@@ -281,7 +282,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             }
 
             // ReSharper disable once InconsistentlySynchronizedField (Drain locks internally around peek/dequeue).
-            TextureUploadDrainer.Drain(uploadQueue, Renderer, BypassTextureUploadQueueing, performUpload);
+            TextureUploadDrainer.Drain(uploadQueue, Renderer, BypassTextureUploadQueueing, ((INativeTexture)this).DrainUploadsCompletely, performUpload);
 
             if (!BypassTextureUploadQueueing && !UploadComplete)
                 Renderer.EnqueueTextureUpload(this);

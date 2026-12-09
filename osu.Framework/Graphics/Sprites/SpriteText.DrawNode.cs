@@ -38,16 +38,6 @@ namespace osu.Framework.Graphics.Sprites
             {
                 base.ApplyState();
 
-                if (!Source.IsGlyphDrawReady)
-                {
-                    // Keep the previous quads until the replacement line's textures are uploaded.
-                    parts ??= new List<ScreenSpaceCharacterPart>();
-                    return;
-                }
-
-                updateScreenSpaceCharacters();
-                useGlyphTextureArray = Source.UsesGlyphTextureArrayLayout && Source.UsesDefaultTextureShader;
-                glyphArrayShader = Source.GlyphArrayTextureShader;
                 shadow = Source.Shadow;
 
                 if (shadow)
@@ -55,6 +45,17 @@ namespace osu.Framework.Graphics.Sprites
                     shadowColour = Source.ShadowColour;
                     shadowOffset = Source.premultipliedShadowOffset;
                 }
+
+                if (Source.ShouldUseGlyphTextureArray && !Source.IsGlyphDrawReady && !Source.UsesGlyphTextureArrayLayoutForCurrentMode)
+                {
+                    parts ??= new List<ScreenSpaceCharacterPart>();
+                    updateScreenSpaceCharacterQuads();
+                    return;
+                }
+
+                updateScreenSpaceCharacters();
+                useGlyphTextureArray = Source.UsesGlyphTextureArrayLayoutForCurrentMode && Source.UsesDefaultTextureShader;
+                glyphArrayShader = Source.GlyphArrayTextureShader;
             }
 
             protected override void Draw(IRenderer renderer)
@@ -173,19 +174,34 @@ namespace osu.Framework.Graphics.Sprites
                     parts.EnsureCapacity(partCount);
                 }
 
-                Vector2 inflationAmount = DrawInfo.MatrixInverse.ExtractScale().Xy;
-
                 foreach (var character in Source.characters)
                 {
                     parts.Add(new ScreenSpaceCharacterPart
                     {
-                        DrawQuad = Source.ToScreenSpace(character.DrawRectangle.Inflate(inflationAmount)),
-                        InflationPercentage = new Vector2(
-                            character.DrawRectangle.Size.X == 0 ? 0 : inflationAmount.X / character.DrawRectangle.Size.X,
-                            character.DrawRectangle.Size.Y == 0 ? 0 : inflationAmount.Y / character.DrawRectangle.Size.Y),
+                        DrawRectangle = character.DrawRectangle,
                         Texture = character.Texture,
                         HasColour = character.HasColour
                     });
+                }
+
+                updateScreenSpaceCharacterQuads();
+            }
+
+            private void updateScreenSpaceCharacterQuads()
+            {
+                Vector2 inflationAmount = DrawInfo.MatrixInverse.ExtractScale().Xy;
+
+                for (int i = 0; i < parts!.Count; i++)
+                {
+                    ScreenSpaceCharacterPart part = parts[i];
+                    Vector2 characterSize = part.DrawRectangle.Size;
+
+                    part.DrawQuad = Source.ToScreenSpace(part.DrawRectangle.Inflate(inflationAmount));
+                    part.InflationPercentage = new Vector2(
+                        characterSize.X == 0 ? 0 : inflationAmount.X / characterSize.X,
+                        characterSize.Y == 0 ? 0 : inflationAmount.Y / characterSize.Y);
+
+                    parts[i] = part;
                 }
             }
         }
@@ -195,6 +211,11 @@ namespace osu.Framework.Graphics.Sprites
         /// </summary>
         internal struct ScreenSpaceCharacterPart
         {
+            /// <summary>
+            /// The character rectangle in the text's local coordinate space.
+            /// </summary>
+            public RectangleF DrawRectangle;
+
             /// <summary>
             /// The screen-space quad for the character to be drawn in.
             /// </summary>

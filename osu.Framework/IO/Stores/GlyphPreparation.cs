@@ -19,28 +19,31 @@ namespace osu.Framework.IO.Stores
     /// </summary>
     internal static class GlyphPreparation
     {
+        internal sealed class Group
+        {
+            private int pending;
+
+            public bool IsComplete => Volatile.Read(ref pending) == 0;
+
+            internal void AddWork() => Interlocked.Increment(ref pending);
+
+            internal void CompleteWork() => Interlocked.Decrement(ref pending);
+        }
+
         private readonly record struct WorkKey(FontStore Store, string FontName, int Codepoint, bool UseArray);
 
         private sealed class Inflight
         {
-            public readonly List<long> Groups = new List<long>();
+            public readonly List<Group> Groups = new List<Group>();
             public bool Running;
             public bool Retired;
         }
 
         private static readonly BlockingCollection<WorkKey> queue = new BlockingCollection<WorkKey>(new ConcurrentQueue<WorkKey>());
         private static readonly ConcurrentDictionary<WorkKey, Inflight> inflight = new ConcurrentDictionary<WorkKey, Inflight>();
-        private static readonly Dictionary<long, int> pending_by_group = new Dictionary<long, int>();
-        private static readonly Lock group_lock = new Lock();
         private static int started;
 
-        public static bool IsGroupComplete(long group)
-        {
-            lock (group_lock)
-                return !pending_by_group.TryGetValue(group, out int pending) || pending <= 0;
-        }
-
-        public static void Enqueue(FontStore store, string fontName, int codepoint, bool useArray, long group)
+        public static void Enqueue(FontStore store, string fontName, int codepoint, bool useArray, Group group)
         {
             ensureStarted();
 
@@ -59,9 +62,8 @@ namespace osu.Framework.IO.Stores
                         continue;
                     }
 
+                    group.AddWork();
                     item.Groups.Add(group);
-                    lock (group_lock)
-                        pending_by_group[group] = pending_by_group.TryGetValue(group, out int count) ? count + 1 : 1;
                     GlyphUploadDiagnostics.DeferredGlyphLoads++;
 
                     if (!item.Running)
@@ -118,7 +120,7 @@ namespace osu.Framework.IO.Stores
             if (!inflight.TryGetValue(key, out Inflight item))
                 return;
 
-            long[] groups;
+            Group[] groups;
 
             lock (item)
             {
@@ -127,19 +129,8 @@ namespace osu.Framework.IO.Stores
                 item.Running = false;
             }
 
-            lock (group_lock)
-            {
-                foreach (long group in groups)
-                {
-                    if (!pending_by_group.TryGetValue(group, out int pending))
-                        continue;
-
-                    if (pending <= 1)
-                        pending_by_group.Remove(group);
-                    else
-                        pending_by_group[group] = pending - 1;
-                }
-            }
+            foreach (Group group in groups)
+                group.CompleteWork();
 
             lock (item)
             {

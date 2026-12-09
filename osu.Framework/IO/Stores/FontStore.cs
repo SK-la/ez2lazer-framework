@@ -48,8 +48,7 @@ namespace osu.Framework.IO.Stores
 
         private readonly SemaphoreSlim glyphPreloadLock = new SemaphoreSlim(1, 1);
 
-        // Uncached SpriteText glyphs are rasterised on the update thread. Work past the budget
-        // stays uncached so one tick cannot absorb a whole list of new characters.
+        // First-fill SpriteText glyphs may be rasterised on the update thread, but only within a small budget.
         private const double glyph_load_window_milliseconds = 8;
         private const double glyph_load_budget_milliseconds = 2;
 
@@ -64,8 +63,6 @@ namespace osu.Framework.IO.Stores
 
         [ThreadStatic]
         private static long spriteTextGlyphWorkStart;
-
-        internal static long GlyphLoadFrameId { get; private set; }
 
         private static bool glyphDrawReadySeen;
         private static long layoutChargedTicks;
@@ -109,7 +106,6 @@ namespace osu.Framework.IO.Stores
 
         internal static void BeginGlyphLoadFrame()
         {
-            GlyphLoadFrameId++;
             rollGlyphLoadWindow();
             glyphWorkWasReady = glyphDrawReadySeen;
             glyphDrawReadySeen = false;
@@ -140,9 +136,9 @@ namespace osu.Framework.IO.Stores
             return deferred;
         }
 
-        private static bool tryReserveGlyphLoad()
+        private static bool tryReserveGlyphLoad(bool useGlyphTextureArray)
         {
-            if (spriteTextGlyphLoadDepth <= 0 || !ThreadSafety.IsUpdateThread)
+            if (useGlyphTextureArray || spriteTextGlyphLoadDepth <= 0 || !ThreadSafety.IsUpdateThread)
                 return true;
 
             chargeOutstandingGlyphLoad();
@@ -229,6 +225,8 @@ namespace osu.Framework.IO.Stores
         {
             this.cacheStorage = cacheStorage;
             Renderer = renderer;
+
+            Atlas?.DrainUploadsCompletely = true;
         }
 
         internal bool UsesGlyphTextureArray
@@ -912,7 +910,7 @@ namespace osu.Framework.IO.Stores
 
                 if ((fontNameMatches || useColourEmojiStore) && store.HasGlyph(codepoint))
                 {
-                    if (!tryReserveGlyphLoad())
+                    if (!tryReserveGlyphLoad(useGlyphTextureArray))
                     {
                         source = null;
                         sourcePriority = -1;

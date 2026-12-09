@@ -24,12 +24,12 @@ namespace osu.Framework.Tests.Screens
         public void SetUp() => Schedule(Clear);
 
         [Test]
-        public void TestScreenDrawsWhileFirstGlyphsArePending()
+        public void TestScreenWaitsForFirstGlyphs()
         {
             SpriteText chrome = null;
             WaitingScreen screen = null;
 
-            AddStep("show chrome and push a screen that still has glyphs pending", () =>
+            AddStep("show chrome and push a screen with glyphs pending", () =>
             {
                 chrome = new SpriteText
                 {
@@ -51,15 +51,18 @@ namespace osu.Framework.Tests.Screens
             });
 
             AddUntilStep("screen loaded", () => screen.LoadState == LoadState.Loaded && chrome.IsLoaded);
-            AddUntilStep("chrome stays drawn while this screen's burst is unpaced", () =>
+            AddUntilStep("screen is held while its glyphs are pending", () =>
                 screen.UpdatesWhileWaiting > 0
                 && screen.SawPacingHeld
                 && screen.SawSampledUploadsUnpaced
                 && screen.SawTextInDrawTree
                 && chrome.Parent != screen
-                && !chrome.SkipDraw);
-            AddAssert("screen draws during the short fill", () => screen.SawScreenDrawing);
-            AddUntilStep("this screen's unpaced window ended", () => !screen.IsAwaitingFirstPresentation);
+                && !chrome.SkipDraw
+                && screen.SawScreenSkipped);
+            AddAssert("screen remains hidden before glyph completion", () => screen.IsAwaitingFirstPresentation && screen.SkipDraw);
+            AddStep("complete the pending text", () => screen.CompleteText());
+            AddUntilStep("screen draws after its glyphs are ready", () => !screen.IsAwaitingFirstPresentation && !screen.SkipDraw);
+            AddAssert("first-presentation pacing is released", () => !FontStore.HoldGlyphPacing);
         }
 
         [Test]
@@ -80,7 +83,7 @@ namespace osu.Framework.Tests.Screens
 
             public bool SawSampledUploadsUnpaced { get; private set; }
 
-            public bool SawScreenDrawing { get; private set; }
+            public bool SawScreenSkipped { get; private set; }
 
             public bool SawTextInDrawTree { get; private set; }
 
@@ -126,22 +129,24 @@ namespace osu.Framework.Tests.Screens
                 UpdatesWhileWaiting++;
                 SawPacingHeld = FontStore.HoldGlyphPacing;
                 SawSampledUploadsUnpaced = !FontStore.ShouldPaceSampledGlyphUploads(true);
-                SawScreenDrawing = !SkipDraw;
+                SawScreenSkipped = SkipDraw;
                 SawTextInDrawTree = Text != null && !Text.SkipDraw;
             }
 
-            public void ReleaseHold()
+            public void CompleteText()
             {
                 if (released)
                     return;
 
                 released = true;
 
-                if (!holding)
-                    return;
+                Text.Text = string.Empty;
 
-                ReleaseGlyphPresentation();
-                holding = false;
+                if (holding)
+                {
+                    ReleaseGlyphPresentation();
+                    holding = false;
+                }
             }
         }
     }
