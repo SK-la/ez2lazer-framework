@@ -208,6 +208,57 @@ namespace osu.Framework.Tests.IO
         }
 
         [Test]
+        [NonParallelizable]
+        public void TestFirstFillIsNotPacedWhileAScreenIsWaiting()
+        {
+            bool previousHold = FontStore.HoldGlyphPacing;
+
+            try
+            {
+                FontStore.NoteGlyphDrawReady();
+                FontStore.BeginGlyphLoadFrame();
+                FontStore.HoldGlyphPacing = false;
+
+                Assert.That(FontStore.ShouldPaceGlyphWork, Is.True);
+                Assert.That(FontStore.ShouldPaceSampledGlyphUploads(true), Is.True);
+                Assert.That(FontStore.ShouldPaceSampledGlyphUploads(false), Is.False);
+
+                FontStore.HoldGlyphPacing = true;
+
+                Assert.That(FontStore.ShouldPaceGlyphWork, Is.False);
+                Assert.That(FontStore.ShouldPaceSampledGlyphUploads(true), Is.False);
+            }
+            finally
+            {
+                FontStore.HoldGlyphPacing = previousHold;
+            }
+        }
+
+        [Test]
+        public void TestGlyphPreparationGroupsCompleteIndependently()
+        {
+            var first = new GlyphPreparation.Group();
+            var second = new GlyphPreparation.Group();
+
+            first.AddWork();
+            first.AddWork();
+            second.AddWork();
+            first.CompleteWork();
+
+            Assert.That(first.IsComplete, Is.False);
+            Assert.That(second.IsComplete, Is.False);
+
+            second.CompleteWork();
+
+            Assert.That(second.IsComplete, Is.True);
+            Assert.That(first.IsComplete, Is.False);
+
+            first.CompleteWork();
+
+            Assert.That(first.IsComplete, Is.True);
+        }
+
+        [Test]
         public void TestNoCrashOnMissingResources()
         {
             using (var glyphStore = new RawCachingGlyphStore(fontResourceStore, "DoesntExist"))

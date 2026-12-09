@@ -38,14 +38,12 @@ namespace osu.Framework.Graphics.Textures
                                        bool manualMipmaps,
                                        TextureFilteringMode filteringMode = TextureFilteringMode.Linear,
                                        int padding = 0,
-                                       string? label = null,
-                                       bool drainUploadsCompletely = false)
+                                       string? label = null)
                 : this(renderer.CreateTexture(width, height, manualMipmaps, filteringMode, initialisationColour: initialisation_colour))
             {
                 this.padding = padding;
                 atlasBounds = new RectangleI(0, 0, Width, Height);
                 NativeTexture.Label = label ?? string.Empty;
-                NativeTexture.DrainUploadsCompletely = drainUploadsCompletely;
             }
 
             private BackingAtlasTexture(Texture parent)

@@ -754,7 +754,7 @@ namespace osu.Framework.Benchmarks
 
                     for (int i = 0; i < waves[wave].Count; i++)
                     {
-                        if (!waves[wave][i].IsTextLayoutReady)
+                        if (!waves[wave][i].IsGlyphDrawReady)
                         {
                             continue outer;
                         }
@@ -979,7 +979,7 @@ namespace osu.Framework.Benchmarks
 
                 for (int i = 0; i < texts.Count; i++)
                 {
-                    if (texts[i].IsTextLayoutReady)
+                    if (texts[i].IsGlyphDrawReady)
                     {
                         if (rowReadyCandidateFrames[i] < 0)
                             rowReadyCandidateFrames[i] = frameIndex;
@@ -1049,7 +1049,7 @@ namespace osu.Framework.Benchmarks
                     Console.WriteLine(
                         $"R8 pages={Fonts.GlyphTextureArrayPageCount}; glyphs={Fonts.GlyphTextureArrayGlyphCount}; fallbacks={Fonts.GlyphTextureArrayFallbackCount}; peak tracked texture payload={host.PeakTrackedTextureBytes:N0} B.");
                     Console.WriteLine(FormattableString.Invariant(
-                        $"Frame-start upload={Stopwatch.GetElapsedTime(0, diagnostics.UploadTicks).TotalMilliseconds:F1} ms; mip={Stopwatch.GetElapsedTime(0, diagnostics.MipmapTicks).TotalMilliseconds:F1} ms; gpu wait before upload={Stopwatch.GetElapsedTime(0, diagnostics.GpuWaitTicks).TotalMilliseconds:F1} ms; staging slots recycled after submit={diagnostics.StagingSlotRecycled}; page-staging fallbacks={diagnostics.PageStagingFallbacks}."));
+                        $"Glyph budget deferrals={diagnostics.DeferredGlyphLoads}; raster={Stopwatch.GetElapsedTime(0, diagnostics.RasterTicks).TotalMilliseconds:F1} ms; frame-start upload={Stopwatch.GetElapsedTime(0, diagnostics.UploadTicks).TotalMilliseconds:F1} ms; mip={Stopwatch.GetElapsedTime(0, diagnostics.MipmapTicks).TotalMilliseconds:F1} ms; gpu wait before upload={Stopwatch.GetElapsedTime(0, diagnostics.GpuWaitTicks).TotalMilliseconds:F1} ms; staging slots recycled after submit={diagnostics.StagingSlotRecycled}; staging reuse blocked={diagnostics.StagingReuseBlocked}; page staging fallbacks={diagnostics.PageStagingFallbacks}."));
                     ColdBurstReport.Add(new ColdBurstReport.Sample(
                         glyphRenderingMode,
                         host.DeviceDescription,

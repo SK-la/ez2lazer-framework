@@ -26,7 +26,6 @@ namespace osu.Framework.Graphics.Rendering.Dummy
         public int? MipLevel { get; set; }
         public bool Available => true;
         public bool BypassTextureUploadQueueing { get; set; }
-        bool INativeTexture.DrainUploadsCompletely { get; set; }
         public bool IsQueuedForUpload { get; set; }
         ulong INativeTexture.TotalBindCount { get; set; }
 
@@ -63,7 +62,7 @@ namespace osu.Framework.Graphics.Rendering.Dummy
         public bool Upload()
         {
             // ReSharper disable once InconsistentlySynchronizedField (Drain locks internally around peek/dequeue).
-            int uploaded = TextureUploadDrainer.Drain(uploadQueue, Renderer, BypassTextureUploadQueueing, ((INativeTexture)this).DrainUploadsCompletely, _ => { });
+            int uploaded = TextureUploadDrainer.Drain(uploadQueue, Renderer, BypassTextureUploadQueueing, _ => { });
 
             if (!BypassTextureUploadQueueing && !UploadComplete)
                 ((Renderer)Renderer).EnqueueTextureUpload(this);

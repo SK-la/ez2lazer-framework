@@ -667,21 +667,29 @@ namespace osu.Framework.Graphics.Textures
         public static long UploadTicks;
         public static long MipmapTicks;
         public static long GpuWaitTicks;
-        public static int PageStagingFallbackCount;
+        public static long RasterTicks;
+        public static int DeferredGlyphLoads;
+        public static int StagingReuseBlocked;
         public static int StagingSlotRecycled;
+        public static int PageStagingFallbackCount;
 
         internal readonly record struct Snapshot(
             long UploadTicks,
             long MipmapTicks,
             long GpuWaitTicks,
-            int PageStagingFallbacks,
-            int StagingSlotRecycled)
+            long RasterTicks,
+            int DeferredGlyphLoads,
+            int StagingReuseBlocked,
+            int StagingSlotRecycled,
+            int PageStagingFallbacks)
         {
             public static Snapshot Capture() => new Snapshot(GlyphUploadDiagnostics.UploadTicks, GlyphUploadDiagnostics.MipmapTicks, GlyphUploadDiagnostics.GpuWaitTicks,
-                GlyphUploadDiagnostics.PageStagingFallbackCount, GlyphUploadDiagnostics.StagingSlotRecycled);
+                GlyphUploadDiagnostics.RasterTicks, GlyphUploadDiagnostics.DeferredGlyphLoads, GlyphUploadDiagnostics.StagingReuseBlocked, GlyphUploadDiagnostics.StagingSlotRecycled,
+                GlyphUploadDiagnostics.PageStagingFallbackCount);
 
             public Snapshot Minus(Snapshot earlier) => new Snapshot(UploadTicks - earlier.UploadTicks, MipmapTicks - earlier.MipmapTicks, GpuWaitTicks - earlier.GpuWaitTicks,
-                PageStagingFallbacks - earlier.PageStagingFallbacks, StagingSlotRecycled - earlier.StagingSlotRecycled);
+                RasterTicks - earlier.RasterTicks, DeferredGlyphLoads - earlier.DeferredGlyphLoads, StagingReuseBlocked - earlier.StagingReuseBlocked,
+                StagingSlotRecycled - earlier.StagingSlotRecycled, PageStagingFallbacks - earlier.PageStagingFallbacks);
         }
     }
 

@@ -46,8 +46,15 @@ namespace osu.Framework.Graphics.Sprites
                     shadowOffset = Source.premultipliedShadowOffset;
                 }
 
+                if (!Source.IsGlyphDrawReady && !Source.UsesGlyphTextureArrayLayoutForCurrentMode)
+                {
+                    parts ??= new List<ScreenSpaceCharacterPart>();
+                    updateScreenSpaceCharacterQuads();
+                    return;
+                }
+
                 updateScreenSpaceCharacters();
-                useGlyphTextureArray = Source.UsesGlyphTextureArrayLayout && Source.UsesDefaultTextureShader;
+                useGlyphTextureArray = Source.UsesGlyphTextureArrayLayoutForCurrentMode && Source.UsesDefaultTextureShader;
                 glyphArrayShader = Source.GlyphArrayTextureShader;
             }
 
@@ -113,12 +120,6 @@ namespace osu.Framework.Graphics.Sprites
 
                 if (!anyArrayGlyph)
                     return false;
-
-                foreach (ScreenSpaceCharacterPart part in parts)
-                {
-                    if (part.Texture is GlyphAtlasRegion { IsResident: false })
-                        throw new InvalidOperationException("Glyph array uploads must complete before the draw tree is rendered.");
-                }
 
                 glyphArrayShader.Bind();
                 BindUniformResources(glyphArrayShader, renderer);

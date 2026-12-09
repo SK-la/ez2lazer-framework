@@ -32,7 +32,6 @@ namespace osu.Framework.Graphics.Textures
         private readonly bool manualMipmaps;
         private readonly TextureFilteringMode filteringMode;
         private readonly Lock textureRetrievalLock = new Lock();
-        internal bool DrainUploadsCompletely { get; set; }
 
         /// <summary>
         /// The label identifying this atlas in logs, for diagnostics and tests.
@@ -167,7 +166,7 @@ namespace osu.Framework.Graphics.Textures
 
         private Page createPage()
         {
-            var texture = new BackingAtlasTexture(renderer, atlasWidth, atlasHeight, manualMipmaps, filteringMode, PADDING / 2, Label, DrainUploadsCompletely);
+            var texture = new BackingAtlasTexture(renderer, atlasWidth, atlasHeight, manualMipmaps, filteringMode, PADDING / 2, Label);
 
             RectangleI bounds = new RectangleI(0, 0, WHITE_PIXEL_SIZE, WHITE_PIXEL_SIZE);
 

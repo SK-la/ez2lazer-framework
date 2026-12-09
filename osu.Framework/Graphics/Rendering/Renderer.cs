@@ -68,17 +68,15 @@ namespace osu.Framework.Graphics.Rendering
         public int TextureUploadRegionsThisFrame { get; private set; }
 
         private int uploadedPixelsThisFrame { get; set; }
-        private int budgetedTextureUploadRegionsThisFrame;
-        private int budgetedPixelsUploadedThisFrame;
 
         internal int TextureUploadPixelsThisFrame => uploadedPixelsThisFrame;
 
         private long textureUploadBudgetEnd;
 
         public bool HasRemainingTextureUploadBudget =>
-            budgetedTextureUploadRegionsThisFrame == 0
-            || (budgetedTextureUploadRegionsThisFrame < MaxUploadsPerFrame
-                && budgetedPixelsUploadedThisFrame < MaxPixelsUploadedPerFrame
+            TextureUploadRegionsThisFrame == 0
+            || (TextureUploadRegionsThisFrame < MaxUploadsPerFrame
+                && uploadedPixelsThisFrame < MaxPixelsUploadedPerFrame
                 && Stopwatch.GetTimestamp() < textureUploadBudgetEnd);
 
         /// <summary>
@@ -88,21 +86,23 @@ namespace osu.Framework.Graphics.Rendering
         {
             TextureUploadRegionsThisFrame = 0;
             uploadedPixelsThisFrame = 0;
-            budgetedTextureUploadRegionsThisFrame = 0;
-            budgetedPixelsUploadedThisFrame = 0;
             textureUploadBudgetEnd = Stopwatch.GetTimestamp() + texture_upload_budget_ticks;
         }
 
-        public bool TryBeginTextureUpload(int pixelCount, bool bypassBudget, bool consumeBudget = true)
+        public bool TryBeginTextureUpload(int pixelCount, bool bypassBudget)
         {
             int pixels = Math.Max(0, pixelCount);
 
-            if (!bypassBudget && budgetedTextureUploadRegionsThisFrame > 0)
+            if (!bypassBudget && TextureUploadRegionsThisFrame > 0)
             {
-                if (budgetedTextureUploadRegionsThisFrame >= MaxUploadsPerFrame)
+                // After text is already on screen, keep each frame's upload small enough that the GPU
+                // does not spend the next present catching up. The first fill is not paced.
+                int pixelCap = FontStore.ShouldPaceGlyphWork ? 4096 : MaxPixelsUploadedPerFrame;
+
+                if (TextureUploadRegionsThisFrame >= MaxUploadsPerFrame)
                     return false;
 
-                if (budgetedPixelsUploadedThisFrame + pixels > MaxPixelsUploadedPerFrame)
+                if (uploadedPixelsThisFrame + pixels > pixelCap)
                     return false;
 
                 if (Stopwatch.GetTimestamp() >= textureUploadBudgetEnd)
@@ -111,13 +111,6 @@ namespace osu.Framework.Graphics.Rendering
 
             TextureUploadRegionsThisFrame++;
             uploadedPixelsThisFrame += pixels;
-
-            if (consumeBudget)
-            {
-                budgetedTextureUploadRegionsThisFrame++;
-                budgetedPixelsUploadedThisFrame += pixels;
-            }
-
             statTextureUploadRegionsPerformed.Value = TextureUploadRegionsThisFrame;
             return true;
         }

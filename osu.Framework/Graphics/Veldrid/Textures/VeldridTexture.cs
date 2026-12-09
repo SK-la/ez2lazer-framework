@@ -50,7 +50,6 @@ namespace osu.Framework.Graphics.Veldrid.Textures
         ulong INativeTexture.TotalBindCount { get; set; }
 
         public bool BypassTextureUploadQueueing { get; set; }
-        bool INativeTexture.DrainUploadsCompletely { get; set; }
 
         private readonly bool manualMipmaps;
 
@@ -94,12 +93,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
         /// <param name="manualMipmaps">Whether manual mipmaps will be uploaded to the texture. If false, the texture will compute mipmaps automatically.</param>
         /// <param name="filteringMode">The filtering mode.</param>
         /// <param name="initialisationColour">The colour to initialise texture levels with (in the case of sub region initial uploads). If null, no initialisation is provided out-of-the-box.</param>
-        public VeldridTexture(IVeldridRenderer renderer,
-                              int width,
-                              int height,
-                              TexturePixelFormat textureFormat = TexturePixelFormat.R8G8B8A8Float,
-                              bool manualMipmaps = false,
-                              TextureFilteringMode filteringMode = TextureFilteringMode.Linear,
+        public VeldridTexture(IVeldridRenderer renderer, int width, int height, TexturePixelFormat textureFormat = TexturePixelFormat.R8G8B8A8Float, bool manualMipmaps = false, TextureFilteringMode filteringMode = TextureFilteringMode.Linear,
                               Color4? initialisationColour = null)
         {
             this.manualMipmaps = manualMipmaps;
@@ -227,7 +221,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             uploadedRegions.Clear();
 
             // ReSharper disable once InconsistentlySynchronizedField (Drain locks internally around peek/dequeue).
-            TextureUploadDrainer.Drain(uploadQueue, Renderer, BypassTextureUploadQueueing, ((INativeTexture)this).DrainUploadsCompletely, upload =>
+            TextureUploadDrainer.Drain(uploadQueue, Renderer, BypassTextureUploadQueueing, upload =>
             {
                 DoUpload(upload);
                 uploadedRegions.Add(upload.Bounds);
@@ -291,8 +285,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
             //     Renderer.BindTexture(this);
             //     Renderer.GetMipmapShader().Bind();
 
-            //     using var samplingTexture = Renderer.Factory.CreateTexture(TextureDescription.Texture2D((uint)Width, (uint)Height, resources!.Texture.MipLevels, 1, resources!.Texture.Format,
-            // TextureUsage.Sampled));
+            //     using var samplingTexture = Renderer.Factory.CreateTexture(TextureDescription.Texture2D((uint)Width, (uint)Height, resources!.Texture.MipLevels, 1, resources!.Texture.Format, TextureUsage.Sampled));
             //     using var samplingResources = new VeldridTextureResources(samplingTexture, null);
 
             //     while (uploadedRegions.Count > 0)

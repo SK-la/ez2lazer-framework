@@ -230,12 +230,6 @@ namespace osu.Framework.Graphics.Rendering.Deferred
                 set { }
             }
 
-            bool INativeTexture.DrainUploadsCompletely
-            {
-                get => false;
-                set { }
-            }
-
             bool INativeTexture.UploadComplete
                 => true;
 

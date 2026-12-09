@@ -100,7 +100,6 @@ namespace osu.Framework.Graphics.Veldrid.Textures
         ulong INativeTexture.TotalBindCount { get; set; }
 
         public bool BypassTextureUploadQueueing { get; set; }
-        bool INativeTexture.DrainUploadsCompletely { get; set; }
 
         public bool UploadComplete
         {
