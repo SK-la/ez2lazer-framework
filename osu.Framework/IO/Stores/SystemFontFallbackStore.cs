@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Logging;
@@ -14,7 +15,7 @@ namespace osu.Framework.IO.Stores
 {
     internal sealed class SystemFontFallbackStore : FontStore
     {
-        private readonly object fallbackLock = new object();
+        private readonly Lock fallbackLock = new Lock();
         private readonly HashSet<(string FontName, int Codepoint)> attemptedCodepoints = new HashSet<(string, int)>();
         private readonly HashSet<string> registeredFaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -29,7 +30,7 @@ namespace osu.Framework.IO.Stores
             ITexturedCharacterGlyph? glyph = base.GetForSpriteText(fallbackFontName, codepoint, useGlyphTextureArray);
 
             if (glyph != null)
-                return glyph!;
+                return glyph;
 
             registerFallback(fallbackFontName, fontStyle, codepoint);
             return base.GetForSpriteText(fallbackFontName, codepoint, useGlyphTextureArray);
