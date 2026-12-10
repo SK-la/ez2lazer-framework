@@ -17,6 +17,7 @@ namespace osu.Framework.IO.Stores
         private readonly Lock systemFontRegistrationLock = new Lock();
         private readonly HashSet<SystemFontRegistration> systemFontRegistrations = new HashSet<SystemFontRegistration>();
         private bool systemFontRegistrationsDisposed;
+        private SystemFontFallbackStore? systemFontFallbackStore;
 
         /// <summary>
         /// Creates a runtime system font selection whose <see cref="SystemFontRegistration.Font"/> remains stable across selections.
@@ -31,6 +32,23 @@ namespace osu.Framework.IO.Stores
                 var registration = new SystemFontRegistration(this, Renderer, size, fallbackFont);
                 systemFontRegistrations.Add(registration);
                 return registration;
+            }
+        }
+
+        /// <summary>
+        /// Enables system font fallback for glyphs not found in registered font stores.
+        /// </summary>
+        public void EnableSystemFontFallback()
+        {
+            lock (systemFontRegistrationLock)
+            {
+                ObjectDisposedException.ThrowIf(systemFontRegistrationsDisposed, this);
+
+                if (systemFontFallbackStore != null)
+                    return;
+
+                systemFontFallbackStore = new SystemFontFallbackStore(Renderer);
+                AddStore(systemFontFallbackStore);
             }
         }
 

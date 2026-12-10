@@ -101,6 +101,31 @@ namespace osu.Framework.Text
             }, cancellationToken);
         }
 
+        internal static OpenedSystemFont OpenFont(SKTypeface typeface)
+        {
+            ArgumentNullException.ThrowIfNull(typeface);
+
+            SKStreamAsset? fontData = null;
+
+            try
+            {
+                fontData = typeface.OpenStream(out int faceIndex);
+
+                if (fontData == null)
+                    throw new InvalidOperationException($"The system font family '{typeface.FamilyName}' could not be opened.");
+
+                var result = new OpenedSystemFont(new TypefaceStream(typeface, fontData), faceIndex, getVariation(typeface));
+                typeface = null!;
+                fontData = null;
+                return result;
+            }
+            finally
+            {
+                fontData?.Dispose();
+                typeface?.Dispose();
+            }
+        }
+
         private static SKTypeface? matchTypeface(string familyName, string? styleName)
         {
             using SKFontStyleSet styles = SKFontManager.Default.GetFontStyles(familyName);
