@@ -15,7 +15,7 @@ namespace osu.Framework.IO.Stores
     internal sealed class SystemFontFallbackStore : FontStore
     {
         private readonly object fallbackLock = new object();
-        private readonly HashSet<int> attemptedCodepoints = new HashSet<int>();
+        private readonly HashSet<(string FontName, int Codepoint)> attemptedCodepoints = new HashSet<(string, int)>();
         private readonly HashSet<string> registeredFaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public SystemFontFallbackStore(IRenderer renderer)
@@ -25,42 +25,36 @@ namespace osu.Framework.IO.Stores
 
         internal override ITexturedCharacterGlyph GetForSpriteText(string fontName, int codepoint, bool useGlyphTextureArray)
         {
-            ITexturedCharacterGlyph? glyph = base.GetForSpriteText(string.Empty, codepoint, useGlyphTextureArray);
+            (string fallbackFontName, SKFontStyle fontStyle) = getFallbackStyle(fontName);
+            ITexturedCharacterGlyph? glyph = base.GetForSpriteText(fallbackFontName, codepoint, useGlyphTextureArray);
 
             if (glyph != null)
                 return glyph!;
 
-            registerFallback(fontName, codepoint);
-            return base.GetForSpriteText(string.Empty, codepoint, useGlyphTextureArray);
+            registerFallback(fallbackFontName, fontStyle, codepoint);
+            return base.GetForSpriteText(fallbackFontName, codepoint, useGlyphTextureArray);
         }
 
-        private void registerFallback(string? requestedFontName, int codepoint)
+        private void registerFallback(string fallbackFontName, SKFontStyle fontStyle, int codepoint)
         {
             lock (fallbackLock)
             {
-                if (!attemptedCodepoints.Add(codepoint))
+                if (!attemptedCodepoints.Add((fallbackFontName, codepoint)))
                     return;
 
                 SKTypeface? typeface = null;
 
                 try
                 {
-                    typeface = SKFontManager.Default.MatchCharacter(
-                        string.IsNullOrEmpty(requestedFontName) ? "sans-serif" : requestedFontName,
-                        getLanguagePreferences(codepoint),
-                        codepoint);
+                    string language = CultureInfo.CurrentUICulture.Name;
+                    string[] languages = string.IsNullOrWhiteSpace(language) ? Array.Empty<string>() : new[] { language };
+                    typeface = SKFontManager.Default.MatchCharacter("sans-serif", fontStyle, languages, codepoint);
 
                     if (typeface == null)
-                    {
-                        if (!string.IsNullOrEmpty(requestedFontName))
-                            typeface = SKFontManager.Default.MatchCharacter("sans-serif", getLanguagePreferences(codepoint), codepoint);
-
-                        if (typeface == null)
-                            return;
-                    }
+                        return;
 
                     string family = typeface.FamilyName;
-                    string faceKey = $"{family}\0{typeface.FontStyle}";
+                    string faceKey = $"{fallbackFontName}\0{family}\0{typeface.FontStyle}";
 
                     if (registeredFaces.Contains(faceKey))
                     {
@@ -71,12 +65,11 @@ namespace osu.Framework.IO.Stores
                     SystemFontCatalog.OpenedSystemFont opened = SystemFontCatalog.OpenFont(typeface);
                     typeface = null;
 
-                    string glyphStoreName = $"SystemFallback-{registeredFaces.Count}";
                     OutlineGlyphStore glyphStore;
 
                     try
                     {
-                        glyphStore = new OutlineGlyphStore(opened.Stream, glyphStoreName, opened.FaceIndex, opened.Variation);
+                        glyphStore = new OutlineGlyphStore(opened.Stream, fallbackFontName, opened.FaceIndex, opened.Variation);
                     }
                     catch
                     {
@@ -105,25 +98,31 @@ namespace osu.Framework.IO.Stores
             }
         }
 
-        private static string[] getLanguagePreferences(int codepoint)
+        private static (string FontName, SKFontStyle Style) getFallbackStyle(string fontName)
         {
-            string currentLanguage = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
-            string? scriptLanguage = codepoint switch
+            string styleName = fontName.EndsWith("Italic", StringComparison.Ordinal) ? "Italic" : string.Empty;
+            int weightSeparator = fontName.LastIndexOf('-');
+            string weightName = weightSeparator < 0
+                ? "Regular"
+                : fontName[(weightSeparator + 1)..].Replace("Italic", string.Empty, StringComparison.Ordinal);
+
+            SKFontStyleWeight weight = weightName switch
             {
-                >= 0x1100 and <= 0x11ff or >= 0x3130 and <= 0x318f or >= 0xa960 and <= 0xa97f or >= 0xac00 and <= 0xd7af or >= 0xd7b0 and <= 0xd7ff => "ko",
-                >= 0x3040 and <= 0x30ff or >= 0x31f0 and <= 0x31ff => "ja",
-                _ => null,
+                "Light" => SKFontStyleWeight.Light,
+                "Medium" => SKFontStyleWeight.Medium,
+                "SemiBold" => SKFontStyleWeight.SemiBold,
+                "Bold" => SKFontStyleWeight.Bold,
+                "Black" => SKFontStyleWeight.Black,
+                _ => SKFontStyleWeight.Normal,
             };
 
-            if (scriptLanguage == null)
-                return string.IsNullOrWhiteSpace(currentLanguage) ? Array.Empty<string>() : new[] { currentLanguage };
+            if (weightName is not ("Light" or "Medium" or "SemiBold" or "Bold" or "Black"))
+                weightName = "Regular";
 
-            if (string.Equals(currentLanguage, scriptLanguage, StringComparison.OrdinalIgnoreCase))
-                return new[] { scriptLanguage };
+            SKFontStyleSlant slant = styleName.Length == 0 ? SKFontStyleSlant.Upright : SKFontStyleSlant.Italic;
+            string fallbackFontName = $"SystemFallback-{weightName}{styleName}";
 
-            return string.IsNullOrWhiteSpace(currentLanguage)
-                ? new[] { scriptLanguage }
-                : new[] { currentLanguage, scriptLanguage };
+            return (fallbackFontName, new SKFontStyle(weight, SKFontStyleWidth.Normal, slant));
         }
     }
 }

@@ -90,16 +90,19 @@ namespace osu.Framework.Tests.IO
             fonts.EnableSystemFontFallback();
 
             ITexturedCharacterGlyph glyph = null;
+            ITexturedCharacterGlyph boldGlyph = null;
 
-            for (int attempt = 0; attempt < 100 && glyph == null; attempt++)
+            for (int attempt = 0; attempt < 100 && (glyph == null || boldGlyph == null); attempt++)
             {
-                glyph = fonts.GetForSpriteText("Roboto-Regular", 0xd55c, useGlyphTextureArray: false);
+                glyph ??= fonts.GetForSpriteText("Roboto-Regular", 0xd55c, useGlyphTextureArray: false);
+                boldGlyph ??= fonts.GetForSpriteText("Roboto-Bold", 0xd55c, useGlyphTextureArray: false);
 
-                if (glyph == null)
+                if (glyph == null || boldGlyph == null)
                     await Task.Delay(10).ConfigureAwait(false);
             }
 
             Assert.That(glyph, Is.Not.Null);
+            Assert.That(boldGlyph, Is.Not.Null);
         }
 
         [TestCase(typeof(FontAwesome.Solid))]
