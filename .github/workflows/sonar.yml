@@ -93,13 +93,10 @@ jobs:
           $deadline = [DateTime]::UtcNow.AddSeconds(30)
 
           do {
-            try {
-              $response = Invoke-WebRequest -Uri "http://127.0.0.1:8080/status/200" -TimeoutSec 2
-              if ($response.StatusCode -eq 200) {
-                Write-Host "httpbin ready"
-                exit 0
-              }
-            } catch {
+            $statusCode = & curl.exe --silent --show-error --output NUL --write-out "%{http_code}" --noproxy "*" --max-time 2 "http://127.0.0.1:8080/status/200"
+            if ($LASTEXITCODE -eq 0 -and $statusCode -eq "200") {
+              Write-Host "httpbin ready"
+              exit 0
             }
 
             Start-Sleep -Seconds 1
@@ -211,13 +208,10 @@ jobs:
           $deadline = [DateTime]::UtcNow.AddSeconds(30)
 
           do {
-            try {
-              $response = Invoke-WebRequest -Uri "http://127.0.0.1:8080/status/200" -TimeoutSec 2
-              if ($response.StatusCode -eq 200) {
-                Write-Host "httpbin ready"
-                exit 0
-              }
-            } catch {
+            $statusCode = & curl.exe --silent --show-error --output NUL --write-out "%{http_code}" --noproxy "*" --max-time 2 "http://127.0.0.1:8080/status/200"
+            if ($LASTEXITCODE -eq 0 -and $statusCode -eq "200") {
+              Write-Host "httpbin ready"
+              exit 0
             }
 
             Start-Sleep -Seconds 1
@@ -362,13 +356,10 @@ jobs:
           $deadline = [DateTime]::UtcNow.AddSeconds(30)
 
           do {
-            try {
-              $response = Invoke-WebRequest -Uri "http://127.0.0.1:8080/status/200" -TimeoutSec 2
-              if ($response.StatusCode -eq 200) {
-                Write-Host "httpbin ready"
-                exit 0
-              }
-            } catch {
+            $statusCode = & curl.exe --silent --show-error --output NUL --write-out "%{http_code}" --noproxy "*" --max-time 2 "http://127.0.0.1:8080/status/200"
+            if ($LASTEXITCODE -eq 0 -and $statusCode -eq "200") {
+              Write-Host "httpbin ready"
+              exit 0
             }
 
             Start-Sleep -Seconds 1
