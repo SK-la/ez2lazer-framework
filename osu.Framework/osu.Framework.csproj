@@ -19,13 +19,13 @@
     <PackageTags>ez2lazer framework</PackageTags>
   </PropertyGroup>
   <ItemGroup Label="Package References">
-    <PackageReference Include="SkiaSharp" Version="4.157.0" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.157.0" />
-    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="4.157.0" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.157.0" />
-    <PackageReference Include="Svg.Skia" Version="5.2.4" />
-    <PackageReference Include="Sdcb.SimdCodecs.Pnm" Version="2.0.0" />
-    <PackageReference Include="Sdcb.SimdCodecs.Qoi" Version="2.0.0" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.159.0" />
+    <PackageReference Include="Svg.Skia" Version="5.2.5" />
+    <PackageReference Include="Sdcb.SimdCodecs.Pnm" Version="2.1.0" />
+    <PackageReference Include="Sdcb.SimdCodecs.Qoi" Version="2.1.0" />
     <PackageReference Include="StbImageSharp" Version="2.30.16" />
     <PackageReference Include="StbiSharp" Version="1.2.3" />
     <PackageReference Include="TiffLibrary" Version="0.6.65" />
@@ -36,7 +36,7 @@
     </PackageReference>
     <PackageReference Include="FFmpeg.AutoGen" Version="4.3.0.1" />
     <PackageReference Include="Microsoft.Extensions.ObjectPool" Version="10.0.13" />
-    <PackageReference Include="ppy.managed-midi" Version="1.10.2" />
+    <PackageReference Include="ppy.managed-midi" Version="1.10.3" />
     <PackageReference Include="ManagedBass" Version="4.0.2" />
     <PackageReference Include="ManagedBass.Fx" Version="4.0.2" />
     <PackageReference Include="ManagedBass.Mix" Version="4.0.2" />
@@ -44,7 +44,7 @@
     <PackageReference Include="ManagedBass.Asio" Version="4.0.2" />
     <PackageReference Include="ez2lazer.Veldrid" Version="2026.1110.2"/>
     <!-- Used to compile HLSL to DXBC ahead of draw-thread shader creation (see ShaderCompilationStore.CompileHlslBytecode). -->
-    <PackageReference Include="Vortice.D3DCompiler" Version="2.4.2" />
+    <PackageReference Include="Vortice.D3DCompiler" Version="3.8.3" />
     <PackageReference Include="McEndu.FreeTypeSharp" Version="4.1.5" />
     <PackageReference Include="SharpFNT" Version="2.0.0" />
     <PackageReference Include="NUnit" Version="4.6.1" />
