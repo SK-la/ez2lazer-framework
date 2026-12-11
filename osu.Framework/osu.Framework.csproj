@@ -24,6 +24,7 @@
     <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="4.159.0" />
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.159.0" />
     <PackageReference Include="Svg.Skia" Version="5.2.5" />
+    <PackageReference Include="HarfBuzzSharp" Version="14.4.0" />
     <PackageReference Include="Sdcb.SimdCodecs.Pnm" Version="2.1.0" />
     <PackageReference Include="Sdcb.SimdCodecs.Qoi" Version="2.1.0" />
     <PackageReference Include="StbImageSharp" Version="2.30.16" />

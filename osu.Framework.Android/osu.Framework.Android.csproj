@@ -18,7 +18,8 @@
     <ProjectReference Include="..\osu.Framework\osu.Framework.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="SkiaSharp.NativeAssets.Android" Version="4.157.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Android" Version="4.159.0" />
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.Android" Version="14.4.0" />
     <PackageReference Include="Xamarin.AndroidX.Window" Version="1.2.0.1" PrivateAssets="compile" />
   </ItemGroup>
 </Project>
