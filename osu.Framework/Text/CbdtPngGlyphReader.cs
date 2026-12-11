@@ -24,22 +24,21 @@ namespace osu.Framework.Text
 
         private readonly byte[] cbdt;
         private readonly Dictionary<uint, GlyphSlice> slices = new Dictionary<uint, GlyphSlice>();
-        private float metricsScale = 1;
 
         private CbdtPngGlyphReader(byte[] cbdt)
         {
             this.cbdt = cbdt;
         }
 
-        public static CbdtPngGlyphReader? TryCreateFromFontFile(ReadOnlySpan<byte> fontBytes, uint targetPixelHeight)
+        public static CbdtPngGlyphReader? TryCreateFromFontFile(ReadOnlySpan<byte> fontBytes, int strikeIndex)
         {
             if (!tryGetTable(fontBytes, "CBLC", out ReadOnlySpan<byte> cblc) || !tryGetTable(fontBytes, "CBDT", out ReadOnlySpan<byte> cbdt))
                 return null;
 
-            return TryCreate(cblc, cbdt, targetPixelHeight);
+            return TryCreate(cblc, cbdt, strikeIndex);
         }
 
-        public static CbdtPngGlyphReader? TryCreate(ReadOnlySpan<byte> cblc, ReadOnlySpan<byte> cbdt, uint targetPixelHeight)
+        public static CbdtPngGlyphReader? TryCreate(ReadOnlySpan<byte> cblc, ReadOnlySpan<byte> cbdt, int strikeIndex)
         {
             if (cblc.Length < cblc_header_size || cbdt.Length < 4)
                 return null;
@@ -48,45 +47,39 @@ namespace osu.Framework.Text
                 return null;
 
             int numSizes = (int)BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(4));
-            if (numSizes <= 0 || cblc.Length < cblc_header_size + bitmap_size_record_size * numSizes)
+            if (numSizes <= 0
+                || strikeIndex < 0
+                || strikeIndex >= numSizes
+                || cblc.Length < cblc_header_size + bitmap_size_record_size * numSizes)
                 return null;
 
             var reader = new CbdtPngGlyphReader(cbdt.ToArray());
-            uint strikePpem = 0;
+            int recordOffset = cblc_header_size + strikeIndex * bitmap_size_record_size;
+            int subtableArrayOffset = (int)BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(recordOffset));
+            int subtableCount = (int)BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(recordOffset + 8));
 
-            for (int i = 0; i < numSizes; i++)
+            if (subtableArrayOffset < 0 || subtableArrayOffset >= cblc.Length || subtableCount <= 0)
+                return null;
+
+            int arrayCursor = subtableArrayOffset;
+
+            for (int s = 0; s < subtableCount; s++)
             {
-                int recOffset = cblc_header_size + i * bitmap_size_record_size;
-                int subtableArrayOffset = (int)BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(recOffset));
-                int subtableCount = (int)BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(recOffset + 8));
-                strikePpem = cblc[recOffset + 44];
-
-                if (subtableArrayOffset < 0 || subtableArrayOffset >= cblc.Length || subtableCount <= 0)
+                if (arrayCursor + 8 > cblc.Length)
                     return null;
 
-                int arrayCursor = subtableArrayOffset;
+                ushort firstGlyph = BinaryPrimitives.ReadUInt16BigEndian(cblc.Slice(arrayCursor));
+                ushort lastGlyph = BinaryPrimitives.ReadUInt16BigEndian(cblc.Slice(arrayCursor + 2));
+                int subOffset = (int)BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(arrayCursor + 4));
+                arrayCursor += 8;
 
-                for (int s = 0; s < subtableCount; s++)
-                {
-                    if (arrayCursor + 8 > cblc.Length)
-                        return null;
-
-                    ushort firstGlyph = BinaryPrimitives.ReadUInt16BigEndian(cblc.Slice(arrayCursor));
-                    ushort lastGlyph = BinaryPrimitives.ReadUInt16BigEndian(cblc.Slice(arrayCursor + 2));
-                    int subOffset = (int)BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(arrayCursor + 4));
-                    arrayCursor += 8;
-
-                    int subtableOffset = subtableArrayOffset + subOffset;
-                    if (!tryIndexSubtable(cblc, subtableOffset, firstGlyph, lastGlyph, reader.cbdt.Length, reader.slices))
-                        return null;
-                }
+                int subtableOffset = subtableArrayOffset + subOffset;
+                if (!tryIndexSubtable(cblc, subtableOffset, firstGlyph, lastGlyph, reader.cbdt.Length, reader.slices))
+                    return null;
             }
 
             if (reader.slices.Count == 0)
                 return null;
-
-            if (strikePpem > 0 && targetPixelHeight > 0)
-                reader.metricsScale = targetPixelHeight / (float)strikePpem;
 
             return reader;
         }
@@ -106,10 +99,9 @@ namespace osu.Framework.Text
             sbyte bearingY = (sbyte)glyphData[3];
             byte advance = glyphData[4];
 
-            float scale = metricsScale;
-            float xOffset = bearingX * scale;
-            float yOffset = baseline - bearingY * scale;
-            float xAdvance = advance * scale;
+            float xOffset = bearingX;
+            float yOffset = baseline - bearingY;
+            float xAdvance = advance;
 
             metrics = new CharacterGlyph('\uffff', xOffset, yOffset, xAdvance, baseline, null);
             return true;
@@ -156,59 +148,7 @@ namespace osu.Framework.Text
                 }
             }
 
-            if (Math.Abs(metricsScale - 1) > 0.001f)
-            {
-                int width = Math.Max(1, (int)Math.Round(decoded.Width * metricsScale));
-                int height = Math.Max(1, (int)Math.Round(decoded.Height * metricsScale));
-                RgbaImage scaledImage = resizeImage(image, width, height);
-                image.Dispose();
-                image = scaledImage;
-            }
-
             return new TextureUpload(image);
-        }
-
-        private static RgbaImage resizeImage(RgbaImage source, int width, int height)
-        {
-            var resized = new RgbaImage(width, height);
-
-            for (int y = 0; y < height; y++)
-            {
-                float sourceY = Math.Clamp((y + 0.5f) * source.Height / height - 0.5f, 0, source.Height - 1);
-                int y0 = (int)MathF.Floor(sourceY);
-                int y1 = Math.Min(y0 + 1, source.Height - 1);
-                float yWeight = sourceY - y0;
-                ReadOnlySpan<Rgba32> row0 = source.GetReadOnlyPixelRowSpan(y0);
-                ReadOnlySpan<Rgba32> row1 = source.GetReadOnlyPixelRowSpan(y1);
-                Span<Rgba32> destinationRow = resized.GetPixelRowSpan(y);
-
-                for (int x = 0; x < width; x++)
-                {
-                    float sourceX = Math.Clamp((x + 0.5f) * source.Width / width - 0.5f, 0, source.Width - 1);
-                    int x0 = (int)MathF.Floor(sourceX);
-                    int x1 = Math.Min(x0 + 1, source.Width - 1);
-                    float xWeight = sourceX - x0;
-                    Rgba32 topLeft = row0[x0];
-                    Rgba32 topRight = row0[x1];
-                    Rgba32 bottomLeft = row1[x0];
-                    Rgba32 bottomRight = row1[x1];
-
-                    destinationRow[x] = new Rgba32(
-                        interpolate(topLeft.R, topRight.R, bottomLeft.R, bottomRight.R, xWeight, yWeight),
-                        interpolate(topLeft.G, topRight.G, bottomLeft.G, bottomRight.G, xWeight, yWeight),
-                        interpolate(topLeft.B, topRight.B, bottomLeft.B, bottomRight.B, xWeight, yWeight),
-                        interpolate(topLeft.A, topRight.A, bottomLeft.A, bottomRight.A, xWeight, yWeight));
-                }
-            }
-
-            return resized;
-        }
-
-        private static byte interpolate(byte topLeft, byte topRight, byte bottomLeft, byte bottomRight, float xWeight, float yWeight)
-        {
-            float top = topLeft + (topRight - topLeft) * xWeight;
-            float bottom = bottomLeft + (bottomRight - bottomLeft) * xWeight;
-            return (byte)Math.Clamp((int)MathF.Round(top + (bottom - top) * yWeight, MidpointRounding.AwayFromZero), 0, 255);
         }
 
         private static bool tryIndexSubtable(ReadOnlySpan<byte> cblc, int subtableOffset, ushort firstGlyph, ushort lastGlyph, int cbdtLength, Dictionary<uint, GlyphSlice> slices)

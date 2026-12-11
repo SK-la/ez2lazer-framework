@@ -479,7 +479,7 @@ namespace osu.Framework.Text
 
                 if (error != 0) throw new FreeTypeException(error);
 
-                cbdtPngReader = UsesFixedBitmapStrikes ? tryCreateCbdtPngReader(emResolution) : null;
+                cbdtPngReader = UsesFixedBitmapStrikes ? tryCreateCbdtPngReader(selectedBitmapStrikeIndex) : null;
 
                 if (faceFlags.HasFlagFast(FT_FACE_FLAG_SVG))
                     ensurePlutoSvgHooksRegistered();
@@ -902,13 +902,17 @@ namespace osu.Framework.Text
 
                 prepareFaceForGlyphAccess(currentFace, variation);
 
-                if (cbdtPngReader?.TryGetMetrics(glyphIndex, Baseline, out CharacterGlyph pngMetrics) == true)
-                    return pngMetrics;
-
-                var error = loadGlyphForMetrics(currentFace, glyphIndex);
+                FT_Error error = UsesFixedBitmapStrikes
+                    ? FT_Load_Glyph(currentFace, glyphIndex, combineLoadFlags(FT_LOAD_COLOR, FT_LOAD_BITMAP_METRICS_ONLY, FT_LOAD_NO_HINTING))
+                    : loadGlyphForMetrics(currentFace, glyphIndex);
 
                 if (error != 0)
+                {
+                    if (cbdtPngReader?.TryGetMetrics(glyphIndex, Baseline, out CharacterGlyph pngMetrics) == true)
+                        return pngMetrics;
+
                     return null;
+                }
 
                 horiBearingX = currentFace->glyph->metrics.horiBearingX.Value;
                 horiBearingY = currentFace->glyph->metrics.horiBearingY.Value;
@@ -1130,19 +1134,33 @@ namespace osu.Framework.Text
                 var native = (FT_FaceRec_*)intPtr;
                 prepareFaceForGlyphAccess(native, variation);
 
-                if (cbdtPngReader?.TryRasterize(glyphIndex) is TextureUpload pngUpload)
-                    return pngUpload;
-
                 if (((FT_FACE_FLAG)native->face_flags.Value).HasFlagFast(FT_FACE_FLAG_SVG))
                     ensurePlutoSvgHooksRegistered();
 
-                FT_Error error = loadGlyphForDraw(native, glyphIndex);
+                FT_Error error = UsesFixedBitmapStrikes
+                    ? FT_Load_Glyph(native, glyphIndex, combineLoadFlags(FT_LOAD_COLOR, FT_LOAD_NO_HINTING, FT_LOAD_RENDER))
+                    : loadGlyphForDraw(native, glyphIndex);
+
+                if (error != 0)
+                {
+                    if (cbdtPngReader?.TryRasterize(glyphIndex) is TextureUpload fallbackUpload)
+                        return fallbackUpload;
+
+                    if (UsesFixedBitmapStrikes)
+                        error = loadGlyphForDraw(native, glyphIndex);
+                }
 
                 if (error != 0)
                     throw new FreeTypeException(error);
 
                 // copy to TextureUpload
                 var ftBitmap = &native->glyph->bitmap;
+
+                if (UsesFixedBitmapStrikes
+                    && ftBitmap->pixel_mode != (byte)FT_PIXEL_MODE_BGRA
+                    && cbdtPngReader?.TryRasterize(glyphIndex) is TextureUpload pngUpload)
+                    return pngUpload;
+
                 int width = ftBitmap->width != 0 ? (int)ftBitmap->width : 1;
                 int height = ftBitmap->rows != 0 ? (int)ftBitmap->rows : 1;
                 image = new RgbaImage(width, height);
@@ -1266,14 +1284,14 @@ namespace osu.Framework.Text
                 throw new FreeTypeException(error);
         }
 
-        private CbdtPngGlyphReader? tryCreateCbdtPngReader(uint targetPixelHeight)
+        private CbdtPngGlyphReader? tryCreateCbdtPngReader(int strikeIndex)
         {
             using Stream? stream = Store.GetStream(AssetPath);
 
             if (stream == null)
                 return null;
 
-            return CbdtPngGlyphReader.TryCreateFromFontFile(stream.ReadAllBytesToArray(), targetPixelHeight);
+            return CbdtPngGlyphReader.TryCreateFromFontFile(stream.ReadAllBytesToArray(), strikeIndex);
         }
 
         private static unsafe int selectBestBitmapStrikeIndex(FT_FaceRec_* face, uint targetPixelHeight)
