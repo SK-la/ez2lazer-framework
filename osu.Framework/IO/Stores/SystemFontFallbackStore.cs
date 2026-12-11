@@ -99,8 +99,10 @@ namespace osu.Framework.IO.Stores
             }
         }
 
-        private static (string FontName, SKFontStyle Style) getFallbackStyle(string fontName)
+        private static (string FontName, SKFontStyle Style) getFallbackStyle(string? fontName)
         {
+            fontName ??= string.Empty;
+
             string styleName = fontName.EndsWith("Italic", StringComparison.Ordinal) ? "Italic" : string.Empty;
             int weightSeparator = fontName.LastIndexOf('-');
             string weightName = weightSeparator < 0
