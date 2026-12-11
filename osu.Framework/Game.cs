@@ -226,6 +226,7 @@ namespace osu.Framework
             addFont(Fonts, Resources, @"Fonts/FontAwesome5/FontAwesome-Regular");
             addFont(Fonts, Resources, @"Fonts/FontAwesome5/FontAwesome-Brands");
 
+            Fonts.EnableSystemFontFallback();
             dependencies.Cache(Fonts);
 
             Localisation = CreateLocalisationManager(config);
