@@ -94,7 +94,9 @@ namespace osu.Framework.Text
         /// </summary>
         public uint Resolution { get; init; } = 100;
 
-        public float Baseline => 84.0f;
+        public float Baseline => getEmResolution();
+
+        private uint getEmResolution() => (uint)Math.Ceiling(Resolution / 1.2);
 
         protected readonly ResourceStore<byte[]> Store;
 
@@ -457,7 +459,7 @@ namespace osu.Framework.Text
 
                 // apply fixed scale relative to em box, as a compromise between
                 // CSS-compatible sizing and existing BMFont usage
-                uint emResolution = (uint)Math.Ceiling(Resolution / 1.2);
+                uint emResolution = getEmResolution();
 
                 var faceFlags = (FT_FACE_FLAG)native->face_flags.Value;
                 HasColourGlyphs = faceFlags.HasFlagFast(FT_FACE_FLAG_COLOR) || faceFlags.HasFlagFast(FT_FACE_FLAG_SVG);

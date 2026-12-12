@@ -45,6 +45,23 @@ namespace osu.Framework.Tests.Ez
             Assert.Zero(outlineFont.GetGlyphIndex('\ufffe'));
         }
 
+        [TestCase(100u, 84f)]
+        [TestCase(200u, 167f)]
+        public void TestBaselineScalesWithResolution(uint resolution, float expectedBaseline)
+        {
+            using var font = new OutlineFont(
+                new NamespacedResourceStore<byte[]>(
+                    new DllResourceStore(typeof(Game).Assembly), @"Resources"
+                ),
+                @"Fonts/Roboto/Roboto"
+            )
+            {
+                Resolution = resolution,
+            };
+
+            Assert.That(font.Baseline, Is.EqualTo(expectedBaseline));
+        }
+
         [Test]
         public void TestGetMetrics()
         {
