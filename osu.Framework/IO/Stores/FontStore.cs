@@ -378,6 +378,7 @@ namespace osu.Framework.IO.Stores
         public override void AddStore(ITextureStore store)
         {
             int nestedIndex = -1;
+            bool shiftsFallbackPriority = false;
 
             switch (store)
             {
@@ -390,9 +391,7 @@ namespace osu.Framework.IO.Stores
 
                     lock (glyphStoreCollectionLock)
                     {
-                        nestedFontStores.Add(fs);
-                        nestedFontStoresSnapshot = [.. nestedFontStores];
-                        nestedIndex = nestedFontStores.Count - 1;
+                        nestedIndex = insertNestedStore(fs, out shiftsFallbackPriority);
                     }
 
                     break;
@@ -400,9 +399,7 @@ namespace osu.Framework.IO.Stores
                 case ITexturedGlyphLookupStore gs:
                     lock (glyphStoreCollectionLock)
                     {
-                        nestedFontStores.Add(gs);
-                        nestedFontStoresSnapshot = [.. nestedFontStores];
-                        nestedIndex = nestedFontStores.Count - 1;
+                        nestedIndex = insertNestedStore(gs, out shiftsFallbackPriority);
                     }
 
                     break;
@@ -412,9 +409,22 @@ namespace osu.Framework.IO.Stores
 
             if (nestedIndex >= 0)
             {
-                int lookupPriority = glyphStoresSnapshot.Length + nestedIndex;
-                invalidateGlyphLookupCache(null, store, this, lookupPriority, lookupPriority, mayShadow: true, invalidateMisses: true);
+                int sourcePriority = glyphStoresSnapshot.Length + nestedIndex;
+                int lookupPriority = shiftsFallbackPriority ? sourcePriority - 1 : sourcePriority;
+                invalidateGlyphLookupCache(null, store, this, sourcePriority, lookupPriority, mayShadow: true, invalidateMisses: true);
             }
+        }
+
+        private int insertNestedStore(ITexturedGlyphLookupStore store, out bool shiftsFallbackPriority)
+        {
+            int fallbackIndex = nestedFontStores.FindIndex(static nested => nested is SystemFontFallbackStore);
+            shiftsFallbackPriority = fallbackIndex >= 0 && store is not SystemFontFallbackStore;
+            int index = shiftsFallbackPriority ? fallbackIndex : nestedFontStores.Count;
+
+            // The fallback is lowest priority even when derived games add font stores after base initialization.
+            nestedFontStores.Insert(index, store);
+            nestedFontStoresSnapshot = [.. nestedFontStores];
+            return index;
         }
 
         private void onNestedGlyphSourceChanged(FontStore sourceOwner, object source, string fontName, int sourcePriority, bool mayShadow)
