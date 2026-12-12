@@ -1,6 +1,7 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System.Collections.Generic;
 using NUnit.Framework;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics.Textures;
@@ -113,6 +114,59 @@ namespace osu.Framework.Tests.Ez
 
                 Assert.AreEqual(expected, regular.GetKerning(left, right), $"First lookup for {left}/{right}.");
                 Assert.AreEqual(expected, regular.GetKerning(left, right), $"Cached lookup for {left}/{right}.");
+            }
+        }
+
+        [Test]
+        public void TestShapingKeepsCombiningSequenceInOneCluster()
+        {
+            using var regular = new OutlineGlyphStore(outlineFont, "Roboto-Regular");
+            regular.LoadFontAsync().WaitSafely();
+
+            IReadOnlyList<ShapedGlyphData>? shaped = regular.Shape("e\u0301x");
+
+            Assert.That(shaped, Is.Not.Null.And.Not.Empty);
+
+            int clusterId = -1;
+            int glyphsInCombiningCluster = 0;
+
+            foreach (ShapedGlyphData glyph in shaped!)
+            {
+                if (glyph.Cluster != 0)
+                    continue;
+
+                if (clusterId < 0)
+                    clusterId = glyph.ClusterId;
+
+                Assert.That(glyph.ClusterId, Is.EqualTo(clusterId));
+                glyphsInCombiningCluster++;
+            }
+
+            Assert.That(glyphsInCombiningCluster, Is.GreaterThan(0));
+        }
+
+        [Test]
+        public void TestShapingKeepsLogicalClustersForBidirectionalParagraph()
+        {
+            using var regular = new OutlineGlyphStore(outlineFont, "Roboto-Regular");
+            regular.LoadFontAsync().WaitSafely();
+
+            IReadOnlyList<ShapedGlyphData>? shaped = regular.Shape("abc אבג 123");
+
+            Assert.That(shaped, Is.Not.Null.And.Not.Empty);
+
+            int previousCluster = -1;
+
+            foreach (ShapedGlyphData glyph in shaped!)
+            {
+                Assert.That(glyph.Cluster, Is.GreaterThanOrEqualTo(previousCluster));
+                previousCluster = glyph.Cluster;
+
+                if (glyph.Cluster is >= 4 and <= 6)
+                {
+                    Assert.That(glyph.BidiLevel % 2, Is.EqualTo(1));
+                    Assert.That(glyph.XAdvance, Is.GreaterThanOrEqualTo(0));
+                }
             }
         }
 
