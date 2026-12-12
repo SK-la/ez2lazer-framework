@@ -4,11 +4,15 @@
 #nullable disable
 
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using HarfBuzzSharp;
+using Meziantou.Framework;
 using osu.Framework.Bindables;
 using osu.Framework.Configuration;
 using osu.Framework.Development;
@@ -21,7 +25,7 @@ using osu.Framework.Text;
 
 namespace osu.Framework.IO.Stores
 {
-    public partial class FontStore : TextureStore, ITexturedGlyphLookupStore
+    public partial class FontStore : TextureStore, ITexturedGlyphLookupStore, IShapedTextGlyphLookupStore
     {
         private readonly List<IGlyphStore> glyphStores = new List<IGlyphStore>();
         private readonly List<ITexturedGlyphLookupStore> nestedFontStores = new List<ITexturedGlyphLookupStore>();
@@ -45,6 +49,12 @@ namespace osu.Framework.IO.Stores
         private readonly record struct CachedGlyph(ITexturedCharacterGlyph Glyph, object Source, FontStore SourceOwner, int SourcePriority, int LookupPriority);
 
         private readonly Lock arrayGlyphCacheLock = new Lock();
+        private readonly Lock shapedGlyphCacheLock = new Lock();
+        private readonly ConcurrentDictionary<(OutlineGlyphStore, uint), ITexturedCharacterGlyph> shapedGlyphCache = new ConcurrentDictionary<(OutlineGlyphStore, uint), ITexturedCharacterGlyph>();
+        private readonly ConcurrentDictionary<(OutlineGlyphStore, uint), ITexturedCharacterGlyph> shapedArrayGlyphCache =
+            new ConcurrentDictionary<(OutlineGlyphStore, uint), ITexturedCharacterGlyph>();
+        private readonly ConcurrentDictionary<(OutlineGlyphStore, uint, bool), byte> shapedGlyphFailures = new ConcurrentDictionary<(OutlineGlyphStore, uint, bool), byte>();
+        private int shapedGlyphCacheGeneration;
 
         private readonly SemaphoreSlim glyphPreloadLock = new SemaphoreSlim(1, 1);
 
@@ -524,7 +534,8 @@ namespace osu.Framework.IO.Stores
 
         private void invalidateGlyphLookupCache(string fontName, object source, FontStore sourceOwner, int sourcePriority, int lookupPriority, bool mayShadow, bool invalidateMisses)
         {
-            Interlocked.Increment(ref loadGeneration);
+            int generation = Interlocked.Increment(ref loadGeneration);
+            invalidateShapedGlyphCache(generation);
 
             lock (glyphCacheLock)
             {
@@ -574,9 +585,24 @@ namespace osu.Framework.IO.Stores
                    || (mayShadow && cached.LookupPriority > lookupPriority);
         }
 
+        private void invalidateShapedGlyphCache(int generation)
+        {
+            lock (shapedGlyphCacheLock)
+            {
+                if (LoadGeneration != generation)
+                    return;
+
+                shapedGlyphCache.Clear();
+                shapedArrayGlyphCache.Clear();
+                shapedGlyphFailures.Clear();
+                Volatile.Write(ref shapedGlyphCacheGeneration, generation);
+            }
+        }
+
         private void removeCachedEntriesForSource(string fontName, object source, FontStore sourceOwner, int sourcePriority, int lookupPriority)
         {
-            Interlocked.Increment(ref loadGeneration);
+            int generation = Interlocked.Increment(ref loadGeneration);
+            invalidateShapedGlyphCache(generation);
 
             lock (glyphCacheLock)
             {
@@ -616,7 +642,8 @@ namespace osu.Framework.IO.Stores
 
         private void removeNestedFontStoreEntries(object source, int lookupPriority)
         {
-            Interlocked.Increment(ref loadGeneration);
+            int generation = Interlocked.Increment(ref loadGeneration);
+            invalidateShapedGlyphCache(generation);
 
             lock (glyphCacheLock)
             {
@@ -764,6 +791,27 @@ namespace osu.Framework.IO.Stores
                 }
             }
 
+            lock (shapedGlyphCacheLock)
+            {
+                foreach (var key in shapedGlyphCache.Keys)
+                {
+                    if (fontNamePredicate(key.Item1.FontName))
+                        shapedGlyphCache.TryRemove(key, out _);
+                }
+
+                foreach (var key in shapedArrayGlyphCache.Keys)
+                {
+                    if (fontNamePredicate(key.Item1.FontName))
+                        shapedArrayGlyphCache.TryRemove(key, out _);
+                }
+
+                foreach (var key in shapedGlyphFailures.Keys)
+                {
+                    if (fontNamePredicate(key.Item1.FontName))
+                        shapedGlyphFailures.TryRemove(key, out _);
+                }
+            }
+
             lock (arrayGlyphCacheLock)
                 reclaimUnusedGlyphRegions();
         }
@@ -773,6 +821,777 @@ namespace osu.Framework.IO.Stores
         public ITexturedCharacterGlyph Get(string fontName, int codepoint)
             => get(fontName, codepoint, useGlyphTextureArray: false, out _, out _);
 
+        internal virtual bool TryShapeText(string fontName, string text, out ShapedText shapedText)
+            => tryShapeText(fontName, text, requestedParagraphLevel: null, out shapedText);
+
+        internal virtual bool TryShapeText(string fontName, string text, int paragraphLevel, out ShapedText shapedText)
+            => tryShapeText(fontName, text, paragraphLevel, out shapedText);
+
+        private bool tryShapeText(string fontName, string text, int? requestedParagraphLevel, out ShapedText shapedText)
+        {
+            shapedText = null;
+
+            if (string.IsNullOrEmpty(text))
+                return false;
+
+            if (text.IndexOfAny(['\r', '\n']) < 0)
+                return tryShapeParagraph(fontName, text, requestedParagraphLevel, out shapedText);
+
+            var glyphs = new List<ShapedTextGlyph>(text.Length);
+            int paragraphStart = 0;
+            int pendingNewLines = 0;
+            int nextClusterId = 0;
+            int paragraphLevel = requestedParagraphLevel ?? 0;
+            bool hasParagraphLevel = false;
+            bool containsUnshapedGlyphs = false;
+
+            while (true)
+            {
+                int separatorOffset = text.AsSpan(paragraphStart).IndexOfAny('\r', '\n');
+                int paragraphEnd = separatorOffset < 0 ? text.Length : paragraphStart + separatorOffset;
+                string paragraphText = text[paragraphStart..paragraphEnd];
+
+                if (!string.IsNullOrEmpty(paragraphText))
+                {
+                    if (!tryShapeParagraph(fontName, paragraphText, requestedParagraphLevel, out ShapedText paragraph))
+                        return false;
+
+                    if (!hasParagraphLevel && paragraph.Glyphs.Count > 0)
+                    {
+                        paragraphLevel = paragraph.Glyphs[0].ParagraphLevel;
+                        hasParagraphLevel = true;
+                    }
+
+                    containsUnshapedGlyphs |= paragraph.ContainsUnshapedGlyphs;
+
+                    int previousLocalCluster = -1;
+                    int currentClusterId = 0;
+                    bool isFirstGlyph = true;
+
+                    foreach (ShapedTextGlyph glyph in paragraph.Glyphs)
+                    {
+                        if (glyph.ClusterId != previousLocalCluster)
+                        {
+                            currentClusterId = ++nextClusterId;
+                            previousLocalCluster = glyph.ClusterId;
+                        }
+
+                        glyphs.Add(glyph with
+                        {
+                            Cluster = glyph.Cluster + paragraphStart,
+                            ClusterEnd = glyph.ClusterEnd + paragraphStart,
+                            ClusterId = currentClusterId,
+                            NewLinesBefore = isFirstGlyph ? pendingNewLines : 0,
+                        });
+
+                        isFirstGlyph = false;
+                    }
+
+                    if (paragraph.Glyphs.Count > 0)
+                        pendingNewLines = 0;
+                }
+
+                if (separatorOffset < 0)
+                    break;
+
+                char separator = text[paragraphEnd];
+                paragraphStart = paragraphEnd + 1;
+
+                if (separator == '\r' && paragraphStart < text.Length && text[paragraphStart] == '\n')
+                    paragraphStart++;
+
+                pendingNewLines++;
+            }
+
+            shapedText = new ShapedText(
+                glyphs,
+                text,
+                paragraphLevel,
+                containsUnshapedGlyphs: containsUnshapedGlyphs,
+                trailingNewLines: pendingNewLines);
+            return true;
+        }
+
+        private bool tryShapeParagraph(string fontName, string text, int? requestedParagraphLevel, out ShapedText shapedText)
+        {
+            shapedText = null;
+
+            if (string.IsNullOrEmpty(text))
+                return false;
+
+            byte[] bidiLevelBuffer = ArrayPool<byte>.Shared.Rent(text.Length);
+
+            try
+            {
+                Span<byte> bidiLevels = bidiLevelBuffer.AsSpan(0, text.Length);
+                UnicodeBidiDirection paragraphDirection = requestedParagraphLevel switch
+                {
+                    0 => UnicodeBidiDirection.LeftToRight,
+                    1 => UnicodeBidiDirection.RightToLeft,
+                    _ => UnicodeBidiDirection.Auto,
+                };
+                int paragraphLevel = UnicodeBidi.ResolveLevels(text.AsSpan(), paragraphDirection, bidiLevels);
+                var scriptRuns = new List<UnicodeScriptRun>();
+                var sourcedGlyphs = new List<(FontStore Owner, OutlineGlyphStore Source, ShapedGlyphData Glyph, int Codepoint)>(text.Length);
+
+                foreach (UnicodeScriptRun scriptRun in Unicode.EnumerateScriptRuns(text.AsSpan()))
+                    scriptRuns.Add(scriptRun);
+
+                var runs = new List<FontShapingRun>();
+                int scriptRunIndex = 0;
+
+                foreach (Range clusterRange in Unicode.EnumerateGraphemeClusters(text.AsSpan()))
+                {
+                    int start = clusterRange.Start.GetOffset(text.Length);
+                    int end = clusterRange.End.GetOffset(text.Length);
+
+                    bool hasRenderableCodepoint = false;
+
+                    foreach (Rune rune in text.AsSpan(start, end - start).EnumerateRunes())
+                    {
+                        if (UnicodeProperties.IsDefaultIgnorable(rune.Value))
+                            continue;
+
+                        hasRenderableCodepoint = true;
+                        break;
+                    }
+
+                    if (!hasRenderableCodepoint)
+                        continue;
+
+                    if (!TrySelectOutlineGlyphStoreForCluster(fontName, text, start, end - start, out FontStore owner, out OutlineGlyphStore source))
+                    {
+                        appendFallbackCluster(fontName, text, start, end, bidiLevels[start], paragraphLevel, sourcedGlyphs);
+                        continue;
+                    }
+
+                    while (scriptRunIndex + 1 < scriptRuns.Count
+                           && scriptRuns[scriptRunIndex].Index + scriptRuns[scriptRunIndex].Length <= start)
+                        scriptRunIndex++;
+
+                    UnicodeScriptRun scriptRun = scriptRuns[scriptRunIndex];
+                    Script script = Script.Parse(UnicodeScripts.GetIso15924Code(scriptRun.Script));
+                    byte bidiLevel = bidiLevels[start];
+                    Direction direction = (bidiLevel & 1) == 0 ? Direction.LeftToRight : Direction.RightToLeft;
+
+                    if (runs.Count > 0
+                        && ReferenceEquals(runs[^1].Owner, owner)
+                        && ReferenceEquals(runs[^1].Source, source)
+                        && runs[^1].Script == script
+                        && runs[^1].BidiLevel == bidiLevel
+                        && runs[^1].Start + runs[^1].Length == start)
+                    {
+                        FontShapingRun previous = runs[^1];
+                        runs[^1] = previous with { Length = previous.Length + end - start };
+                    }
+                    else
+                    {
+                        runs.Add(new FontShapingRun(owner, source, start, end - start, script, direction, bidiLevel));
+                    }
+                }
+
+                foreach (FontShapingRun run in runs)
+                {
+                    IReadOnlyList<ShapedGlyphData> glyphs = run.Source.Shape(text, run.Start, run.Length, run.Script, run.Direction, bidiLevels, paragraphLevel);
+
+                    if (glyphs == null)
+                    {
+                        foreach (Range clusterRange in Unicode.EnumerateGraphemeClusters(text.AsSpan(run.Start, run.Length)))
+                        {
+                            int clusterStart = run.Start + clusterRange.Start.GetOffset(run.Length);
+                            int clusterEnd = run.Start + clusterRange.End.GetOffset(run.Length);
+                            appendFallbackCluster(fontName, text, clusterStart, clusterEnd, bidiLevels[clusterStart], paragraphLevel, sourcedGlyphs);
+                        }
+
+                        continue;
+                    }
+
+                    foreach (ShapedGlyphData glyph in glyphs)
+                    {
+                        int codepoint = Rune.GetRuneAt(text, glyph.Cluster).Value;
+                        sourcedGlyphs.Add((run.Owner, run.Source, glyph, codepoint));
+                    }
+                }
+
+                sourcedGlyphs.Sort(static (left, right) =>
+                {
+                    int clusterComparison = left.Glyph.Cluster.CompareTo(right.Glyph.Cluster);
+                    return clusterComparison != 0 ? clusterComparison : left.Glyph.Sequence.CompareTo(right.Glyph.Sequence);
+                });
+
+                var shapedGlyphs = new List<ShapedTextGlyph>(sourcedGlyphs.Count);
+                int clusterId = 0;
+                int previousCluster = -1;
+
+                for (int start = 0; start < sourcedGlyphs.Count;)
+                {
+                    int end = start + 1;
+                    int cluster = sourcedGlyphs[start].Glyph.Cluster;
+
+                    while (end < sourcedGlyphs.Count && sourcedGlyphs[end].Glyph.Cluster == cluster)
+                        end++;
+
+                    if (cluster != previousCluster)
+                    {
+                        clusterId++;
+                        previousCluster = cluster;
+                    }
+
+                    int clusterEnd = end < sourcedGlyphs.Count ? sourcedGlyphs[end].Glyph.Cluster : text.Length;
+
+                    for (int i = start; i < end; i++)
+                    {
+                        var sourcedGlyph = sourcedGlyphs[i];
+                        ShapedGlyphData glyph = sourcedGlyph.Glyph;
+
+                        shapedGlyphs.Add(new ShapedTextGlyph(
+                            sourcedGlyph.Owner,
+                            sourcedGlyph.Source,
+                            glyph.GlyphIndex,
+                            sourcedGlyph.Codepoint,
+                            cluster,
+                            clusterEnd,
+                            clusterId,
+                            glyph.BidiLevel,
+                            paragraphLevel,
+                            glyph.XAdvance,
+                            glyph.YAdvance,
+                            glyph.XOffset,
+                            glyph.YOffset));
+                    }
+
+                    start = end;
+                }
+
+                shapedText = new ShapedText(
+                    shapedGlyphs,
+                    text,
+                    paragraphLevel,
+                    containsUnshapedGlyphs: sourcedGlyphs.Exists(static glyph => glyph.Source == null));
+                return true;
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(bidiLevelBuffer);
+            }
+        }
+
+        private void appendFallbackCluster(
+            string fontName,
+            string text,
+            int start,
+            int end,
+            byte bidiLevel,
+            int paragraphLevel,
+            List<(FontStore Owner, OutlineGlyphStore Source, ShapedGlyphData Glyph, int Codepoint)> sourcedGlyphs)
+        {
+            foreach (Rune rune in text.AsSpan(start, end - start).EnumerateRunes())
+            {
+                if (UnicodeProperties.IsDefaultIgnorable(rune.Value))
+                    continue;
+
+                FontStore glyphOwner = this;
+                float xAdvance = 0;
+
+                if (tryGetGlyphMetrics(fontName, rune.Value, out FontStore metricsOwner, out CharacterGlyph metrics))
+                {
+                    glyphOwner = metricsOwner;
+                    xAdvance = metrics.XAdvance * metricsOwner.ScaleAdjust;
+                }
+
+                sourcedGlyphs.Add((
+                    glyphOwner,
+                    null!,
+                    new ShapedGlyphData(0, start, 0, bidiLevel, paragraphLevel, sourcedGlyphs.Count, xAdvance, 0, 0, 0),
+                    rune.Value));
+            }
+        }
+
+        private bool tryGetGlyphMetrics(string fontName, int codepoint, out FontStore owner, out CharacterGlyph metrics)
+        {
+            owner = this;
+            metrics = null;
+
+            if (UnicodeProperties.IsDefaultIgnorable(codepoint))
+                return false;
+
+            string glyphLookupFontName = resolveSystemFontGlyphLookupName(fontName);
+            IGlyphStore[] currentGlyphStores = glyphStoresSnapshot;
+            IGlyphStore glyphStore = findGlyphStore(
+                currentGlyphStores,
+                glyphLookupFontName,
+                codepoint,
+                shouldPreferColourEmojiFromDedicatedStores(fontName, glyphLookupFontName, codepoint));
+
+            CharacterGlyph cachedMetrics = glyphStore?.Get(codepoint);
+
+            if (cachedMetrics != null)
+            {
+                metrics = cachedMetrics;
+                return true;
+            }
+
+            foreach (ITexturedGlyphLookupStore nestedStore in nestedFontStoresSnapshot)
+            {
+                if (nestedStore is FontStore nestedFontStore
+                    && nestedFontStore.tryGetGlyphMetrics(fontName, codepoint, out owner, out metrics))
+                    return true;
+            }
+
+            owner = this;
+            metrics = null;
+            return false;
+        }
+
+        internal virtual bool TrySelectOutlineGlyphStoreForCluster(
+            string fontName,
+            string text,
+            int start,
+            int length,
+            out FontStore owner,
+            out OutlineGlyphStore outlineGlyphStore)
+        {
+            owner = null;
+            outlineGlyphStore = null;
+
+            string glyphLookupFontName = resolveSystemFontGlyphLookupName(fontName);
+            IGlyphStore[] currentGlyphStores = glyphStoresSnapshot;
+            int[] rentedCodepoints = null;
+            Span<int> codepoints = length <= 64
+                ? stackalloc int[length]
+                : (rentedCodepoints = ArrayPool<int>.Shared.Rent(length));
+            int codepointCount = 0;
+            int primaryCodepoint = -1;
+
+            try
+            {
+                foreach (Rune rune in text.AsSpan(start, length).EnumerateRunes())
+                {
+                    int codepoint = rune.Value;
+
+                    if (UnicodeProperties.IsDefaultIgnorable(codepoint))
+                        continue;
+
+                    primaryCodepoint = primaryCodepoint < 0 ? codepoint : primaryCodepoint;
+                    codepoints[codepointCount++] = codepoint;
+                }
+
+                if (primaryCodepoint < 0)
+                    return false;
+
+                IGlyphStore firstGlyphStore = findGlyphStore(
+                    currentGlyphStores,
+                    glyphLookupFontName,
+                    primaryCodepoint,
+                    shouldPreferColourEmojiFromDedicatedStores(fontName, glyphLookupFontName, primaryCodepoint));
+
+                if (firstGlyphStore is not null and not OutlineGlyphStore)
+                    return false;
+
+                foreach (IGlyphStore glyphStore in currentGlyphStores)
+                {
+                    if (glyphStore is not OutlineGlyphStore candidate
+                        || !isGlyphStoreCandidate(glyphStore, glyphLookupFontName, primaryCodepoint, fontName))
+                        continue;
+
+                    if (!candidateHasGlyphs(candidate, codepoints[..codepointCount]))
+                        continue;
+
+                    owner = this;
+                    outlineGlyphStore = candidate;
+                    return true;
+                }
+
+                foreach (ITexturedGlyphLookupStore nestedStore in nestedFontStoresSnapshot)
+                {
+                    if (nestedStore is not FontStore nestedFontStore)
+                        return false;
+
+                    if (nestedFontStore.TrySelectOutlineGlyphStoreForCluster(fontName, text, start, length, out owner, out outlineGlyphStore))
+                        return true;
+
+                    if (nestedFontStore.HasGlyphSourceForCodepoint(fontName, primaryCodepoint))
+                        return false;
+                }
+
+                return false;
+            }
+            finally
+            {
+                if (rentedCodepoints != null)
+                    ArrayPool<int>.Shared.Return(rentedCodepoints);
+            }
+        }
+
+        private bool isGlyphStoreCandidate(IGlyphStore glyphStore, string glyphLookupFontName, int primaryCodepoint, string fontName)
+        {
+            bool fontNameMatches = glyphStore.FontName.EndsWith(glyphLookupFontName ?? string.Empty, StringComparison.Ordinal);
+            bool useColourEmojiStore = shouldPreferColourEmojiFromDedicatedStores(
+                                           fontName,
+                                           glyphLookupFontName,
+                                           primaryCodepoint)
+                                       && isColourEmojiGlyphStore(glyphStore);
+
+            return fontNameMatches || useColourEmojiStore;
+        }
+
+        private static bool candidateHasGlyphs(IGlyphStore glyphStore, ReadOnlySpan<int> codepoints)
+        {
+            foreach (int codepoint in codepoints)
+            {
+                if (!glyphStore.HasGlyph(codepoint))
+                    return false;
+            }
+
+            return true;
+        }
+
+        internal virtual bool HasGlyphSourceForCodepoint(string fontName, int codepoint)
+        {
+            if (UnicodeProperties.IsDefaultIgnorable(codepoint))
+                return false;
+
+            string glyphLookupFontName = resolveSystemFontGlyphLookupName(fontName);
+
+            if (findGlyphStore(
+                    glyphStoresSnapshot,
+                    glyphLookupFontName,
+                    codepoint,
+                    shouldPreferColourEmojiFromDedicatedStores(fontName, glyphLookupFontName, codepoint)) != null)
+                return true;
+
+            foreach (ITexturedGlyphLookupStore nestedStore in nestedFontStoresSnapshot)
+            {
+                if (nestedStore is not FontStore nestedFontStore || nestedFontStore.HasGlyphSourceForCodepoint(fontName, codepoint))
+                    return true;
+            }
+
+            return false;
+        }
+
+        bool IShapedTextGlyphLookupStore.TryShapeText(string fontName, string text, out ShapedText shapedText)
+            => TryShapeText(fontName, text, out shapedText);
+
+        bool IShapedTextGlyphLookupStore.TryShapeText(string fontName, string text, int paragraphLevel, out ShapedText shapedText)
+            => TryShapeText(fontName, text, paragraphLevel, out shapedText);
+
+        bool IShapedTextGlyphLookupStore.UseGlyphTextureArray => false;
+
+        ITexturedCharacterGlyph IShapedTextGlyphLookupStore.GetShapedGlyph(ShapedTextGlyph glyph, bool useGlyphTextureArray)
+            => glyph.Owner.getShapedGlyph(glyph, useGlyphTextureArray);
+
+        bool IShapedTextGlyphLookupStore.TryGetCachedShapedGlyph(ShapedTextGlyph glyph, bool useGlyphTextureArray)
+            => glyph.Source != null && glyph.Owner.hasCachedShapedGlyph(glyph, useGlyphTextureArray);
+
+        private ITexturedCharacterGlyph getShapedGlyph(ShapedTextGlyph glyph, bool useGlyphTextureArray)
+        {
+            if (glyph.Source == null)
+                return null;
+
+            ITexturedCharacterGlyph baseGlyph = useGlyphTextureArray
+                ? getCachedShapedBaseGlyph(glyph.Source, glyph.GlyphIndex, useGlyphTextureArray)
+                : getShapedBaseGlyph(glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useGlyphTextureArray);
+
+            return baseGlyph;
+        }
+
+        internal ITexturedCharacterGlyph GetCachedShapedGlyph(ShapedTextGlyph glyph, bool useGlyphTextureArray)
+            => glyph.Source == null ? null : glyph.Owner.getCachedShapedBaseGlyph(glyph.Source, glyph.GlyphIndex, useGlyphTextureArray);
+
+        private ITexturedCharacterGlyph getCachedShapedBaseGlyph(OutlineGlyphStore source, uint glyphIndex, bool useGlyphTextureArray)
+        {
+            int loadGeneration = LoadGeneration;
+
+            if (!isShapedGlyphCacheCurrent(loadGeneration))
+                return null;
+
+            var key = (source, glyphIndex);
+            var cache = useGlyphTextureArray ? shapedArrayGlyphCache : shapedGlyphCache;
+            var alternateCache = useGlyphTextureArray ? shapedGlyphCache : shapedArrayGlyphCache;
+
+            lock (shapedGlyphCacheLock)
+            {
+                if (!isShapedGlyphCacheCurrent(loadGeneration))
+                    return null;
+
+                if (cache.TryGetValue(key, out ITexturedCharacterGlyph cached))
+                {
+                    if (!isLegacyShapedGlyphInExplicitR8Mode(cached, useGlyphTextureArray))
+                        return cached;
+
+                    cache.TryRemove(new KeyValuePair<(OutlineGlyphStore, uint), ITexturedCharacterGlyph>(key, cached));
+                }
+
+                if (!isShapedGlyphCacheCurrent(loadGeneration))
+                    return null;
+
+                if (alternateCache.TryGetValue(key, out ITexturedCharacterGlyph alternate)
+                    && alternate.Texture is not GlyphAtlasRegion
+                    && !isLegacyShapedGlyphInExplicitR8Mode(alternate, useGlyphTextureArray))
+                    return isShapedGlyphCacheCurrent(loadGeneration) ? alternate : null;
+
+                return null;
+            }
+        }
+
+        private bool isShapedGlyphCacheCurrent(int generation)
+            => LoadGeneration == generation && Volatile.Read(ref shapedGlyphCacheGeneration) == generation;
+
+        internal bool AreShapedGlyphCachesReady => isShapedGlyphCacheCurrent(LoadGeneration);
+
+        private bool hasCachedShapedGlyph(ShapedTextGlyph glyph, bool useGlyphTextureArray)
+        {
+            if (glyph.Source == null)
+                return false;
+
+            int loadGeneration = LoadGeneration;
+            if (!isShapedGlyphCacheCurrent(loadGeneration))
+                return false;
+
+            var key = (glyph.Source, glyph.GlyphIndex);
+            var cache = useGlyphTextureArray ? shapedArrayGlyphCache : shapedGlyphCache;
+            var alternateCache = useGlyphTextureArray ? shapedGlyphCache : shapedArrayGlyphCache;
+
+            lock (shapedGlyphCacheLock)
+            {
+                if (!isShapedGlyphCacheCurrent(loadGeneration))
+                    return false;
+
+                if (cache.TryGetValue(key, out ITexturedCharacterGlyph cached))
+                {
+                    if (!isShapedGlyphCacheCurrent(loadGeneration))
+                        return false;
+
+                    if (!isLegacyShapedGlyphInExplicitR8Mode(cached, useGlyphTextureArray))
+                        return true;
+
+                    cache.TryRemove(new KeyValuePair<(OutlineGlyphStore, uint), ITexturedCharacterGlyph>(key, cached));
+                }
+
+                if (!isShapedGlyphCacheCurrent(loadGeneration))
+                    return false;
+
+                if (alternateCache.TryGetValue(key, out ITexturedCharacterGlyph alternate)
+                    && alternate.Texture is not GlyphAtlasRegion
+                    && !isLegacyShapedGlyphInExplicitR8Mode(alternate, useGlyphTextureArray))
+                    return isShapedGlyphCacheCurrent(loadGeneration);
+
+                return isShapedGlyphCacheCurrent(loadGeneration)
+                       && shapedGlyphFailures.ContainsKey((glyph.Source, glyph.GlyphIndex, useGlyphTextureArray));
+            }
+        }
+
+        internal void PrepareShapedGlyph(OutlineGlyphStore source, uint glyphIndex, int codepoint, bool useGlyphTextureArray)
+            => _ = getShapedBaseGlyph(source, glyphIndex, codepoint, useGlyphTextureArray);
+
+        internal void MarkShapedGlyphPreparationFailed(OutlineGlyphStore source, uint glyphIndex, bool useGlyphTextureArray, int loadGeneration)
+        {
+            if (!isShapedGlyphCacheCurrent(loadGeneration))
+                return;
+
+            lock (shapedGlyphCacheLock)
+            {
+                if (isShapedGlyphCacheCurrent(loadGeneration))
+                    shapedGlyphFailures.TryAdd((source, glyphIndex, useGlyphTextureArray), 0);
+            }
+        }
+
+        internal bool HasShapedGlyphPreparationFailed(OutlineGlyphStore source, uint glyphIndex, bool useGlyphTextureArray)
+        {
+            int loadGeneration = LoadGeneration;
+            return isShapedGlyphCacheCurrent(loadGeneration)
+                   && shapedGlyphFailures.ContainsKey((source, glyphIndex, useGlyphTextureArray));
+        }
+
+        internal virtual bool HasAnyGlyphSourceForText(string fontName, string text)
+        {
+            string glyphLookupFontName = resolveSystemFontGlyphLookupName(fontName);
+            IGlyphStore[] currentGlyphStores = glyphStoresSnapshot;
+
+            foreach (Rune rune in text.EnumerateRunes())
+            {
+                int codepoint = rune.Value;
+
+                if (UnicodeProperties.IsDefaultIgnorable(codepoint))
+                    continue;
+
+                if (findGlyphStore(currentGlyphStores, glyphLookupFontName, codepoint,
+                        shouldPreferColourEmojiFromDedicatedStores(fontName, glyphLookupFontName, codepoint)) != null)
+                    return true;
+            }
+
+            foreach (ITexturedGlyphLookupStore nestedStore in nestedFontStoresSnapshot)
+            {
+                if (nestedStore is not FontStore nestedFontStore || nestedFontStore.HasAnyGlyphSourceForText(fontName, text))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private IGlyphStore findGlyphStore(IGlyphStore[] currentGlyphStores, string glyphLookupFontName, int codepoint, bool preferColourEmoji)
+        {
+            foreach (IGlyphStore glyphStore in currentGlyphStores)
+            {
+                bool fontNameMatches = glyphStore.FontName.EndsWith(glyphLookupFontName ?? string.Empty, StringComparison.Ordinal);
+                bool useColourEmojiStore = preferColourEmoji && isColourEmojiGlyphStore(glyphStore);
+
+                if ((fontNameMatches || useColourEmojiStore) && glyphStore.HasGlyph(codepoint))
+                    return glyphStore;
+            }
+
+            return null;
+        }
+
+        private ITexturedCharacterGlyph getShapedBaseGlyph(OutlineGlyphStore source, uint glyphIndex, int codepoint, bool useGlyphTextureArray)
+        {
+            int loadGeneration = LoadGeneration;
+            if (!isShapedGlyphCacheCurrent(loadGeneration))
+                return null;
+
+            var key = (source, glyphIndex);
+            var failureKey = (source, glyphIndex, useGlyphTextureArray);
+            var cache = useGlyphTextureArray ? shapedArrayGlyphCache : shapedGlyphCache;
+            var alternateCache = useGlyphTextureArray ? shapedGlyphCache : shapedArrayGlyphCache;
+
+            if (cache.TryGetValue(key, out ITexturedCharacterGlyph cached))
+            {
+                if (!isShapedGlyphCacheCurrent(loadGeneration))
+                    return null;
+
+                if (!isLegacyShapedGlyphInExplicitR8Mode(cached, useGlyphTextureArray))
+                    return cached;
+
+                cache.TryRemove(new KeyValuePair<(OutlineGlyphStore, uint), ITexturedCharacterGlyph>(key, cached));
+            }
+
+            if (!isShapedGlyphCacheCurrent(loadGeneration))
+                return null;
+
+            if (alternateCache.TryGetValue(key, out ITexturedCharacterGlyph alternate)
+                && alternate.Texture is not GlyphAtlasRegion
+                && !isLegacyShapedGlyphInExplicitR8Mode(alternate, useGlyphTextureArray))
+                return isShapedGlyphCacheCurrent(loadGeneration) ? alternate : null;
+
+            if (!isShapedGlyphCacheCurrent(loadGeneration))
+                return null;
+
+            if (shapedGlyphFailures.ContainsKey(failureKey))
+                return null;
+
+            lock (shapedGlyphCacheLock)
+            {
+                if (!isShapedGlyphCacheCurrent(loadGeneration))
+                    return null;
+
+                if (cache.TryGetValue(key, out cached))
+                {
+                    if (!isShapedGlyphCacheCurrent(loadGeneration))
+                        return null;
+
+                    if (!isLegacyShapedGlyphInExplicitR8Mode(cached, useGlyphTextureArray))
+                        return cached;
+
+                    cache.TryRemove(new KeyValuePair<(OutlineGlyphStore, uint), ITexturedCharacterGlyph>(key, cached));
+                }
+
+                if (alternateCache.TryGetValue(key, out alternate)
+                    && alternate.Texture is not GlyphAtlasRegion
+                    && !isLegacyShapedGlyphInExplicitR8Mode(alternate, useGlyphTextureArray))
+                    return isShapedGlyphCacheCurrent(loadGeneration) ? alternate : null;
+
+                if (!isShapedGlyphCacheCurrent(loadGeneration))
+                    return null;
+
+                if (shapedGlyphFailures.ContainsKey(failureKey))
+                    return null;
+
+                var glyphIndexStore = (IGlyphIndexStore)source;
+                CharacterGlyph metrics = glyphIndexStore.GetGlyphByIndex(glyphIndex, codepoint);
+
+                if (metrics == null)
+                {
+                    if (isShapedGlyphCacheCurrent(loadGeneration))
+                        shapedGlyphFailures.TryAdd(failureKey, 0);
+
+                    return null;
+                }
+
+                Texture texture = null;
+
+                if (useGlyphTextureArray && !metrics.HasColour)
+                {
+                    GlyphTexturePool pool = ensureGlyphTexturePool();
+
+                    if (pool != null)
+                    {
+                        if (!pool.TryPreparePageForGlyph())
+                            handleGlyphTextureArrayFallback(codepoint, "glyph page unavailable");
+                        else
+                        {
+                            bool fallbackAlreadyRecorded = false;
+                            GlyphCoverageUpload coverage = glyphIndexStore.GetGlyphCoverage(glyphIndex);
+
+                            if (coverage != null)
+                            {
+                                using (coverage)
+                                {
+                                    if (tryAddGlyphTextureArray(coverage, codepoint, out GlyphAtlasRegion region))
+                                        texture = region;
+                                    else
+                                        fallbackAlreadyRecorded = true;
+                                }
+                            }
+
+                            if (texture == null)
+                            {
+                                using TextureUpload upload = glyphIndexStore.GetGlyphTexture(glyphIndex);
+
+                                if (upload != null && isMonochrome(upload.Data))
+                                {
+                                    if (tryAddGlyphTextureArray(upload, codepoint, out GlyphAtlasRegion region))
+                                        texture = region;
+                                    else
+                                        fallbackAlreadyRecorded = true;
+                                }
+                            }
+
+                            if (texture == null)
+                                handleGlyphTextureArrayFallback(codepoint, "glyph coverage could not be added to a glyph page", fallbackAlreadyRecorded);
+                        }
+                    }
+                }
+
+                texture ??= Get($"{source.FontName}/gid-{glyphIndex:x8}-{source.GlyphStoreId:x8}");
+
+                if (texture == null)
+                {
+                    if (isShapedGlyphCacheCurrent(loadGeneration))
+                        shapedGlyphFailures.TryAdd(failureKey, 0);
+
+                    return null;
+                }
+
+                var texturedGlyph = new TexturedCharacterGlyph(metrics, texture, 1 / ScaleAdjust);
+
+                if (!isShapedGlyphCacheCurrent(loadGeneration))
+                    return null;
+
+                cache[key] = texturedGlyph;
+
+                if (texture is not GlyphAtlasRegion)
+                    alternateCache[key] = texturedGlyph;
+
+                return texturedGlyph;
+            }
+        }
+
+        private bool isLegacyShapedGlyphInExplicitR8Mode(ITexturedCharacterGlyph glyph, bool useGlyphTextureArray)
+            => useGlyphTextureArray
+               && !canFallbackFromGlyphTextureArray
+               && glyph.Texture is not GlyphAtlasRegion
+               && (glyph is not ITexturedGlyphColour colour || !colour.HasColour);
+
         internal virtual ITexturedCharacterGlyph GetForSpriteText(string fontName, int codepoint, bool useGlyphTextureArray)
             => get(fontName, codepoint, useGlyphTextureArray && ensureGlyphTexturePool() != null, out _, out _);
 
@@ -781,6 +1600,14 @@ namespace osu.Framework.IO.Stores
         /// A cached null means the lookup already missed; it does not mean the glyph is drawable.
         /// </summary>
         internal bool TryGetCachedSpriteTextGlyph(string fontName, int codepoint, bool useGlyphTextureArray, out ITexturedCharacterGlyph glyph)
+            => TryGetCachedSpriteTextGlyph(fontName, codepoint, useGlyphTextureArray, out glyph, out _);
+
+        internal bool TryGetCachedSpriteTextGlyph(
+            string fontName,
+            int codepoint,
+            bool useGlyphTextureArray,
+            out ITexturedCharacterGlyph glyph,
+            out FontStore sourceOwner)
         {
             bool array = useGlyphTextureArray && ensureGlyphTexturePool() != null;
             var cache = array ? arrayGlyphCache : namespacedGlyphCache;
@@ -790,10 +1617,12 @@ namespace osu.Framework.IO.Stores
                 || (existing.Glyph == null && anyFontLoadPending))
             {
                 glyph = null;
+                sourceOwner = null;
                 return false;
             }
 
             glyph = existing.Glyph;
+            sourceOwner = existing.SourceOwner ?? this;
             return true;
         }
 

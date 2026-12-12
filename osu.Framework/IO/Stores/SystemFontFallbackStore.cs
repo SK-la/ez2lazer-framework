@@ -18,6 +18,7 @@ namespace osu.Framework.IO.Stores
         private readonly Lock fallbackLock = new Lock();
         private readonly HashSet<(string FontName, int Codepoint)> attemptedCodepoints = new HashSet<(string, int)>();
         private readonly HashSet<string> registeredFaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private int nextGlyphStoreId;
 
         public SystemFontFallbackStore(IRenderer renderer)
             : base(renderer, scaleAdjust: 100, minFilterMode: TextureFilteringMode.Linear)
@@ -34,6 +35,24 @@ namespace osu.Framework.IO.Stores
 
             registerFallback(fallbackFontName, fontStyle, codepoint);
             return base.GetForSpriteText(fallbackFontName, codepoint, useGlyphTextureArray);
+        }
+
+        internal override bool TryShapeText(string? fontName, string text, out ShapedText shapedText)
+        {
+            string fallbackFontName = getFallbackStyle(fontName).FontName;
+            return base.TryShapeText(fallbackFontName, text, out shapedText);
+        }
+
+        internal override bool TryShapeText(string? fontName, string text, int paragraphLevel, out ShapedText shapedText)
+        {
+            string fallbackFontName = getFallbackStyle(fontName).FontName;
+            return base.TryShapeText(fallbackFontName, text, paragraphLevel, out shapedText);
+        }
+
+        internal override bool TrySelectOutlineGlyphStoreForCluster(string fontName, string text, int start, int length, out FontStore owner, out OutlineGlyphStore outlineGlyphStore)
+        {
+            string fallbackFontName = getFallbackStyle(fontName).FontName;
+            return base.TrySelectOutlineGlyphStoreForCluster(fallbackFontName, text, start, length, out owner, out outlineGlyphStore);
         }
 
         private void registerFallback(string fallbackFontName, SKFontStyle fontStyle, int codepoint)
@@ -70,11 +89,13 @@ namespace osu.Framework.IO.Stores
 
                     try
                     {
-                        glyphStore = new OutlineGlyphStore(opened.Stream, fallbackFontName, opened.FaceIndex, opened.Variation);
+                        // Keep the style alias as a suffix for FontStore lookup while isolating each face's atlas cache prefix.
+                        string glyphStoreName = $"SystemFallbackFace-{++nextGlyphStoreId}-{fallbackFontName}";
+                        glyphStore = new OutlineGlyphStore(opened.Store, "system-font", glyphStoreName, opened.FaceIndex, opened.Variation);
                     }
                     catch
                     {
-                        opened.Stream.Dispose();
+                        opened.Store.Dispose();
                         throw;
                     }
 

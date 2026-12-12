@@ -3,6 +3,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using Meziantou.Framework;
 using osu.Framework.Caching;
 using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Sprites;
@@ -26,19 +29,40 @@ namespace osu.Framework.Text
         public readonly List<TextBuilderGlyph> Characters;
 
         private readonly char[] neverFixedWidthCharacters;
-        private readonly char fallbackCharacter;
         private readonly char fixedWidthReferenceCharacter;
         private readonly ITexturedGlyphLookupStore store;
         private readonly FontUsage font;
         private readonly bool useFontSizeAsHeight;
         private readonly Vector2 startOffset;
         private readonly Vector2 spacing;
-        private readonly float maxWidth;
 
         private Vector2 currentPos;
         private float currentLineHeight;
         private float? currentLineBase;
         private bool currentNewLine = true;
+        private int nextShapedClusterId = 1;
+        private int currentParagraphLevel;
+        private bool currentLineHasShapedGlyphs;
+        private bool shapedLineFinalized;
+
+        private readonly List<int> bidiClusterStarts = new List<int>();
+        private readonly List<int> bidiClusterEnds = new List<int>();
+        private readonly List<float> bidiClusterOrigins = new List<float>();
+        private readonly List<float> bidiClusterAdvances = new List<float>();
+        private readonly List<int> bidiClusterCodeUnitStarts = new List<int>();
+        private readonly List<char> bidiLineCharacters = new List<char>();
+        private readonly List<byte> bidiLineLevels = new List<byte>();
+        private readonly List<byte> bidiClusterLevels = new List<byte>();
+        private readonly List<int> bidiVisualOrder = new List<int>();
+        private readonly Stack<ShapedGlyphScratch> shapedGlyphScratchPool = new Stack<ShapedGlyphScratch>();
+
+        private readonly record struct ShapedGlyphCluster(int Start, int Count, int NewLinesBefore, int ParagraphLevel);
+
+        private sealed class ShapedGlyphScratch
+        {
+            public readonly List<TextBuilderGlyph> Glyphs = new List<TextBuilderGlyph>();
+            public readonly List<ShapedGlyphCluster> Clusters = new List<ShapedGlyphCluster>();
+        }
 
         /// <summary>
         /// Gets the current base height of the text in this <see cref="TextBuilder"/>.
@@ -50,11 +74,23 @@ namespace osu.Framework.Text
         {
             get
             {
-                if (currentPos.Y > startOffset.Y)
+                if (!TryGetLineBaseHeight(out float lineBaseHeight))
                     throw new InvalidOperationException($"Cannot return a {nameof(LineBaseHeight)} from a text builder with multiple lines.");
 
-                return currentLineBase ?? 0f;
+                return lineBaseHeight;
             }
+        }
+
+        internal bool TryGetLineBaseHeight(out float lineBaseHeight)
+        {
+            if (currentPos.Y > startOffset.Y)
+            {
+                lineBaseHeight = 0;
+                return false;
+            }
+
+            lineBaseHeight = currentLineBase ?? 0f;
+            return true;
         }
 
         /// <summary>
@@ -70,19 +106,27 @@ namespace osu.Framework.Text
         /// <param name="neverFixedWidthCharacters">The characters for which fixed width should never be applied.</param>
         /// <param name="fallbackCharacter">The character to use if a glyph lookup fails.</param>
         /// <param name="fixedWidthReferenceCharacter">The character to use to calculate the fixed width width. Defaults to 'm'.</param>
-        public TextBuilder(ITexturedGlyphLookupStore store, FontUsage font, float maxWidth = float.MaxValue, bool useFontSizeAsHeight = true, Vector2 startOffset = default, Vector2 spacing = default,
-                           List<TextBuilderGlyph>? characterList = null, char[]? neverFixedWidthCharacters = null, char fallbackCharacter = '?', char fixedWidthReferenceCharacter = 'm')
+        public TextBuilder(ITexturedGlyphLookupStore store,
+                           FontUsage font,
+                           float maxWidth = float.MaxValue,
+                           bool useFontSizeAsHeight = true,
+                           Vector2 startOffset = default,
+                           Vector2 spacing = default,
+                           List<TextBuilderGlyph>? characterList = null,
+                           char[]? neverFixedWidthCharacters = null,
+                           char fallbackCharacter = '?',
+                           char fixedWidthReferenceCharacter = 'm')
         {
             this.store = store;
             this.font = font;
             this.useFontSizeAsHeight = useFontSizeAsHeight;
             this.startOffset = startOffset;
             this.spacing = spacing;
-            this.maxWidth = maxWidth;
+            this.ShapedTextMaxWidth = maxWidth;
 
             Characters = characterList ?? new List<TextBuilderGlyph>();
             this.neverFixedWidthCharacters = neverFixedWidthCharacters ?? Array.Empty<char>();
-            this.fallbackCharacter = fallbackCharacter;
+            this.FallbackCharacter = fallbackCharacter;
             this.fixedWidthReferenceCharacter = fixedWidthReferenceCharacter;
 
             currentPos = startOffset;
@@ -100,6 +144,10 @@ namespace osu.Framework.Text
             currentLineBase = null;
             currentLineHeight = 0;
             currentNewLine = true;
+            nextShapedClusterId = 1;
+            currentParagraphLevel = 0;
+            currentLineHasShapedGlyphs = false;
+            shapedLineFinalized = false;
         }
 
         /// <summary>
@@ -113,11 +161,389 @@ namespace osu.Framework.Text
         /// <param name="text">The text to append.</param>
         public void AddText(string text)
         {
+            AddText(text, null);
+        }
+
+        internal void AddText(string text, ShapedText? preparedShapedText)
+        {
+            if (shapedLineFinalized)
+                setCurrentLineVisualOrder(visualOrder: false);
+
+            if (!font.FixedWidth && store is IShapedTextGlyphLookupStore shapedStore)
+            {
+                if (preparedShapedText == null)
+                    shapedStore.TryShapeText(font.FontName, text, out preparedShapedText);
+
+                if (preparedShapedText != null)
+                    preparedShapedText = PrepareShapedTextForLayout(preparedShapedText);
+
+                if (preparedShapedText != null && tryAddShapedText(shapedStore, preparedShapedText))
+                {
+                    if (preparedShapedText.IsTruncated && this is TruncatingTextBuilder truncatingTextBuilder)
+                        truncatingTextBuilder.MarkTruncated();
+
+                    return;
+                }
+            }
+
             foreach (var rune in text.EnumerateRunes())
             {
                 if (!AddCodepoint(rune.Value))
                     break;
             }
+        }
+
+        internal virtual ShapedText PrepareShapedTextForLayout(ShapedText shapedText) => shapedText;
+
+        internal bool TryShapeText(string text, out ShapedText shapedText)
+        {
+            if (!font.FixedWidth && store is IShapedTextGlyphLookupStore shapedStore)
+                return shapedStore.TryShapeText(font.FontName, text, out shapedText);
+
+            shapedText = null!;
+            return false;
+        }
+
+        internal bool TryShapeText(string text, int paragraphLevel, out ShapedText shapedText)
+        {
+            if (!font.FixedWidth && store is IShapedTextGlyphLookupStore shapedStore)
+                return shapedStore.TryShapeText(font.FontName, text, paragraphLevel, out shapedText);
+
+            shapedText = null!;
+            return false;
+        }
+
+        internal float MeasureShapedTextWidth(ShapedText shapedText)
+        {
+            float width = startOffset.X;
+            float maxLineWidth = width;
+            int previousCluster = -1;
+
+            foreach (ShapedTextGlyph glyph in shapedText.Glyphs)
+            {
+                if (glyph.NewLinesBefore > 0)
+                {
+                    maxLineWidth = Math.Max(maxLineWidth, width);
+                    width = startOffset.X;
+                    previousCluster = -1;
+                }
+
+                if (glyph.ClusterId != previousCluster && previousCluster >= 0)
+                    width += spacing.X;
+
+                width += glyph.Source != null
+                    ? glyph.XAdvance * font.Size / glyph.Owner.ScaleAdjust
+                    : (getTexturedGlyph(glyph.Codepoint)?.XAdvance ?? 0) * font.Size;
+                previousCluster = glyph.ClusterId;
+            }
+
+            return Math.Max(maxLineWidth, width);
+        }
+
+        internal float ShapedTextMaxWidth { get; }
+
+        internal FontUsage Font => font;
+
+        internal Vector2 StartOffset => startOffset;
+
+        internal Vector2 TextSpacing => spacing;
+
+        internal char FallbackCharacter { get; }
+
+        private bool tryAddShapedText(IShapedTextGlyphLookupStore shapedStore, ShapedText shapedText)
+        {
+            if (shapedText.Glyphs.Count == 0)
+            {
+                for (int i = 0; i < shapedText.TrailingNewLines; i++)
+                    AddNewLine();
+
+                return true;
+            }
+
+            ShapedGlyphScratch scratch = shapedGlyphScratchPool.Count > 0 ? shapedGlyphScratchPool.Pop() : new ShapedGlyphScratch();
+
+            try
+            {
+                int nextClusterId = nextShapedClusterId;
+                int start = 0;
+
+                while (start < shapedText.Glyphs.Count)
+                {
+                    ShapedTextGlyph firstShapedGlyph = shapedText.Glyphs[start];
+                    int end = start + 1;
+
+                    while (end < shapedText.Glyphs.Count && shapedText.Glyphs[end].ClusterId == shapedText.Glyphs[start].ClusterId)
+                        end++;
+
+                    int clusterId = nextClusterId++;
+                    int clusterStart = scratch.Glyphs.Count;
+
+                    for (int i = start; i < end; i++)
+                    {
+                        ShapedTextGlyph shapedGlyph = shapedText.Glyphs[i];
+                        ITexturedCharacterGlyph? glyph = shapedGlyph.Source == null
+                            ? getTexturedGlyph(shapedGlyph.Codepoint)
+                            : shapedStore.GetShapedGlyph(shapedGlyph, shapedStore.UseGlyphTextureArray);
+
+                        if (glyph == null)
+                            return false;
+
+                        scratch.Glyphs.Add(new TextBuilderGlyph(
+                            glyph,
+                            shapedGlyph,
+                            clusterId,
+                            shapedGlyph.BidiLevel,
+                            font.Size,
+                            useFontSizeAsHeight: useFontSizeAsHeight,
+                            useShapingData: shapedGlyph.Source != null));
+                    }
+
+                    scratch.Clusters.Add(new ShapedGlyphCluster(
+                        clusterStart,
+                        end - start,
+                        firstShapedGlyph.NewLinesBefore,
+                        firstShapedGlyph.ParagraphLevel));
+                    start = end;
+                }
+
+                if (shapedLineFinalized)
+                    setCurrentLineVisualOrder(visualOrder: false);
+
+                nextShapedClusterId = nextClusterId;
+
+                foreach (ShapedGlyphCluster cluster in scratch.Clusters)
+                {
+                    if (cluster.NewLinesBefore > 0)
+                    {
+                        for (int i = 0; i < cluster.NewLinesBefore; i++)
+                            AddNewLine();
+                    }
+
+                    int paragraphLevel = currentLineHasShapedGlyphs ? currentParagraphLevel : cluster.ParagraphLevel;
+
+                    if (!currentLineHasShapedGlyphs)
+                        currentParagraphLevel = paragraphLevel;
+
+                    if (!addShapedGlyphCluster(scratch.Glyphs, cluster.Start, cluster.Count))
+                    {
+                        setCurrentLineVisualOrder(visualOrder: true);
+                        return true;
+                    }
+
+                    currentLineHasShapedGlyphs = true;
+                    currentParagraphLevel = paragraphLevel;
+                }
+
+                setCurrentLineVisualOrder(visualOrder: true);
+
+                for (int i = 0; i < shapedText.TrailingNewLines; i++)
+                    AddNewLine();
+
+                return true;
+            }
+            finally
+            {
+                scratch.Glyphs.Clear();
+                scratch.Clusters.Clear();
+                shapedGlyphScratchPool.Push(scratch);
+            }
+        }
+
+        private bool addShapedGlyphCluster(List<TextBuilderGlyph> glyphs, int start, int count)
+        {
+            float advance = 0;
+
+            for (int i = start; i < start + count; i++)
+                advance += glyphs[i].XAdvance;
+
+            float spacing = currentNewLine ? 0 : this.spacing.X;
+
+            if (!HasAvailableSpace(spacing + advance))
+            {
+                OnWidthExceeded();
+
+                if (!CanAddCharacters)
+                    return false;
+
+                if (currentNewLine)
+                    spacing = 0;
+            }
+
+            currentPos.X += spacing;
+
+            for (int i = start; i < start + count; i++)
+            {
+                TextBuilderGlyph glyph = glyphs[i];
+                glyph.DrawRectangle = new RectangleF(new Vector2(currentPos.X + glyph.XOffset, currentPos.Y + glyph.YOffset), new Vector2(glyph.Width, glyph.Height));
+                glyph.LinePosition = currentPos.Y;
+                glyph.OnNewLine = currentNewLine;
+
+                if (!glyph.IsWhiteSpace())
+                {
+                    if (glyph.Baseline > currentLineBase)
+                    {
+                        for (int previousIndex = Characters.Count - 1; previousIndex >= 0; --previousIndex)
+                        {
+                            var previous = Characters[previousIndex];
+                            previous.DrawRectangle = previous.DrawRectangle.Offset(0, glyph.Baseline - currentLineBase.Value);
+                            Characters[previousIndex] = previous;
+
+                            currentLineHeight = Math.Max(currentLineHeight, previous.DrawRectangle.Bottom - previous.LinePosition);
+
+                            if (previous.OnNewLine)
+                                break;
+                        }
+                    }
+                    else if (glyph.Baseline < currentLineBase)
+                    {
+                        glyph.DrawRectangle = glyph.DrawRectangle.Offset(0, currentLineBase.Value - glyph.Baseline);
+                        currentLineHeight = Math.Max(currentLineHeight, glyph.DrawRectangle.Bottom - glyph.LinePosition);
+                    }
+
+                    currentLineHeight = Math.Max(currentLineHeight, useFontSizeAsHeight ? font.Size : glyph.Height);
+                    currentLineBase = currentLineBase == null ? glyph.Baseline : Math.Max(currentLineBase.Value, glyph.Baseline);
+                }
+
+                Characters.Add(glyph);
+                currentPos.X += glyph.XAdvance;
+                currentNewLine = false;
+            }
+
+            Bounds = Vector2.ComponentMax(Bounds, currentPos + new Vector2(0, currentLineHeight));
+            currentLineHasShapedGlyphs = true;
+            return true;
+        }
+
+        private void setCurrentLineVisualOrder(bool visualOrder)
+        {
+            if (!currentLineHasShapedGlyphs || shapedLineFinalized == visualOrder)
+                return;
+
+            int lineStart = Characters.Count - 1;
+
+            while (lineStart > 0 && !Characters[lineStart].OnNewLine)
+                lineStart--;
+
+            if (visualOrder && currentParagraphLevel == 0)
+            {
+                bool hasRightToLeftGlyph = false;
+
+                for (int i = lineStart; i < Characters.Count; i++)
+                {
+                    if ((Characters[i].BidiLevel & 1) == 0)
+                        continue;
+
+                    hasRightToLeftGlyph = true;
+                    break;
+                }
+
+                if (!hasRightToLeftGlyph)
+                {
+                    shapedLineFinalized = true;
+                    return;
+                }
+            }
+
+            bidiClusterStarts.Clear();
+            bidiClusterEnds.Clear();
+            bidiClusterOrigins.Clear();
+            bidiClusterAdvances.Clear();
+            bidiClusterCodeUnitStarts.Clear();
+            bidiLineCharacters.Clear();
+            bidiLineLevels.Clear();
+            bidiClusterLevels.Clear();
+            bidiVisualOrder.Clear();
+            Span<char> codepointBuffer = stackalloc char[2];
+
+            int index = lineStart;
+
+            while (index < Characters.Count)
+            {
+                TextBuilderGlyph first = Characters[index];
+                int end = index + 1;
+
+                if (first.ClusterId > 0)
+                {
+                    while (end < Characters.Count && Characters[end].ClusterId == first.ClusterId)
+                        end++;
+                }
+
+                float advance = 0;
+
+                for (int i = index; i < end; i++)
+                    advance += Characters[i].XAdvance;
+
+                bidiClusterStarts.Add(index);
+                bidiClusterEnds.Add(end);
+                bidiClusterOrigins.Add(first.DrawRectangle.Left - first.XOffset);
+                bidiClusterAdvances.Add(advance);
+
+                bidiClusterCodeUnitStarts.Add(bidiLineCharacters.Count);
+                int codepointLength = new Rune(first.LayoutCodepoint).EncodeToUtf16(codepointBuffer);
+
+                for (int codepointIndex = 0; codepointIndex < codepointLength; codepointIndex++)
+                {
+                    bidiLineCharacters.Add(codepointBuffer[codepointIndex]);
+                    bidiLineLevels.Add(first.ClusterId > 0 ? first.BidiLevel : (byte)0);
+                }
+
+                index = end;
+            }
+
+            for (int i = 0; i < bidiClusterStarts.Count; i++)
+                bidiClusterLevels.Add(0);
+
+            bool hasRightToLeft = false;
+
+            if (visualOrder)
+            {
+                UnicodeBidi.ResetLineLevels(
+                    CollectionsMarshal.AsSpan(bidiLineCharacters),
+                    currentParagraphLevel,
+                    CollectionsMarshal.AsSpan(bidiLineLevels));
+
+                for (int i = 0; i < bidiClusterLevels.Count; i++)
+                {
+                    bidiClusterLevels[i] = bidiLineLevels[bidiClusterCodeUnitStarts[i]];
+                }
+
+                foreach (byte level in bidiClusterLevels)
+                {
+                    if ((level & 1) != 0)
+                    {
+                        hasRightToLeft = true;
+                        break;
+                    }
+                }
+            }
+
+            for (int i = 0; i < bidiClusterLevels.Count; i++)
+                bidiVisualOrder.Add(i);
+
+            if (visualOrder && hasRightToLeft)
+                UnicodeBidi.GetVisualOrder(CollectionsMarshal.AsSpan(bidiClusterLevels), CollectionsMarshal.AsSpan(bidiVisualOrder));
+
+            float position = startOffset.X;
+
+            for (int orderIndex = 0; orderIndex < bidiVisualOrder.Count; orderIndex++)
+            {
+                int clusterIndex = bidiVisualOrder[orderIndex];
+                float offset = position - bidiClusterOrigins[clusterIndex];
+
+                for (int i = bidiClusterStarts[clusterIndex]; i < bidiClusterEnds[clusterIndex]; i++)
+                {
+                    TextBuilderGlyph glyph = Characters[i];
+                    glyph.DrawRectangle = glyph.DrawRectangle.Offset(offset, 0);
+                    Characters[i] = glyph;
+                }
+
+                position += bidiClusterAdvances[clusterIndex];
+
+                if (orderIndex < bidiVisualOrder.Count - 1)
+                    position += spacing.X;
+            }
+
+            shapedLineFinalized = visualOrder;
         }
 
         /// <summary>
@@ -137,6 +563,9 @@ namespace osu.Framework.Text
         {
             if (!CanAddCharacters)
                 return false;
+
+            if (shapedLineFinalized)
+                setCurrentLineVisualOrder(visualOrder: false);
 
             if (!tryCreateGlyph(codepoint, out var glyph))
                 return true;
@@ -217,6 +646,8 @@ namespace osu.Framework.Text
         /// </remarks>
         public void AddNewLine()
         {
+            setCurrentLineVisualOrder(visualOrder: true);
+
             if (currentNewLine)
                 currentLineHeight = font.Size;
 
@@ -227,6 +658,9 @@ namespace osu.Framework.Text
             currentLineBase = null;
             currentLineHeight = 0;
             currentNewLine = true;
+            currentParagraphLevel = 0;
+            currentLineHasShapedGlyphs = false;
+            shapedLineFinalized = false;
         }
 
         /// <summary>
@@ -237,6 +671,25 @@ namespace osu.Framework.Text
         {
             if (Characters.Count == 0)
                 return;
+
+            if (shapedLineFinalized)
+                setCurrentLineVisualOrder(visualOrder: false);
+
+            TextBuilderGlyph lastGlyph = Characters[^1];
+
+            if (lastGlyph.ClusterId > 0)
+            {
+                int clusterStart = Characters.Count - 1;
+
+                while (clusterStart > 0 && Characters[clusterStart - 1].ClusterId == lastGlyph.ClusterId)
+                    clusterStart--;
+
+                if (clusterStart < Characters.Count - 1)
+                {
+                    removeLastShapedCluster(clusterStart);
+                    return;
+                }
+            }
 
             TextBuilderGlyph removedCharacter = Characters[^1];
             TextBuilderGlyph? previousCharacter = Characters.Count == 1 ? null : Characters[^2];
@@ -318,6 +771,118 @@ namespace osu.Framework.Text
             // after a character is removed except when there are no characters remaining in the builder
             if (Characters.Count == 0)
                 currentNewLine = true;
+
+            updateCurrentLineShapingStateAfterRemoval();
+        }
+
+        private void removeLastShapedCluster(int clusterStart)
+        {
+            TextBuilderGlyph firstRemoved = Characters[clusterStart];
+            float? previousLineBase = currentLineBase;
+            TextBuilderGlyph? previousGlyph = clusterStart == 0 ? null : Characters[clusterStart - 1];
+            Characters.RemoveRange(clusterStart, Characters.Count - clusterStart);
+
+            if (previousGlyph == null)
+            {
+                currentPos = new Vector2(startOffset.X, firstRemoved.LinePosition);
+                currentNewLine = true;
+                currentLineBase = null;
+                currentLineHeight = 0;
+            }
+            else
+            {
+                currentPos.X = previousGlyph.Value.DrawRectangle.Left - previousGlyph.Value.XOffset + previousGlyph.Value.XAdvance;
+                currentPos.Y = previousGlyph.Value.LinePosition;
+                currentNewLine = false;
+                currentLineBase = null;
+                currentLineHeight = useFontSizeAsHeight ? font.Size : 0;
+
+                for (int i = Characters.Count - 1; i >= 0; i--)
+                {
+                    TextBuilderGlyph character = Characters[i];
+
+                    if (!character.IsWhiteSpace())
+                    {
+                        currentLineBase = currentLineBase == null ? character.Baseline : Math.Max(currentLineBase.Value, character.Baseline);
+                        currentLineHeight = Math.Max(currentLineHeight, character.DrawRectangle.Bottom - character.LinePosition);
+                    }
+
+                    if (character.OnNewLine)
+                        break;
+                }
+
+                if (!firstRemoved.OnNewLine && currentLineBase < previousLineBase)
+                {
+                    for (int i = Characters.Count - 1; i >= 0; i--)
+                    {
+                        TextBuilderGlyph character = Characters[i];
+                        character.DrawRectangle = character.DrawRectangle.Offset(0, currentLineBase.Value - previousLineBase.Value);
+                        Characters[i] = character;
+
+                        if (character.OnNewLine)
+                            break;
+                    }
+
+                    currentLineHeight = 0;
+
+                    for (int i = Characters.Count - 1; i >= 0; i--)
+                    {
+                        TextBuilderGlyph character = Characters[i];
+
+                        if (!character.IsWhiteSpace())
+                            currentLineHeight = Math.Max(currentLineHeight, character.DrawRectangle.Bottom - character.LinePosition);
+
+                        if (character.OnNewLine)
+                            break;
+                    }
+
+                    if (useFontSizeAsHeight)
+                        currentLineHeight = Math.Max(currentLineHeight, font.Size);
+                }
+            }
+
+            Bounds = Vector2.Zero;
+
+            foreach (TextBuilderGlyph character in Characters)
+            {
+                float characterRightBound = character.DrawRectangle.Left - character.XOffset + character.XAdvance;
+                float characterBottomBound = useFontSizeAsHeight ? character.LinePosition + font.Size : character.DrawRectangle.Bottom;
+                Bounds = Vector2.ComponentMax(Bounds, new Vector2(characterRightBound, characterBottomBound));
+            }
+
+            updateCurrentLineShapingStateAfterRemoval();
+        }
+
+        private void updateCurrentLineShapingStateAfterRemoval()
+        {
+            currentLineHasShapedGlyphs = false;
+
+            if (Characters.Count == 0)
+            {
+                currentParagraphLevel = 0;
+                shapedLineFinalized = false;
+                return;
+            }
+
+            int lineStart = Characters.Count - 1;
+
+            while (lineStart > 0 && !Characters[lineStart].OnNewLine)
+                lineStart--;
+
+            for (int i = lineStart; i < Characters.Count; i++)
+            {
+                if (Characters[i].ClusterId <= 0)
+                    continue;
+
+                currentLineHasShapedGlyphs = true;
+                currentParagraphLevel = Characters[i].ParagraphLevel;
+                break;
+            }
+
+            if (!currentLineHasShapedGlyphs)
+                currentParagraphLevel = 0;
+
+            shapedLineFinalized = false;
         }
 
         /// <summary>
@@ -334,7 +899,7 @@ namespace osu.Framework.Text
         /// Whether there is enough space in the available text bounds.
         /// </summary>
         /// <param name="length">The space requested.</param>
-        protected virtual bool HasAvailableSpace(float length) => currentPos.X + length <= maxWidth;
+        protected virtual bool HasAvailableSpace(float length) => currentPos.X + length <= ShapedTextMaxWidth;
 
         private readonly Cached<float> constantWidthCache = new Cached<float>();
 
@@ -362,7 +927,7 @@ namespace osu.Framework.Text
         private ITexturedCharacterGlyph? getTexturedGlyph(int codepoint)
         {
             return tryGetGlyph(codepoint, font, store) ??
-                   tryGetGlyph(fallbackCharacter, font, store);
+                   tryGetGlyph(FallbackCharacter, font, store);
 
             static ITexturedCharacterGlyph? tryGetGlyph(int codepoint, FontUsage font, ITexturedGlyphLookupStore store) =>
                 store.Get(font.FontName, codepoint)

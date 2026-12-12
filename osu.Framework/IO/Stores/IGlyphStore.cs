@@ -58,4 +58,13 @@ namespace osu.Framework.IO.Stores
 
         int GetKerning(int leftCodepoint, int rightCodepoint);
     }
+
+    internal interface IGlyphIndexStore
+    {
+        CharacterGlyph? GetGlyphByIndex(uint glyphIndex, int codepoint);
+
+        TextureUpload? GetGlyphTexture(uint glyphIndex);
+
+        GlyphCoverageUpload? GetGlyphCoverage(uint glyphIndex);
+    }
 }

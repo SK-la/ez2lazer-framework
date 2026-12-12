@@ -6,7 +6,7 @@ using osu.Framework.Graphics.Textures;
 
 namespace osu.Framework.Text
 {
-    public sealed class TexturedCharacterGlyph : ITexturedCharacterGlyph
+    public sealed class TexturedCharacterGlyph : ITexturedCharacterGlyph, ITexturedGlyphColour
     {
         public Texture Texture { get; }
 
@@ -48,5 +48,10 @@ namespace osu.Framework.Text
         public float GetKerning<T>(T lastGlyph)
             where T : ICharacterGlyph
             => glyph.GetKerning(lastGlyph) * Scale;
+    }
+
+    internal interface ITexturedGlyphColour
+    {
+        bool HasColour { get; }
     }
 }

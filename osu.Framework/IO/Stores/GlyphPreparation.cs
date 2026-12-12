@@ -7,6 +7,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Logging;
@@ -30,7 +31,21 @@ namespace osu.Framework.IO.Stores
             internal void CompleteWork() => Interlocked.Decrement(ref pending);
         }
 
-        private readonly record struct WorkKey(FontStore Store, string FontName, int Codepoint, bool UseArray);
+        private readonly record struct WorkKey(
+            FontStore Store,
+            string FontName,
+            int Codepoint,
+            bool UseArray,
+            OutlineGlyphStore GlyphStore = null,
+            uint GlyphIndex = 0,
+            int LoadGeneration = 0);
+
+        private sealed class CodepointFailureState
+        {
+            public readonly object Lock = new object();
+            public readonly HashSet<(string FontName, int Codepoint, bool UseArray)> Failures = new HashSet<(string, int, bool)>();
+            public int LoadGeneration;
+        }
 
         private sealed class Inflight
         {
@@ -41,13 +56,49 @@ namespace osu.Framework.IO.Stores
 
         private static readonly BlockingCollection<WorkKey> queue = new BlockingCollection<WorkKey>(new ConcurrentQueue<WorkKey>());
         private static readonly ConcurrentDictionary<WorkKey, Inflight> inflight = new ConcurrentDictionary<WorkKey, Inflight>();
+        private static readonly ConditionalWeakTable<FontStore, CodepointFailureState> codepointFailures = new ConditionalWeakTable<FontStore, CodepointFailureState>();
         private static int started;
 
         public static void Enqueue(FontStore store, string fontName, int codepoint, bool useArray, Group group)
         {
             ensureStarted();
 
-            var key = new WorkKey(store, fontName ?? string.Empty, codepoint, useArray);
+            if (HasCodepointFailure(store, fontName, codepoint, useArray))
+                return;
+
+            var key = new WorkKey(store, fontName ?? string.Empty, codepoint, useArray, LoadGeneration: store.LoadGeneration);
+            enqueue(key, group);
+        }
+
+        public static void Enqueue(FontStore store, OutlineGlyphStore glyphStore, uint glyphIndex, int codepoint, bool useArray, Group group)
+        {
+            ensureStarted();
+
+            var key = new WorkKey(store, glyphStore.FontName, 0, useArray, glyphStore, glyphIndex, store.LoadGeneration);
+            enqueue(key, group);
+        }
+
+        public static bool HasCodepointFailure(FontStore store, string fontName, int codepoint, bool useArray)
+        {
+            CodepointFailureState state = codepointFailures.GetValue(store, static _ => new CodepointFailureState());
+            fontName ??= string.Empty;
+
+            lock (state.Lock)
+            {
+                int generation = store.LoadGeneration;
+
+                if (state.LoadGeneration != generation)
+                {
+                    state.LoadGeneration = generation;
+                    state.Failures.Clear();
+                }
+
+                return state.Failures.Contains((fontName, codepoint, useArray));
+            }
+        }
+
+        private static void enqueue(WorkKey key, Group group)
+        {
             bool start = false;
 
             while (true)
@@ -101,17 +152,45 @@ namespace osu.Framework.IO.Stores
 
                 try
                 {
-                    key.Store.GetForSpriteText(key.FontName, key.Codepoint, key.UseArray);
+                    if (key.GlyphStore != null)
+                        key.Store.PrepareShapedGlyph(key.GlyphStore, key.GlyphIndex, key.Codepoint, key.UseArray);
+                    else
+                        key.Store.GetForSpriteText(key.FontName, key.Codepoint, key.UseArray);
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
-                    Logger.Log($"Glyph preparation failed for U+{key.Codepoint:X}: {exception.Message}", LoggingTarget.Runtime);
+                    if (key.GlyphStore != null)
+                        key.Store.MarkShapedGlyphPreparationFailed(key.GlyphStore, key.GlyphIndex, key.UseArray, key.LoadGeneration);
+                    else
+                        markCodepointFailure(key);
+
+                    string glyphDescription = key.GlyphStore == null ? $"U+{key.Codepoint:X}" : $"glyph {key.GlyphIndex}";
+                    Logger.Log($"Glyph preparation failed for {glyphDescription}: {exception.Message}", LoggingTarget.Runtime);
                 }
                 finally
                 {
                     GlyphUploadDiagnostics.RasterTicks += Stopwatch.GetTimestamp() - start;
                     complete(key);
                 }
+            }
+        }
+
+        private static void markCodepointFailure(WorkKey key)
+        {
+            if (key.Store.LoadGeneration != key.LoadGeneration)
+                return;
+
+            CodepointFailureState state = codepointFailures.GetValue(key.Store, static _ => new CodepointFailureState());
+
+            lock (state.Lock)
+            {
+                if (state.LoadGeneration != key.LoadGeneration)
+                {
+                    state.LoadGeneration = key.LoadGeneration;
+                    state.Failures.Clear();
+                }
+
+                state.Failures.Add((key.FontName, key.Codepoint, key.UseArray));
             }
         }
 

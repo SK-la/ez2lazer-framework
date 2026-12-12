@@ -11,8 +11,7 @@ using StbImageSharp;
 namespace osu.Framework.Text
 {
     /// <summary>
-    /// Reads CBDT/CBLC colour bitmaps that store PNG payloads (image format 17).
-    /// Used when FreeType is built without embedded-PNG support for CBDT.
+    /// Reads CBDT/CBLC image-format 17 PNG payloads when FreeType cannot rasterize a selected bitmap glyph.
     /// </summary>
     internal sealed class CbdtPngGlyphReader
     {
@@ -30,15 +29,7 @@ namespace osu.Framework.Text
             this.cbdt = cbdt;
         }
 
-        public static CbdtPngGlyphReader? TryCreateFromFontFile(ReadOnlySpan<byte> fontBytes, int strikeIndex)
-        {
-            if (!tryGetTable(fontBytes, "CBLC", out ReadOnlySpan<byte> cblc) || !tryGetTable(fontBytes, "CBDT", out ReadOnlySpan<byte> cbdt))
-                return null;
-
-            return TryCreate(cblc, cbdt, strikeIndex);
-        }
-
-        public static CbdtPngGlyphReader? TryCreate(ReadOnlySpan<byte> cblc, ReadOnlySpan<byte> cbdt, int strikeIndex)
+        public static CbdtPngGlyphReader? TryCreate(ReadOnlySpan<byte> cblc, ReadOnlySpan<byte> cbdt, byte ppemX, byte ppemY)
         {
             if (cblc.Length < cblc_header_size || cbdt.Length < 4)
                 return null;
@@ -46,15 +37,33 @@ namespace osu.Framework.Text
             if (BinaryPrimitives.ReadUInt16BigEndian(cblc) != 3)
                 return null;
 
-            int numSizes = (int)BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(4));
-            if (numSizes <= 0
-                || strikeIndex < 0
-                || strikeIndex >= numSizes
-                || cblc.Length < cblc_header_size + bitmap_size_record_size * numSizes)
+            uint rawNumSizes = BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(4));
+            if (rawNumSizes > int.MaxValue)
+                return null;
+
+            int numSizes = (int)rawNumSizes;
+            if (numSizes <= 0 || cblc_header_size + (long)bitmap_size_record_size * numSizes > cblc.Length)
+                return null;
+
+            int recordOffset = -1;
+
+            for (int i = 0; i < numSizes; i++)
+            {
+                int candidateOffset = cblc_header_size + i * bitmap_size_record_size;
+
+                if (cblc[candidateOffset + 44] != ppemX || cblc[candidateOffset + 45] != ppemY)
+                    continue;
+
+                if (recordOffset >= 0)
+                    return null;
+
+                recordOffset = candidateOffset;
+            }
+
+            if (recordOffset < 0)
                 return null;
 
             var reader = new CbdtPngGlyphReader(cbdt.ToArray());
-            int recordOffset = cblc_header_size + strikeIndex * bitmap_size_record_size;
             int subtableArrayOffset = (int)BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(recordOffset));
             int subtableCount = (int)BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(recordOffset + 8));
 
@@ -65,15 +74,18 @@ namespace osu.Framework.Text
 
             for (int s = 0; s < subtableCount; s++)
             {
-                if (arrayCursor + 8 > cblc.Length)
+                if (arrayCursor > cblc.Length - 8)
                     return null;
 
                 ushort firstGlyph = BinaryPrimitives.ReadUInt16BigEndian(cblc.Slice(arrayCursor));
                 ushort lastGlyph = BinaryPrimitives.ReadUInt16BigEndian(cblc.Slice(arrayCursor + 2));
-                int subOffset = (int)BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(arrayCursor + 4));
+                uint rawSubOffset = BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(arrayCursor + 4));
                 arrayCursor += 8;
 
-                int subtableOffset = subtableArrayOffset + subOffset;
+                long subtableOffset = subtableArrayOffset + (long)rawSubOffset;
+                if (subtableOffset > int.MaxValue)
+                    return null;
+
                 if (!tryIndexSubtable(cblc, subtableOffset, firstGlyph, lastGlyph, reader.cbdt.Length, reader.slices))
                     return null;
             }
@@ -116,12 +128,14 @@ namespace osu.Framework.Text
             if (glyphData.Length < small_glyph_metrics_size + 4)
                 return null;
 
-            int pngSize = (int)BinaryPrimitives.ReadUInt32BigEndian(glyphData.Slice(small_glyph_metrics_size));
+            uint rawPngSize = BinaryPrimitives.ReadUInt32BigEndian(glyphData.Slice(small_glyph_metrics_size));
             const int png_offset = small_glyph_metrics_size + 4;
+            int payloadLength = glyphData.Length - png_offset;
 
-            if (pngSize <= 0 || png_offset + pngSize > glyphData.Length)
+            if (rawPngSize == 0 || rawPngSize > (uint)payloadLength)
                 return null;
 
+            int pngSize = (int)rawPngSize;
             ImageResult decoded;
 
             try
@@ -151,21 +165,25 @@ namespace osu.Framework.Text
             return new TextureUpload(image);
         }
 
-        private static bool tryIndexSubtable(ReadOnlySpan<byte> cblc, int subtableOffset, ushort firstGlyph, ushort lastGlyph, int cbdtLength, Dictionary<uint, GlyphSlice> slices)
+        private static bool tryIndexSubtable(ReadOnlySpan<byte> cblc, long subtableOffset, ushort firstGlyph, ushort lastGlyph, int cbdtLength, Dictionary<uint, GlyphSlice> slices)
         {
-            if (subtableOffset + 8 > cblc.Length)
+            if (subtableOffset < 0 || subtableOffset > cblc.Length - 8)
                 return false;
 
-            ushort indexFormat = BinaryPrimitives.ReadUInt16BigEndian(cblc.Slice(subtableOffset));
-            ushort imageFormat = BinaryPrimitives.ReadUInt16BigEndian(cblc.Slice(subtableOffset + 2));
-            long imageDataOffset = BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(subtableOffset + 4));
+            int subtableStart = (int)subtableOffset;
+            ushort indexFormat = BinaryPrimitives.ReadUInt16BigEndian(cblc.Slice(subtableStart));
+            ushort imageFormat = BinaryPrimitives.ReadUInt16BigEndian(cblc.Slice(subtableStart + 2));
+            long imageDataOffset = BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(subtableStart + 4));
 
             if (indexFormat != index_subtable_format_offsets || imageFormat != image_format_png)
+                return true;
+
+            if (lastGlyph < firstGlyph)
                 return false;
 
             int glyphCount = lastGlyph - firstGlyph + 1;
-            int offsetsStart = subtableOffset + 8;
-            int required = offsetsStart + (glyphCount + 1) * 4;
+            int offsetsStart = subtableStart + 8;
+            long required = offsetsStart + ((long)glyphCount + 1) * 4;
 
             if (required > cblc.Length)
                 return false;
@@ -187,42 +205,6 @@ namespace osu.Framework.Text
             }
 
             return true;
-        }
-
-        private static bool tryGetTable(ReadOnlySpan<byte> font, string tagName, out ReadOnlySpan<byte> table)
-        {
-            table = default;
-
-            if (font.Length < 12)
-                return false;
-
-            ushort numTables = BinaryPrimitives.ReadUInt16BigEndian(font.Slice(4));
-            int directoryEnd = 12 + numTables * 16;
-
-            if (font.Length < directoryEnd)
-                return false;
-
-            uint tag = (uint)((tagName[0] << 24) | (tagName[1] << 16) | (tagName[2] << 8) | tagName[3]);
-
-            for (int i = 0; i < numTables; i++)
-            {
-                int recordOffset = 12 + i * 16;
-                uint recordTag = BinaryPrimitives.ReadUInt32BigEndian(font.Slice(recordOffset));
-
-                if (recordTag != tag)
-                    continue;
-
-                uint offset = BinaryPrimitives.ReadUInt32BigEndian(font.Slice(recordOffset + 8));
-                uint length = BinaryPrimitives.ReadUInt32BigEndian(font.Slice(recordOffset + 12));
-
-                if ((ulong)offset + length > (ulong)font.Length)
-                    return false;
-
-                table = font.Slice((int)offset, (int)length);
-                return true;
-            }
-
-            return false;
         }
 
         private readonly struct GlyphSlice(int offset, int length)

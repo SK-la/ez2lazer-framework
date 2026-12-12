@@ -10,6 +10,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using HarfBuzzSharp;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Logging;
 using osu.Framework.Text;
@@ -19,17 +20,26 @@ namespace osu.Framework.IO.Stores
     /// <summary>
     /// A glyph store that rasterizes glyphs from outlines.
     /// </summary>
-    public class OutlineGlyphStore : IGlyphStore, IResourceStore<TextureUpload>, IGlyphCoverageSource
+    public class OutlineGlyphStore : IGlyphStore, IResourceStore<TextureUpload>, IGlyphCoverageSource, IGlyphIndexStore
     {
+        private static int nextGlyphStoreId;
+
         protected OutlineFont Font { get; }
+
+        internal int GlyphStoreId { get; } = Interlocked.Increment(ref nextGlyphStoreId);
 
         private RawFontVariation? rawVariation;
         private int isFontLoaded;
         private ConcurrentDictionary<long, int>? kerningCache;
         private int kerningCacheEntryCount;
+        private readonly ConcurrentDictionary<int, bool> glyphAvailabilityCache = new ConcurrentDictionary<int, bool>();
+        private int glyphAvailabilityCacheEntryCount;
         private readonly bool usePooledCoverageBuffers;
+        private readonly Lock shapingLock = new Lock();
+        private Font? harfBuzzFont;
 
         internal const int DEFAULT_KERNING_CACHE_ENTRY_LIMIT = 16384;
+        private const int glyph_availability_cache_limit = 8192;
         private readonly int kerningCacheEntryLimit;
 
         public FontVariation? Variation { get; }
@@ -108,13 +118,13 @@ namespace osu.Framework.IO.Stores
             selfContained = true;
         }
 
-        internal OutlineGlyphStore(Stream fontStream, string fontName, int faceIndex, FontVariation? variation = null)
+        internal OutlineGlyphStore(IResourceStore<byte[]> resourceStore, string assetName, string fontName, int faceIndex, FontVariation? variation = null)
         {
-            ArgumentNullException.ThrowIfNull(fontStream);
+            ArgumentNullException.ThrowIfNull(resourceStore);
+            ArgumentException.ThrowIfNullOrWhiteSpace(assetName);
             ArgumentException.ThrowIfNullOrWhiteSpace(fontName);
 
-            var resourceStore = new OneShotFontStreamStore(fontStream);
-            Font = new OutlineFont(resourceStore, "system-font", faceIndex) { Resolution = 100 };
+            Font = new OutlineFont(resourceStore, assetName, faceIndex) { Resolution = 100 };
             Variation = variation;
             FontName = fontName;
             kerningCacheEntryLimit = DEFAULT_KERNING_CACHE_ENTRY_LIMIT;
@@ -140,8 +150,16 @@ namespace osu.Framework.IO.Stores
                 return;
 
             kerningCache?.Clear();
+            glyphAvailabilityCache.Clear();
             Volatile.Write(ref kerningCacheEntryCount, 0);
+            Volatile.Write(ref glyphAvailabilityCacheEntryCount, 0);
             Volatile.Write(ref isFontLoaded, 0);
+
+            lock (shapingLock)
+            {
+                harfBuzzFont?.Dispose();
+                harfBuzzFont = null;
+            }
 
             if (selfContained)
                 Font.Dispose();
@@ -174,7 +192,29 @@ namespace osu.Framework.IO.Stores
 
         public bool HasGlyph(char c) => HasGlyph((int)c);
 
-        public bool HasGlyph(int codepoint) => Volatile.Read(ref isDisposed) == 0 && Font.HasGlyph(codepoint);
+        public bool HasGlyph(int codepoint)
+        {
+            if (Volatile.Read(ref isDisposed) != 0)
+                return false;
+
+            if (!IsFontLoaded)
+                return Font.HasGlyph(codepoint);
+
+            if (glyphAvailabilityCache.TryGetValue(codepoint, out bool cached))
+                return cached;
+
+            bool hasGlyph = Font.HasGlyph(codepoint);
+
+            if (Interlocked.Increment(ref glyphAvailabilityCacheEntryCount) <= glyph_availability_cache_limit)
+            {
+                if (!glyphAvailabilityCache.TryAdd(codepoint, hasGlyph))
+                    Interlocked.Decrement(ref glyphAvailabilityCacheEntryCount);
+            }
+            else
+                Interlocked.Decrement(ref glyphAvailabilityCacheEntryCount);
+
+            return hasGlyph;
+        }
 
         public CharacterGlyph? Get(char c) => Get((int)c);
 
@@ -200,6 +240,71 @@ namespace osu.Framework.IO.Stores
         }
 
         GlyphCoverageUpload? IGlyphCoverageSource.GetCoverage(int codepoint) => GetCoverage(codepoint);
+
+        internal IReadOnlyList<ShapedGlyphData>? Shape(string text)
+        {
+            if (!IsFontLoaded)
+                return null;
+
+            lock (shapingLock)
+            {
+                if (Volatile.Read(ref isDisposed) != 0)
+                    return null;
+
+                harfBuzzFont ??= Font.CreateHarfBuzzFont(rawVariation);
+                return OutlineFont.Shape(harfBuzzFont, text);
+            }
+        }
+
+        internal IReadOnlyList<ShapedGlyphData>? Shape(
+            string text,
+            int start,
+            int length,
+            Script script,
+            Direction direction,
+            ReadOnlySpan<byte> bidiLevels,
+            int paragraphLevel)
+        {
+            if (!IsFontLoaded)
+                return null;
+
+            lock (shapingLock)
+            {
+                if (Volatile.Read(ref isDisposed) != 0)
+                    return null;
+
+                harfBuzzFont ??= Font.CreateHarfBuzzFont(rawVariation);
+                return OutlineFont.ShapeRun(harfBuzzFont, text, start, length, script, direction, bidiLevels, paragraphLevel);
+            }
+        }
+
+        CharacterGlyph? IGlyphIndexStore.GetGlyphByIndex(uint glyphIndex, int codepoint)
+        {
+            if (Volatile.Read(ref isDisposed) != 0)
+                return null;
+
+            CharacterGlyph? metrics = Font.GetMetrics(glyphIndex, rawVariation);
+
+            return metrics == null
+                ? null
+                : new CharacterGlyph(codepoint, metrics.XOffset, metrics.YOffset, metrics.XAdvance, metrics.Baseline, this, Font.HasColourGlyphs);
+        }
+
+        TextureUpload? IGlyphIndexStore.GetGlyphTexture(uint glyphIndex)
+        {
+            if (Volatile.Read(ref isDisposed) != 0)
+                return null;
+
+            return Font.RasterizeGlyph(glyphIndex, rawVariation);
+        }
+
+        GlyphCoverageUpload? IGlyphIndexStore.GetGlyphCoverage(uint glyphIndex)
+        {
+            if (Volatile.Read(ref isDisposed) != 0 || Font.HasColourGlyphs)
+                return null;
+
+            return Font.RasterizeGlyphCoverage(glyphIndex, rawVariation, usePooledCoverageBuffers);
+        }
 
         public int GetKerning(char left, char right) => GetKerning(left, (int)right);
 
@@ -269,12 +374,15 @@ namespace osu.Framework.IO.Stores
             if (name.Length > 1 && !name.StartsWith($@"{FontName}/", StringComparison.Ordinal))
                 return null!;
 
+            if (tryParseGlyphIndexFromResourceName(name, out uint glyphIndex))
+                return Font.RasterizeGlyph(glyphIndex, rawVariation)!;
+
             if (!tryParseCodepointFromResourceName(name, out int codepoint))
                 return null!;
 
-            uint glyphIndex = Font.GetGlyphIndex(codepoint);
+            uint codepointGlyphIndex = Font.GetGlyphIndex(codepoint);
 
-            return Font.RasterizeGlyph(glyphIndex, rawVariation)!;
+            return Font.RasterizeGlyph(codepointGlyphIndex, rawVariation)!;
         }
 
         public async Task<TextureUpload> GetAsync(string name, CancellationToken cancellationToken = default)
@@ -285,12 +393,15 @@ namespace osu.Framework.IO.Stores
             if (name.Length > 1 && !name.StartsWith($@"{FontName}/", StringComparison.Ordinal))
                 return null!;
 
+            if (tryParseGlyphIndexFromResourceName(name, out uint glyphIndex))
+                return await Font.RasterizeGlyphAsync(glyphIndex, rawVariation, cancellationToken).ConfigureAwait(false);
+
             if (!tryParseCodepointFromResourceName(name, out int codepoint))
                 return null!;
 
-            uint glyphIndex = await Font.GetGlyphIndexAsync(codepoint).ConfigureAwait(false);
+            uint codepointGlyphIndex = await Font.GetGlyphIndexAsync(codepoint).ConfigureAwait(false);
 
-            return await Font.RasterizeGlyphAsync(glyphIndex, rawVariation, cancellationToken).ConfigureAwait(false);
+            return await Font.RasterizeGlyphAsync(codepointGlyphIndex, rawVariation, cancellationToken).ConfigureAwait(false);
         }
 
         public Stream GetStream(string name) => throw new NotSupportedException();
@@ -326,57 +437,27 @@ namespace osu.Framework.IO.Stores
                    && Rune.IsValid(codepoint);
         }
 
-        private sealed class OneShotFontStreamStore : IResourceStore<byte[]>
+        private bool tryParseGlyphIndexFromResourceName(string name, out uint glyphIndex)
         {
-            private readonly Lock streamLock = new Lock();
-            private Stream? stream;
-            private int streamOpened;
-            private int isDisposed;
+            glyphIndex = 0;
 
-            public OneShotFontStreamStore(Stream stream)
-            {
-                this.stream = stream;
-            }
+            if (string.IsNullOrEmpty(name))
+                return false;
 
-            public byte[] Get(string name) => throw new NotSupportedException();
+            int slashIndex = name.LastIndexOf('/');
+            string suffix = slashIndex >= 0 ? name[(slashIndex + 1)..] : name;
+            ReadOnlySpan<char> suffixSpan = suffix.AsSpan();
 
-            public Task<byte[]> GetAsync(string name, CancellationToken cancellationToken = default)
-                => Task.FromException<byte[]>(new NotSupportedException());
+            if (!suffixSpan.StartsWith("gid-".AsSpan(), StringComparison.Ordinal))
+                return false;
 
-            public Stream? GetStream(string name)
-            {
-                lock (streamLock)
-                {
-                    if (isDisposed != 0 || streamOpened != 0)
-                        return null;
+            ReadOnlySpan<char> idAndStoreId = suffixSpan[4..];
+            int separator = idAndStoreId.IndexOf('-');
 
-                    streamOpened = 1;
-                    return stream;
-                }
-            }
-
-            public IEnumerable<string> GetAvailableResources() => Array.Empty<string>();
-
-            public void Dispose()
-            {
-                Stream? streamToDispose = null;
-
-                lock (streamLock)
-                {
-                    if (isDisposed != 0)
-                        return;
-
-                    isDisposed = 1;
-
-                    // Once FreeType has claimed the stream, its close callback owns disposal.
-                    if (streamOpened == 0)
-                        streamToDispose = stream;
-
-                    stream = null;
-                }
-
-                streamToDispose?.Dispose();
-            }
+            return separator > 0
+                   && uint.TryParse(idAndStoreId[..separator], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out glyphIndex)
+                   && int.TryParse(idAndStoreId[(separator + 1)..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int storeId)
+                   && storeId == GlyphStoreId;
         }
     }
 }

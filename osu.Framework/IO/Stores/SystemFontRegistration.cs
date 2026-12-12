@@ -76,7 +76,8 @@ namespace osu.Framework.IO.Stores
 
         internal void InvalidateSystemFontLookups(string fontName)
         {
-            Interlocked.Increment(ref loadGeneration);
+            int generation = Interlocked.Increment(ref loadGeneration);
+            invalidateShapedGlyphCache(generation);
 
             lock (glyphCacheLock)
             {
@@ -256,7 +257,7 @@ namespace osu.Framework.IO.Stores
             {
                 if (disposed || version != selectionVersion)
                 {
-                    opened.Stream.Dispose();
+                    opened.Store.Dispose();
                     return false;
                 }
             }
@@ -266,7 +267,7 @@ namespace osu.Framework.IO.Stores
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                glyphStore = new OutlineGlyphStore(opened.Stream, fontName, opened.FaceIndex, opened.Variation);
+                glyphStore = new OutlineGlyphStore(opened.Store, "system-font", fontName, opened.FaceIndex, opened.Variation);
                 await glyphStore.LoadFontAsync().ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
             }
@@ -275,7 +276,7 @@ namespace osu.Framework.IO.Stores
                 glyphStore?.Dispose();
 
                 if (glyphStore == null)
-                    await opened.Stream.DisposeAsync().ConfigureAwait(false);
+                    opened.Store.Dispose();
 
                 throw;
             }

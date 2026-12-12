@@ -2,7 +2,9 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -10,6 +12,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using FreeTypeSharp;
+using HarfBuzzSharp;
+using Meziantou.Framework;
 using osu.Framework.Extensions;
 using osu.Framework.Extensions.EnumExtensions;
 using osu.Framework.Graphics.Imaging;
@@ -22,6 +26,7 @@ using static FreeTypeSharp.FT_FACE_FLAG;
 using static FreeTypeSharp.FT_Kerning_Mode_;
 using static FreeTypeSharp.FT_LOAD;
 using static FreeTypeSharp.FT_Pixel_Mode_;
+using Buffer = HarfBuzzSharp.Buffer;
 
 namespace osu.Framework.Text
 {
@@ -30,6 +35,31 @@ namespace osu.Framework.Text
     /// </summary>
     public class OutlineFont : IDisposable
     {
+#if __IOS__
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FT_SfntName_
+        {
+            public ushort platform_id;
+            public ushort encoding_id;
+            public ushort language_id;
+            public ushort name_id;
+            public unsafe byte* @string;
+            public uint string_len;
+        }
+
+        [DllImport("__Internal", EntryPoint = "FT_Get_Sfnt_Name_Count", CallingConvention = CallingConvention.Cdecl)]
+        private static extern unsafe uint ftGetSfntNameCountInternal(FT_FaceRec_* face);
+
+        [DllImport("__Internal", EntryPoint = "FT_Get_Sfnt_Name", CallingConvention = CallingConvention.Cdecl)]
+        private static extern unsafe FT_Error ftGetSfntNameInternal(FT_FaceRec_* face, uint index, FT_SfntName_* nameEntry);
+
+        private static unsafe uint FT_Get_Sfnt_Name_Count(FT_FaceRec_* face)
+            => ftGetSfntNameCountInternal(face);
+
+        private static unsafe FT_Error FT_Get_Sfnt_Name(FT_FaceRec_* face, uint index, FT_SfntName_* nameEntry)
+            => ftGetSfntNameInternal(face, index, nameEntry);
+#endif
+
         /// <summary>
         /// An instance of the FreeType library.
         /// </summary>
@@ -83,6 +113,9 @@ namespace osu.Framework.Text
         private int selectedBitmapStrikeIndex = -1;
 
         private CbdtPngGlyphReader? cbdtPngReader;
+
+        private Face? harfBuzzFace;
+        private Blob? harfBuzzBlob;
 
         /// <summary>
         /// The font's index in a font collection.
@@ -150,8 +183,8 @@ namespace osu.Framework.Text
                         if (!isUnusableFamilyName(sfnt))
                             return sfnt;
 
-                        string? ascii = face->family_name != null
-                            ? Marshal.PtrToStringUTF8((nint)face->family_name)
+                        string? ascii = face -> family_name != null
+                            ? Marshal.PtrToStringUTF8((nint)face -> family_name)
                             : null;
 
                         if (!isUnusableFamilyName(ascii))
@@ -224,7 +257,7 @@ namespace osu.Framework.Text
         /// </summary>
         private static unsafe string? tryGetSfntFamilyName(FT_FaceRec_* face)
         {
-            ushort preferredLang = (ushort)(System.Globalization.CultureInfo.CurrentUICulture.LCID & 0xffff);
+            ushort preferredLang = (ushort)(CultureInfo.CurrentUICulture.LCID & 0xffff);
             const ushort en_us = 0x0409;
 
             string? bestId16 = null;
@@ -344,7 +377,13 @@ namespace osu.Framework.Text
             lock (faceLock)
             {
                 if (completionSource.Task.IsCompletedSuccessfully)
+                {
+                    harfBuzzFace?.Dispose();
+                    harfBuzzFace = null;
+                    harfBuzzBlob?.Dispose();
+                    harfBuzzBlob = null;
                     doneFace(completionSource.Task.GetResultSafely());
+                }
             }
         }
 
@@ -430,10 +469,10 @@ namespace osu.Framework.Text
                 throw;
             }
 
-            ftStream->size = new CULong((nuint)s.Length);
-            ftStream->descriptor.pointer = (void*)(nint)handle;
-            ftStream->read = &streamReadCallback;
-            ftStream->close = &streamCloseCallback;
+            ftStream -> size = new CULong((nuint)s.Length);
+            ftStream -> descriptor.pointer = (void*)(nint)handle;
+            ftStream -> read = &streamReadCallback;
+            ftStream -> close = &streamCloseCallback;
 
             // open the font
             var openArgs = new FT_Open_Args_
@@ -461,10 +500,10 @@ namespace osu.Framework.Text
                 // CSS-compatible sizing and existing BMFont usage
                 uint emResolution = getEmResolution();
 
-                var faceFlags = (FT_FACE_FLAG)native->face_flags.Value;
+                var faceFlags = (FT_FACE_FLAG)native -> face_flags.Value;
                 HasColourGlyphs = faceFlags.HasFlagFast(FT_FACE_FLAG_COLOR) || faceFlags.HasFlagFast(FT_FACE_FLAG_SVG);
 
-                if (HasColourGlyphs && native->num_fixed_sizes > 0)
+                if (HasColourGlyphs && native -> num_fixed_sizes > 0)
                 {
                     UsesFixedBitmapStrikes = true;
                     selectedBitmapStrikeIndex = selectBestBitmapStrikeIndex(native, emResolution);
@@ -479,12 +518,14 @@ namespace osu.Framework.Text
 
                 if (error != 0) throw new FreeTypeException(error);
 
-                cbdtPngReader = UsesFixedBitmapStrikes ? tryCreateCbdtPngReader(selectedBitmapStrikeIndex) : null;
+                cbdtPngReader = UsesFixedBitmapStrikes
+                    ? tryCreateCbdtPngReader(native -> available_sizes + selectedBitmapStrikeIndex)
+                    : null;
 
                 if (faceFlags.HasFlagFast(FT_FACE_FLAG_SVG))
                     ensurePlutoSvgHooksRegistered();
 
-                if (((FT_FACE_FLAG)native->face_flags.Value).HasFlagFast(FT_FACE_FLAG_MULTIPLE_MASTERS))
+                if (((FT_FACE_FLAG)native -> face_flags.Value).HasFlagFast(FT_FACE_FLAG_MULTIPLE_MASTERS))
                 {
                     loadVariableFontData(native);
                 }
@@ -516,7 +557,7 @@ namespace osu.Framework.Text
         {
             try
             {
-                var s = (Stream)((GCHandle)(nint)ftStream->descriptor.pointer).Target!;
+                var s = (Stream)((GCHandle)(nint)ftStream -> descriptor.pointer).Target!;
 
                 s.Seek((long)offset.Value, SeekOrigin.Begin);
 
@@ -524,11 +565,8 @@ namespace osu.Framework.Text
                 {
                     return new CULong((uint)s.Read(new Span<byte>(buffer, (int)count.Value)));
                 }
-                else
-                {
-                    // Caller expects seek only operations return 0 on success.
-                    return new CULong(0);
-                }
+                // Caller expects seek only operations return 0 on success.
+                return new CULong(0);
             }
             catch (Exception)
             {
@@ -546,7 +584,7 @@ namespace osu.Framework.Text
         [UnmanagedCallersOnly]
         private static unsafe void streamCloseCallback(FT_StreamRec_* ftStream)
         {
-            var handle = (GCHandle)(nint)ftStream->descriptor.pointer;
+            var handle = (GCHandle)(nint)ftStream -> descriptor.pointer;
 
             var s = (Stream?)handle.Target;
 
@@ -567,17 +605,17 @@ namespace osu.Framework.Text
             Span<byte> tag = stackalloc byte[4];
 
             // enumerate variable axes
-            for (uint i = 0; i < amaster->num_axis; ++i)
+            for (uint i = 0; i < amaster -> num_axis; ++i)
             {
-                FT_Var_Axis_* axis = &amaster->axis[i];
-                nuint t = axis->tag.Value;
+                FT_Var_Axis_* axis = &amaster -> axis[i];
+                nuint t = axis -> tag.Value;
                 tag[0] = (byte)(t >> 24);
                 tag[1] = (byte)(t >> 16);
                 tag[2] = (byte)(t >> 8);
                 tag[3] = (byte)t;
                 string axisName = Encoding.ASCII.GetString(tag);
                 axes.Add(axisName, i);
-                axisDefaults[axisName] = axis->def;
+                axisDefaults[axisName] = axis -> def;
             }
 
             // load SFNT names
@@ -600,20 +638,20 @@ namespace osu.Framework.Text
             string fontName = nameRecords.GetValueOrDefault(16u) ?? nameRecords[1];
 
             // get names for named styles
-            for (uint i = 0; i < amaster->num_namedstyles; ++i)
+            for (uint i = 0; i < amaster -> num_namedstyles; ++i)
             {
-                FT_Var_Named_Style_* namedStyle = &amaster->namedstyle[i];
+                FT_Var_Named_Style_* namedStyle = &amaster -> namedstyle[i];
 
-                if (namedStyle->psid != 0xffff)
+                if (namedStyle -> psid != 0xffff)
                 {
                     // try to get the instance's PostScript name first
-                    namedInstances.Add(nameRecords[namedStyle->psid], i);
+                    namedInstances.Add(nameRecords[namedStyle -> psid], i);
                 }
                 else
                 {
                     // failing that, generate one according to
                     // <https://download.macromedia.com/pub/developer/opentype/tech-notes/5902.AdobePSNameGeneration.html>.
-                    string s = alphanumerify(nameRecords[namedStyle->strid]);
+                    string s = alphanumerify(nameRecords[namedStyle -> strid]);
                     namedInstances.Add($@"{alphanumerify(fontName)}-{s}", i);
                 }
             }
@@ -648,9 +686,9 @@ namespace osu.Framework.Text
         /// <seealso href="https://learn.microsoft.com/en-us/typography/opentype/spec/name"/>
         private static unsafe string? decodeNameEntry(FT_SfntName_* nameEntry)
         {
-            var span = new ReadOnlySpan<byte>(nameEntry->@string, (int)nameEntry->string_len);
+            var span = new ReadOnlySpan<byte>(nameEntry -> @string, (int)nameEntry -> string_len);
 
-            switch (nameEntry->platform_id)
+            switch (nameEntry -> platform_id)
             {
                 case TT_PLATFORM_APPLE_UNICODE:
                     // > Strings for the Unicode platform must be encoded
@@ -669,7 +707,7 @@ namespace osu.Framework.Text
                     // supported.
                     try
                     {
-                        switch (nameEntry->encoding_id)
+                        switch (nameEntry -> encoding_id)
                         {
                             case 3: // GBK
                                 return Encoding.GetEncoding(936).GetString(span);
@@ -814,6 +852,228 @@ namespace osu.Framework.Text
         /// </returns>
         public bool HasGlyph(int c) => GetGlyphIndex(c) != 0;
 
+        internal unsafe Font CreateHarfBuzzFont(RawFontVariation? variation)
+        {
+            lock (faceLock)
+            {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref isDisposed) != 0 || !completionSource.Task.IsCompletedSuccessfully, this);
+
+                ensureHarfBuzzFaceLoaded();
+
+                var font = new Font(harfBuzzFace);
+                font.SetFunctionsOpenType();
+
+                FT_FaceRec_* currentFace = face;
+                int xScale = currentFace -> size -> metrics.x_ppem * 64;
+                int yScale = currentFace -> size -> metrics.y_ppem * 64;
+                font.SetScale(xScale, yScale);
+
+                if (variation != null)
+                {
+                    if (!variation.Axes.IsEmpty)
+                    {
+                        var values = new List<Variation>(axes.Count);
+
+                        foreach (var (axisName, index) in axes)
+                        {
+                            var tag = new Tag(axisName[0], axisName[1], axisName[2], axisName[3]);
+                            values.Add(new Variation
+                            {
+                                Tag = tag,
+                                Value = (float)(variation.Axes.Span[(int)index].Value / 65536.0),
+                            });
+                        }
+
+                        font.SetVariations(CollectionsMarshal.AsSpan(values));
+                    }
+                    else if (variation.NamedInstance > 0)
+                    {
+                        font.SetVariationNamedInstance(checked((int)variation.NamedInstance - 1));
+                    }
+                }
+
+                return font;
+            }
+        }
+
+        internal static IReadOnlyList<ShapedGlyphData> Shape(Font font, string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return Array.Empty<ShapedGlyphData>();
+
+            byte[] bidiLevelBuffer = ArrayPool<byte>.Shared.Rent(text.Length);
+
+            try
+            {
+                Span<byte> bidiLevels = bidiLevelBuffer.AsSpan(0, text.Length);
+                int paragraphLevel = UnicodeBidi.ResolveLevels(text.AsSpan(), UnicodeBidiDirection.Auto, bidiLevels);
+                List<(int Start, int Length, Script Script, Direction Direction)> runs = createScriptRuns(text, bidiLevels);
+                var result = new List<ShapedGlyphData>(text.Length);
+
+                foreach (var run in runs)
+                    result.AddRange(ShapeRun(font, text, run.Start, run.Length, run.Script, run.Direction, bidiLevels, paragraphLevel));
+
+                return SortAndAssignClusterIds(result);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(bidiLevelBuffer);
+            }
+        }
+
+        internal static IReadOnlyList<ShapedGlyphData> ShapeRun(
+            Font font,
+            string text,
+            int start,
+            int length,
+            Script script,
+            Direction direction,
+            ReadOnlySpan<byte> bidiLevels,
+            int paragraphLevel)
+        {
+            using var buffer = new Buffer();
+            buffer.ClusterLevel = ClusterLevel.MonotoneGraphemes;
+            buffer.Script = script;
+            buffer.Direction = direction;
+
+            buffer.AddUtf16(text, start, length);
+            buffer.GuessSegmentProperties();
+            buffer.Script = script;
+            buffer.Direction = direction;
+            font.Shape(buffer);
+
+            ReadOnlySpan<GlyphInfo> infos = buffer.GetGlyphInfoSpan();
+            ReadOnlySpan<GlyphPosition> positions = buffer.GetGlyphPositionSpan();
+
+            if (infos.Length != positions.Length)
+                return Array.Empty<ShapedGlyphData>();
+
+            var result = new List<ShapedGlyphData>(infos.Length);
+
+            for (int i = 0; i < infos.Length; i++)
+            {
+                uint glyphCluster = infos[i].Cluster;
+                GlyphPosition position = positions[i];
+                float xAdvance = position.XAdvance / 64f;
+                float xOffset = position.XOffset / 64f;
+
+                int cluster = Math.Clamp(checked((int)glyphCluster), 0, text.Length - 1);
+
+                result.Add(new ShapedGlyphData(
+                    infos[i].Codepoint,
+                    cluster,
+                    0,
+                    bidiLevels[cluster],
+                    paragraphLevel,
+                    i,
+                    xAdvance,
+                    position.YAdvance / 64f,
+                    xOffset,
+                    position.YOffset / 64f));
+            }
+
+            return result;
+        }
+
+        internal static IReadOnlyList<ShapedGlyphData> SortAndAssignClusterIds(List<ShapedGlyphData> glyphs)
+        {
+            glyphs.Sort(static (left, right) =>
+            {
+                int clusterComparison = left.Cluster.CompareTo(right.Cluster);
+                return clusterComparison != 0 ? clusterComparison : left.Sequence.CompareTo(right.Sequence);
+            });
+
+            int clusterId = 0;
+            int previousCluster = -1;
+
+            for (int i = 0; i < glyphs.Count; i++)
+            {
+                ShapedGlyphData glyph = glyphs[i];
+
+                if (glyph.Cluster != previousCluster)
+                {
+                    clusterId++;
+                    previousCluster = glyph.Cluster;
+                }
+
+                glyphs[i] = glyph with { ClusterId = clusterId };
+            }
+
+            return glyphs;
+        }
+
+        private static List<(int Start, int Length, Script Script, Direction Direction)> createScriptRuns(string text, ReadOnlySpan<byte> bidiLevels)
+        {
+            var runs = new List<(int Start, int Length, Script Script, Direction Direction)>();
+
+            foreach (UnicodeScriptRun scriptRun in Unicode.EnumerateScriptRuns(text.AsSpan()))
+            {
+                int scriptRunEnd = scriptRun.Index + scriptRun.Length;
+                Script script = Script.Parse(UnicodeScripts.GetIso15924Code(scriptRun.Script));
+                int runStart = scriptRun.Index;
+
+                while (runStart < scriptRunEnd)
+                {
+                    byte level = bidiLevels[runStart];
+                    Direction direction = (level & 1) == 0 ? Direction.LeftToRight : Direction.RightToLeft;
+                    int runEnd = runStart + 1;
+
+                    while (runEnd < scriptRunEnd && bidiLevels[runEnd] == level)
+                        runEnd++;
+
+                    runs.Add((runStart, runEnd - runStart, script, direction));
+                    runStart = runEnd;
+                }
+            }
+
+            return runs;
+        }
+
+        private void ensureHarfBuzzFaceLoaded()
+        {
+            if (harfBuzzFace != null)
+                return;
+
+            using Stream? stream = Store.GetStream(AssetPath);
+
+            if (stream == null)
+                throw new FileNotFoundException($"Unable to read font data for {AssetName}.");
+
+            harfBuzzBlob = createHarfBuzzBlob(stream);
+
+            try
+            {
+                var hbFace = new Face(harfBuzzBlob, (uint)FaceIndex & 0xffff);
+
+                try
+                {
+                    hbFace.MakeImmutable();
+                    harfBuzzFace = hbFace;
+                }
+                catch
+                {
+                    hbFace.Dispose();
+                    throw;
+                }
+            }
+            catch
+            {
+                harfBuzzBlob.Dispose();
+                harfBuzzBlob = null;
+                throw;
+            }
+        }
+
+        private static unsafe Blob createHarfBuzzBlob(Stream stream)
+        {
+            using var fontDataStream = new MemoryStream();
+            stream.CopyTo(fontDataStream);
+            byte[] fontData = fontDataStream.ToArray();
+
+            fixed (byte* fontDataPointer = fontData)
+                return new Blob((IntPtr)fontDataPointer, fontData.Length, MemoryMode.Duplicate);
+        }
+
         /// <summary>
         /// Set the parameters of the font.
         /// </summary>
@@ -834,7 +1094,7 @@ namespace osu.Framework.Text
             if (variation is null)
             {
                 // This check is needed to support non-variable fonts.
-                if (((FT_FACE_FLAG)face->face_flags.Value).HasFlagFast(FT_FACE_FLAG_MULTIPLE_MASTERS))
+                if (((FT_FACE_FLAG)face -> face_flags.Value).HasFlagFast(FT_FACE_FLAG_MULTIPLE_MASTERS))
                 {
                     uint defaultInstance;
                     var error = FT_Get_Default_Named_Instance(face, &defaultInstance);
@@ -914,9 +1174,9 @@ namespace osu.Framework.Text
                     return null;
                 }
 
-                horiBearingX = currentFace->glyph->metrics.horiBearingX.Value;
-                horiBearingY = currentFace->glyph->metrics.horiBearingY.Value;
-                horiAdvance = currentFace->glyph->metrics.horiAdvance.Value;
+                horiBearingX = currentFace -> glyph -> metrics.horiBearingX.Value;
+                horiBearingY = currentFace -> glyph -> metrics.horiBearingY.Value;
+                horiAdvance = currentFace -> glyph -> metrics.horiAdvance.Value;
             }
 
             // FreeType outputs metric data in 26.6 fixed point. Convert to floating point accordingly.
@@ -1003,8 +1263,7 @@ namespace osu.Framework.Text
 
             uint glyphIndex = FT_Get_Char_Index(face, new CULong((uint)codepoint));
 
-            if (kerningGlyphIndices == null)
-                kerningGlyphIndices = new Dictionary<int, uint>();
+            kerningGlyphIndices ??= new Dictionary<int, uint>();
 
             if (kerningGlyphIndices.Count < kerning_glyph_index_cache_limit)
                 kerningGlyphIndices.TryAdd(codepoint, glyphIndex);
@@ -1068,9 +1327,9 @@ namespace osu.Framework.Text
                 if (error != 0)
                     throw new FreeTypeException(error);
 
-                var bitmap = &currentFace->glyph->bitmap;
-                int width = bitmap->width != 0 ? (int)bitmap->width : 1;
-                int height = bitmap->rows != 0 ? (int)bitmap->rows : 1;
+                var bitmap = &currentFace -> glyph -> bitmap;
+                int width = bitmap -> width != 0 ? (int)bitmap -> width : 1;
+                int height = bitmap -> rows != 0 ? (int)bitmap -> rows : 1;
                 GlyphCoverageUpload coverage = useArrayPool
                     ? GlyphCoverageUpload.Rent(width, height)
                     : new GlyphCoverageUpload(width, height, new byte[checked(width * height)]);
@@ -1080,28 +1339,28 @@ namespace osu.Framework.Text
                 {
                     Span<byte> coverageData = coverage.GetWritableData();
 
-                    if (bitmap->buffer == null || bitmap->width == 0 || bitmap->rows == 0)
+                    if (bitmap -> buffer == null || bitmap -> width == 0 || bitmap -> rows == 0)
                     {
                         coverageData.Clear();
                         ownershipTransferred = true;
                         return coverage;
                     }
 
-                    if (bitmap->pixel_mode != (byte)FT_PIXEL_MODE_GRAY && bitmap->pixel_mode != (byte)FT_PIXEL_MODE_MONO)
+                    if (bitmap -> pixel_mode != (byte)FT_PIXEL_MODE_GRAY && bitmap -> pixel_mode != (byte)FT_PIXEL_MODE_MONO)
                         return null;
 
-                    int pitch = bitmap->pitch;
-                    byte* baseBuffer = bitmap->buffer;
+                    int pitch = bitmap -> pitch;
+                    byte* baseBuffer = bitmap -> buffer;
 
-                    for (int y = 0; y < bitmap->rows; y++)
+                    for (int y = 0; y < bitmap -> rows; y++)
                     {
                         byte* rowPointer = pitch >= 0
                             ? baseBuffer + y * pitch
-                            : baseBuffer + (bitmap->rows - 1 - y) * -pitch;
+                            : baseBuffer + (bitmap -> rows - 1 - y) * -pitch;
                         ReadOnlySpan<byte> sourceRow = new ReadOnlySpan<byte>(rowPointer, Math.Abs(pitch));
                         Span<byte> destinationRow = coverageData.Slice(y * width, width);
 
-                        if (bitmap->pixel_mode == (byte)FT_PIXEL_MODE_GRAY)
+                        if (bitmap -> pixel_mode == (byte)FT_PIXEL_MODE_GRAY)
                             sourceRow[..width].CopyTo(destinationRow);
                         else
                         {
@@ -1134,7 +1393,7 @@ namespace osu.Framework.Text
                 var native = (FT_FaceRec_*)intPtr;
                 prepareFaceForGlyphAccess(native, variation);
 
-                if (((FT_FACE_FLAG)native->face_flags.Value).HasFlagFast(FT_FACE_FLAG_SVG))
+                if (((FT_FACE_FLAG)native -> face_flags.Value).HasFlagFast(FT_FACE_FLAG_SVG))
                     ensurePlutoSvgHooksRegistered();
 
                 FT_Error error = UsesFixedBitmapStrikes
@@ -1154,36 +1413,36 @@ namespace osu.Framework.Text
                     throw new FreeTypeException(error);
 
                 // copy to TextureUpload
-                var ftBitmap = &native->glyph->bitmap;
+                var ftBitmap = &native -> glyph -> bitmap;
 
                 if (UsesFixedBitmapStrikes
-                    && ftBitmap->pixel_mode != (byte)FT_PIXEL_MODE_BGRA
+                    && ftBitmap -> pixel_mode != (byte)FT_PIXEL_MODE_BGRA
                     && cbdtPngReader?.TryRasterize(glyphIndex) is TextureUpload pngUpload)
                     return pngUpload;
 
-                int width = ftBitmap->width != 0 ? (int)ftBitmap->width : 1;
-                int height = ftBitmap->rows != 0 ? (int)ftBitmap->rows : 1;
+                int width = ftBitmap -> width != 0 ? (int)ftBitmap -> width : 1;
+                int height = ftBitmap -> rows != 0 ? (int)ftBitmap -> rows : 1;
                 image = new RgbaImage(width, height);
 
-                if (ftBitmap->buffer == null || ftBitmap->width == 0 || ftBitmap->rows == 0)
+                if (ftBitmap -> buffer == null || ftBitmap -> width == 0 || ftBitmap -> rows == 0)
                     return new TextureUpload(image);
 
-                int pitch = ftBitmap->pitch;
-                byte* baseBuffer = ftBitmap->buffer;
+                int pitch = ftBitmap -> pitch;
+                byte* baseBuffer = ftBitmap -> buffer;
 
-                for (int y = 0; y < ftBitmap->rows; ++y)
+                for (int y = 0; y < ftBitmap -> rows; ++y)
                 {
                     byte* rowPtr = pitch >= 0
                         ? baseBuffer + y * pitch
-                        : baseBuffer + (ftBitmap->rows - 1 - y) * (-pitch);
+                        : baseBuffer + (ftBitmap -> rows - 1 - y) * (-pitch);
 
                     int rowBytes = Math.Abs(pitch);
                     var srcRow = new ReadOnlySpan<byte>(rowPtr, rowBytes);
                     var dstRow = image.GetPixelRowSpan(y);
 
-                    if (ftBitmap->pixel_mode == (byte)FT_PIXEL_MODE_BGRA)
+                    if (ftBitmap -> pixel_mode == (byte)FT_PIXEL_MODE_BGRA)
                     {
-                        for (int x = 0; x < ftBitmap->width; ++x)
+                        for (int x = 0; x < ftBitmap -> width; ++x)
                         {
                             int i = x * 4;
                             byte alpha = srcRow[i + 3];
@@ -1196,7 +1455,7 @@ namespace osu.Framework.Text
                     }
                     else
                     {
-                        for (int x = 0; x < ftBitmap->width; ++x)
+                        for (int x = 0; x < ftBitmap -> width; ++x)
                             dstRow[x] = new Rgba32(byte.MaxValue, byte.MaxValue, byte.MaxValue, srcRow[x]);
                     }
                 }
@@ -1284,34 +1543,55 @@ namespace osu.Framework.Text
                 throw new FreeTypeException(error);
         }
 
-        private CbdtPngGlyphReader? tryCreateCbdtPngReader(int strikeIndex)
+        private unsafe CbdtPngGlyphReader? tryCreateCbdtPngReader(FT_Bitmap_Size_* strike)
         {
+            long xPpem26Dot6 = strike -> x_ppem.Value;
+            long yPpem26Dot6 = strike -> y_ppem.Value;
+
+            if (xPpem26Dot6 <= 0 || yPpem26Dot6 <= 0 || xPpem26Dot6 % 64 != 0 || yPpem26Dot6 % 64 != 0)
+                return null;
+
+            long xPpem = xPpem26Dot6 / 64;
+            long yPpem = yPpem26Dot6 / 64;
+
+            if (xPpem > byte.MaxValue || yPpem > byte.MaxValue)
+                return null;
+
             using Stream? stream = Store.GetStream(AssetPath);
 
             if (stream == null)
                 return null;
 
-            return CbdtPngGlyphReader.TryCreateFromFontFile(stream.ReadAllBytesToArray(), strikeIndex);
+            using var blob = Blob.FromStream(stream);
+            using var tableFace = new Face(blob, (uint)FaceIndex & 0xffff);
+            using Blob cblc = tableFace.ReferenceTable(new Tag('C', 'B', 'L', 'C'));
+            using Blob cbdt = tableFace.ReferenceTable(new Tag('C', 'B', 'D', 'T'));
+
+            if (cblc.Length == 0 || cbdt.Length == 0)
+                return null;
+
+            return CbdtPngGlyphReader.TryCreate(cblc.AsSpan(), cbdt.AsSpan(), (byte)xPpem, (byte)yPpem);
         }
 
         private static unsafe int selectBestBitmapStrikeIndex(FT_FaceRec_* face, uint targetPixelHeight)
         {
-            int strikeCount = face->num_fixed_sizes;
+            int strikeCount = face -> num_fixed_sizes;
 
             if (strikeCount <= 0)
                 throw new FreeTypeException(FT_Err_Invalid_Pixel_Size);
 
             int bestIndex = 0;
-            int bestDistance = int.MaxValue;
+            double bestDistance = double.MaxValue;
 
             for (int i = 0; i < strikeCount; i++)
             {
-                FT_Bitmap_Size_* strike = face->available_sizes + i;
-                int strikeSize = strike->width >> 6;
-                if (strikeSize <= 0)
-                    strikeSize = strike->height >> 6;
+                FT_Bitmap_Size_* strike = face -> available_sizes + i;
+                double strikeSize = strike -> y_ppem.Value / 64.0;
 
-                int distance = Math.Abs(strikeSize - (int)targetPixelHeight);
+                if (strikeSize <= 0)
+                    strikeSize = strike -> height;
+
+                double distance = Math.Abs(strikeSize - targetPixelHeight);
 
                 if (distance < bestDistance)
                 {

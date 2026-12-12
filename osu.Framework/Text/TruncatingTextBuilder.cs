@@ -1,7 +1,9 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System;
 using System.Collections.Generic;
+using Meziantou.Framework;
 using osu.Framework.Graphics.Sprites;
 using osuTK;
 
@@ -18,11 +20,12 @@ namespace osu.Framework.Text
         private readonly char fallbackCharacter;
         private readonly ITexturedGlyphLookupStore store;
         private readonly FontUsage font;
-        private readonly string? ellipsisString;
         private readonly bool useFontSizeAsHeight;
         private readonly Vector2 spacing;
 
         private bool addingEllipsis; // Only used temporarily during the addition of the ellipsis.
+
+        internal string? EllipsisString { get; }
 
         /// <summary>
         /// Creates a new <see cref="TextBuilder"/>.
@@ -38,13 +41,22 @@ namespace osu.Framework.Text
         /// <param name="neverFixedWidthCharacters">The characters for which fixed width should never be applied.</param>
         /// <param name="fallbackCharacter">The character to use if a glyph lookup fails.</param>
         /// <param name="fixedWidthReferenceCharacter">The character to use to calculate the fixed width width. Defaults to 'm'.</param>
-        public TruncatingTextBuilder(ITexturedGlyphLookupStore store, FontUsage font, float maxWidth, string? ellipsisString = null, bool useFontSizeAsHeight = true, Vector2 startOffset = default,
-                                     Vector2 spacing = default, List<TextBuilderGlyph>? characterList = null, char[]? neverFixedWidthCharacters = null, char fallbackCharacter = '?', char fixedWidthReferenceCharacter = 'm')
+        public TruncatingTextBuilder(ITexturedGlyphLookupStore store,
+                                     FontUsage font,
+                                     float maxWidth,
+                                     string? ellipsisString = null,
+                                     bool useFontSizeAsHeight = true,
+                                     Vector2 startOffset = default,
+                                     Vector2 spacing = default,
+                                     List<TextBuilderGlyph>? characterList = null,
+                                     char[]? neverFixedWidthCharacters = null,
+                                     char fallbackCharacter = '?',
+                                     char fixedWidthReferenceCharacter = 'm')
             : base(store, font, maxWidth, useFontSizeAsHeight, startOffset, spacing, characterList, neverFixedWidthCharacters, fallbackCharacter, fixedWidthReferenceCharacter)
         {
             this.store = store;
             this.font = font;
-            this.ellipsisString = ellipsisString;
+            this.EllipsisString = ellipsisString;
             this.useFontSizeAsHeight = useFontSizeAsHeight;
             this.spacing = spacing;
             this.neverFixedWidthCharacters = neverFixedWidthCharacters;
@@ -62,6 +74,79 @@ namespace osu.Framework.Text
 
         protected override bool HasAvailableSpace(float length) => base.HasAvailableSpace(length) || addingEllipsis;
 
+        internal override ShapedText PrepareShapedTextForLayout(ShapedText shapedText)
+        {
+            if (shapedText.IsTruncated || MeasureShapedTextWidth(shapedText) <= ShapedTextMaxWidth)
+                return shapedText;
+
+            var clusterEnds = new List<int> { 0 };
+
+            foreach (Range cluster in Unicode.EnumerateGraphemeClusters(shapedText.Text.AsSpan()))
+                clusterEnds.Add(cluster.End.GetOffset(shapedText.Text.Length));
+
+            int minimum = 0;
+            int maximum = clusterEnds.Count - 1;
+            int bestIndex = -1;
+            ShapedText? bestCandidate = null;
+
+            while (minimum <= maximum)
+            {
+                int candidateIndex = minimum + (maximum - minimum) / 2;
+
+                if (!tryShapeCandidate(shapedText, clusterEnds[candidateIndex], out ShapedText candidate))
+                    return shapedText;
+
+                if (MeasureShapedTextWidth(candidate) <= ShapedTextMaxWidth)
+                {
+                    bestIndex = candidateIndex;
+                    bestCandidate = candidate;
+                    minimum = candidateIndex + 1;
+                }
+                else
+                {
+                    maximum = candidateIndex - 1;
+                }
+            }
+
+            if (bestIndex >= 0 && bestCandidate != null)
+            {
+                int correctionEnd = Math.Min(clusterEnds.Count - 1, bestIndex + 4);
+
+                for (int i = bestIndex + 1; i <= correctionEnd; i++)
+                {
+                    if (!tryShapeCandidate(shapedText, clusterEnds[i], out ShapedText candidate))
+                        break;
+
+                    if (MeasureShapedTextWidth(candidate) <= ShapedTextMaxWidth)
+                    {
+                        bestIndex = i;
+                        bestCandidate = candidate;
+                    }
+                }
+
+                return new ShapedText(bestCandidate.Glyphs, bestCandidate.Text, bestCandidate.ParagraphLevel, isTruncated: true);
+            }
+
+            return new ShapedText(new List<ShapedTextGlyph>(), string.Empty, shapedText.ParagraphLevel, isTruncated: true);
+        }
+
+        private bool tryShapeCandidate(ShapedText source, int prefixEnd, out ShapedText candidate)
+        {
+            string candidateText = source.Text[..prefixEnd] + EllipsisString;
+
+            if (candidateText.Length == 0)
+            {
+                candidate = new ShapedText(new List<ShapedTextGlyph>(), string.Empty, source.ParagraphLevel);
+                return true;
+            }
+
+            return candidateText.IndexOfAny(['\r', '\n']) >= 0
+                ? TryShapeText(candidateText, out candidate)
+                : TryShapeText(candidateText, source.ParagraphLevel, out candidate);
+        }
+
+        internal void MarkTruncated() => IsTruncated = true;
+
         protected override void OnWidthExceeded()
         {
             if (addingEllipsis)
@@ -71,24 +156,25 @@ namespace osu.Framework.Text
 
             try
             {
-                if (string.IsNullOrEmpty(ellipsisString))
+                if (string.IsNullOrEmpty(EllipsisString))
                     return;
 
-                // Characters is re-used to reduce allocations, but must be reset after use
-                int startIndex = Characters.Count;
+                var builder = new TextBuilder(
+                    store,
+                    font,
+                    float.MaxValue,
+                    useFontSizeAsHeight,
+                    Vector2.Zero,
+                    spacing,
+                    neverFixedWidthCharacters: neverFixedWidthCharacters,
+                    fallbackCharacter: fallbackCharacter);
+                builder.AddText(EllipsisString);
 
-                // Compute the ellipsis to find out the size required
-                var builder = new TextBuilder(store, font, float.MaxValue, useFontSizeAsHeight, Vector2.Zero, spacing, Characters, neverFixedWidthCharacters, fallbackCharacter);
-                builder.AddText(ellipsisString);
-
-                if (Characters.Count == startIndex)
+                if (builder.Characters.Count == 0)
                     return;
 
                 float ellipsisWidth = builder.Bounds.X;
-                TextBuilderGlyph firstEllipsisGlyph = builder.Characters[startIndex];
-
-                // Reset the characters list by removing all ellipsis characters
-                Characters.RemoveRange(startIndex, Characters.Count - startIndex);
+                TextBuilderGlyph firstEllipsisGlyph = builder.Characters[0];
 
                 while (true)
                 {
@@ -104,7 +190,7 @@ namespace osu.Framework.Text
                         break;
                 }
 
-                AddText(ellipsisString);
+                AddText(EllipsisString);
             }
             finally
             {

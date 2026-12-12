@@ -7,7 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using osu.Framework.Platform.Linux;
+using osu.Framework.IO.Stores;
 using SkiaSharp;
 
 namespace osu.Framework.Text
@@ -41,9 +41,7 @@ namespace osu.Framework.Text
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(familyName);
 
-            return Task.Run(() => OperatingSystem.IsLinux()
-                ? LinuxSystemFontCatalog.GetFontStyles(familyName)
-                : getFontStyles(familyName, cancellationToken), cancellationToken);
+            return Task.Run(() => getFontStyles(familyName, cancellationToken), cancellationToken);
         }
 
         /// <summary>
@@ -59,15 +57,6 @@ namespace osu.Framework.Text
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(familyName);
 
-            if (OperatingSystem.IsLinux())
-            {
-                return Task.Run(() =>
-                {
-                    var opened = LinuxSystemFontCatalog.OpenFont(familyName, styleName, cancellationToken);
-                    return new OpenedSystemFont(opened.Stream, opened.FaceIndex, opened.Variation);
-                }, cancellationToken);
-            }
-
             return Task.Run(() =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -77,25 +66,16 @@ namespace osu.Framework.Text
                 if (typeface == null)
                     throw new ArgumentException($"No installed system font family named '{familyName}' was found.", nameof(familyName));
 
-                SKStreamAsset? fontData = null;
-
                 try
                 {
-                    fontData = typeface.OpenStream(out int faceIndex);
-
-                    if (fontData == null)
-                        throw new InvalidOperationException($"The system font family '{familyName}' could not be opened.");
-
                     cancellationToken.ThrowIfCancellationRequested();
-
-                    var result = new OpenedSystemFont(new TypefaceStream(typeface, fontData), faceIndex, getVariation(typeface));
+                    FontVariation? variation = getVariation(typeface);
+                    var store = new TypefaceResourceStore(typeface, out int faceIndex);
                     typeface = null;
-                    fontData = null;
-                    return result;
+                    return new OpenedSystemFont(store, faceIndex, variation);
                 }
                 finally
                 {
-                    fontData?.Dispose();
                     typeface?.Dispose();
                 }
             }, cancellationToken);
@@ -105,23 +85,15 @@ namespace osu.Framework.Text
         {
             ArgumentNullException.ThrowIfNull(typeface);
 
-            SKStreamAsset? fontData = null;
-
             try
             {
-                fontData = typeface.OpenStream(out int faceIndex);
-
-                if (fontData == null)
-                    throw new InvalidOperationException($"The system font family '{typeface.FamilyName}' could not be opened.");
-
-                var result = new OpenedSystemFont(new TypefaceStream(typeface, fontData), faceIndex, getVariation(typeface));
+                FontVariation? variation = getVariation(typeface);
+                var store = new TypefaceResourceStore(typeface, out int faceIndex);
                 typeface = null!;
-                fontData = null;
-                return result;
+                return new OpenedSystemFont(store, faceIndex, variation);
             }
             finally
             {
-                fontData?.Dispose();
                 typeface?.Dispose();
             }
         }
@@ -147,9 +119,6 @@ namespace osu.Framework.Text
 
         private static IReadOnlyList<string> getFontFamilies()
         {
-            if (OperatingSystem.IsLinux())
-                return LinuxSystemFontCatalog.GetFontFamilies();
-
             return Array.AsReadOnly(SKFontManager.Default.FontFamilies
                                                  .Where(static family => !string.IsNullOrWhiteSpace(family))
                                                  .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -191,17 +160,118 @@ namespace osu.Framework.Text
             return axes.Count == 0 ? null : new FontVariation { Axes = axes };
         }
 
-        internal readonly record struct OpenedSystemFont(Stream Stream, int FaceIndex, FontVariation? Variation);
+        internal readonly record struct OpenedSystemFont(IResourceStore<byte[]> Store, int FaceIndex, FontVariation? Variation);
+
+        private sealed class TypefaceResourceStore : IResourceStore<byte[]>
+        {
+            private readonly Lock gate = new Lock();
+            private SKTypeface? typeface;
+            private SKStreamAsset? firstFontData;
+            private int activeStreamCount;
+            private bool disposeRequested;
+
+            public TypefaceResourceStore(SKTypeface typeface, out int faceIndex)
+            {
+                this.typeface = typeface;
+                firstFontData = typeface.OpenStream(out faceIndex);
+
+                if (firstFontData == null)
+                    throw new InvalidOperationException($"The system font family '{typeface.FamilyName}' could not be opened.");
+            }
+
+            public byte[] Get(string name) => throw new NotSupportedException();
+
+            public Task<byte[]> GetAsync(string name, CancellationToken cancellationToken = default)
+                => Task.FromException<byte[]>(new NotSupportedException());
+
+            public Stream? GetStream(string name)
+            {
+                lock (gate)
+                {
+                    if (disposeRequested || typeface == null)
+                        return null;
+
+                    SKStreamAsset? fontData = firstFontData;
+                    firstFontData = null;
+                    fontData ??= typeface.OpenStream(out _);
+
+                    if (fontData == null)
+                        return null;
+
+                    try
+                    {
+                        var stream = new TypefaceStream(fontData, this);
+                        activeStreamCount++;
+                        return stream;
+                    }
+                    catch
+                    {
+                        fontData.Dispose();
+                        throw;
+                    }
+                }
+            }
+
+            public IEnumerable<string> GetAvailableResources() => Array.Empty<string>();
+
+            public void Dispose()
+            {
+                SKStreamAsset? unusedFontData;
+                SKTypeface? typefaceToDispose;
+
+                lock (gate)
+                {
+                    if (disposeRequested)
+                        return;
+
+                    disposeRequested = true;
+                    unusedFontData = firstFontData;
+                    firstFontData = null;
+                    typefaceToDispose = activeStreamCount == 0 ? takeTypeface() : null;
+                }
+
+                try
+                {
+                    unusedFontData?.Dispose();
+                }
+                finally
+                {
+                    typefaceToDispose?.Dispose();
+                }
+            }
+
+            public void StreamClosed()
+            {
+                SKTypeface? typefaceToDispose = null;
+
+                lock (gate)
+                {
+                    activeStreamCount--;
+
+                    if (disposeRequested && activeStreamCount == 0)
+                        typefaceToDispose = takeTypeface();
+                }
+
+                typefaceToDispose?.Dispose();
+            }
+
+            private SKTypeface? takeTypeface()
+            {
+                SKTypeface? result = typeface;
+                typeface = null;
+                return result;
+            }
+        }
 
         private sealed class TypefaceStream : Stream
         {
-            private SKTypeface? typeface;
             private SKStreamAsset? fontData;
+            private readonly TypefaceResourceStore owner;
 
-            public TypefaceStream(SKTypeface typeface, SKStreamAsset fontData)
+            public TypefaceStream(SKStreamAsset fontData, TypefaceResourceStore owner)
             {
-                this.typeface = typeface;
                 this.fontData = fontData;
+                this.owner = owner;
             }
 
             public override bool CanRead => fontData != null;
@@ -258,8 +328,19 @@ namespace osu.Framework.Text
             {
                 if (disposing)
                 {
-                    Interlocked.Exchange(ref fontData, null)?.Dispose();
-                    Interlocked.Exchange(ref typeface, null)?.Dispose();
+                    SKStreamAsset? stream = Interlocked.Exchange(ref fontData, null);
+
+                    if (stream != null)
+                    {
+                        try
+                        {
+                            stream.Dispose();
+                        }
+                        finally
+                        {
+                            owner.StreamClosed();
+                        }
+                    }
                 }
 
                 base.Dispose(disposing);
