@@ -12,8 +12,8 @@ using osu.Framework.Platform.SDL2;
 using osu.Framework.Platform.Windows.Native;
 using osuTK;
 using osuTK.Input;
-using Icon = osu.Framework.Platform.Windows.Native.Icon;
 using static SDL2.SDL;
+using Icon = osu.Framework.Platform.Windows.Native.Icon;
 
 namespace osu.Framework.Platform.Windows
 {
@@ -29,6 +29,8 @@ namespace osu.Framework.Platform.Windows
 
         private Icon? smallIcon;
         private Icon? largeIcon;
+        private TextInputProperties? currentTextInputProperties;
+        private bool? imeAllowedOverride;
 
         private const int wm_killfocus = 8;
 
@@ -141,8 +143,31 @@ namespace osu.Framework.Platform.Windows
 
         public override void StartTextInput(TextInputProperties properties)
         {
+            currentTextInputProperties = properties;
             base.StartTextInput(properties);
-            ScheduleCommand(() => Imm.SetImeAllowed(WindowHandle, properties.Type.SupportsIme() && properties.AllowIme));
+            updateImeAllowed();
+        }
+
+        public override void StopTextInput()
+        {
+            currentTextInputProperties = null;
+            base.StopTextInput();
+            updateImeAllowed();
+        }
+
+        public void SetImeAllowedOverride(bool? allowed)
+        {
+            imeAllowedOverride = allowed;
+            updateImeAllowed();
+        }
+
+        private void updateImeAllowed()
+        {
+            bool allowed = imeAllowedOverride
+                           ?? (currentTextInputProperties is not TextInputProperties properties
+                               || properties.Type.SupportsIme() && properties.AllowIme);
+
+            ScheduleCommand(() => Imm.SetImeAllowed(WindowHandle, allowed));
         }
 
         public override void ResetIme() => ScheduleCommand(() => Imm.CancelComposition(WindowHandle));
