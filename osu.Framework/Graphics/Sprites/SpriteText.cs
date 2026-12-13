@@ -1580,6 +1580,13 @@ namespace osu.Framework.Graphics.Sprites
             }
         }
 
+        internal bool TryGetLineBaseHeight(out float lineBaseHeight)
+        {
+            computeCharacters();
+            lineBaseHeight = committedLineBaseHeight ?? font.Size;
+            return !committedLineBaseHeightIsMultiline;
+        }
+
         public IEnumerable<LocalisableString> FilterTerms => Text.Yield();
     }
 }

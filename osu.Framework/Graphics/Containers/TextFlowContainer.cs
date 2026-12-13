@@ -347,6 +347,14 @@ namespace osu.Framework.Graphics.Containers
 
         protected partial class InnerFlow : FillFlowContainer
         {
+            private static float? getLineBaseHeight(Drawable drawable)
+                => drawable switch
+                {
+                    SpriteText spriteText => spriteText.TryGetLineBaseHeight(out float lineBaseHeight) ? lineBaseHeight : null,
+                    IHasLineBaseHeight hasLineBaseHeight => hasLineBaseHeight.LineBaseHeight,
+                    _ => null
+                };
+
             private float firstLineIndent;
 
             /// <summary>
@@ -571,7 +579,7 @@ namespace osu.Framework.Graphics.Containers
                             // DIFFERENCE: `FillFlowContainer` does 0 here, because it's tracking offsets *to middle*, not total row widths.
                             rowWidths.Add(current.X + size.X);
                             // DIFFERENCE: `IHasLineBaseHeight` tracking.
-                            lineBaseHeights.Add((c as IHasLineBaseHeight)?.LineBaseHeight ?? 0);
+                            lineBaseHeights.Add(getLineBaseHeight(c) ?? 0);
 
                             rowHeight = 0;
                         }
@@ -634,8 +642,8 @@ namespace osu.Framework.Graphics.Containers
                         else if (TextAnchor.HasFlagFast(Anchor.x2))
                             layoutPosition.X += rowOffsetToEnd;
 
-                        if (c is IHasLineBaseHeight hasLineBaseHeight)
-                            layoutPosition.Y += lineBaseHeights[rowIndices[i]] - hasLineBaseHeight.LineBaseHeight;
+                        if (getLineBaseHeight(c) is float lineBaseHeight)
+                            layoutPosition.Y += lineBaseHeights[rowIndices[i]] - lineBaseHeight;
 
                         yield return layoutPosition;
                     }
