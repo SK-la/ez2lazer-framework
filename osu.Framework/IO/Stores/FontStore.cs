@@ -1300,9 +1300,9 @@ namespace osu.Framework.IO.Stores
 
         private ITexturedCharacterGlyph getCachedShapedBaseGlyph(OutlineGlyphStore source, uint glyphIndex, bool useGlyphTextureArray)
         {
-            int loadGeneration = LoadGeneration;
+            int generation = LoadGeneration;
 
-            if (!isShapedGlyphCacheCurrent(loadGeneration))
+            if (!isShapedGlyphCacheCurrent(generation))
                 return null;
 
             var key = (source, glyphIndex);
@@ -1311,7 +1311,7 @@ namespace osu.Framework.IO.Stores
 
             lock (shapedGlyphCacheLock)
             {
-                if (!isShapedGlyphCacheCurrent(loadGeneration))
+                if (!isShapedGlyphCacheCurrent(generation))
                     return null;
 
                 if (cache.TryGetValue(key, out ITexturedCharacterGlyph cached))
@@ -1322,13 +1322,13 @@ namespace osu.Framework.IO.Stores
                     cache.TryRemove(new KeyValuePair<(OutlineGlyphStore, uint), ITexturedCharacterGlyph>(key, cached));
                 }
 
-                if (!isShapedGlyphCacheCurrent(loadGeneration))
+                if (!isShapedGlyphCacheCurrent(generation))
                     return null;
 
                 if (alternateCache.TryGetValue(key, out ITexturedCharacterGlyph alternate)
                     && alternate.Texture is not GlyphAtlasRegion
                     && !isLegacyShapedGlyphInExplicitR8Mode(alternate, useGlyphTextureArray))
-                    return isShapedGlyphCacheCurrent(loadGeneration) ? alternate : null;
+                    return isShapedGlyphCacheCurrent(generation) ? alternate : null;
 
                 return null;
             }
@@ -1344,8 +1344,8 @@ namespace osu.Framework.IO.Stores
             if (glyph.Source == null)
                 return false;
 
-            int loadGeneration = LoadGeneration;
-            if (!isShapedGlyphCacheCurrent(loadGeneration))
+            int generation = LoadGeneration;
+            if (!isShapedGlyphCacheCurrent(generation))
                 return false;
 
             var key = (glyph.Source, glyph.GlyphIndex);
@@ -1398,8 +1398,8 @@ namespace osu.Framework.IO.Stores
 
         internal bool HasShapedGlyphPreparationFailed(OutlineGlyphStore source, uint glyphIndex, bool useGlyphTextureArray)
         {
-            int loadGeneration = LoadGeneration;
-            return isShapedGlyphCacheCurrent(loadGeneration)
+            int generation = LoadGeneration;
+            return isShapedGlyphCacheCurrent(generation)
                    && shapedGlyphFailures.ContainsKey((source, glyphIndex, useGlyphTextureArray));
         }
 
@@ -1445,8 +1445,8 @@ namespace osu.Framework.IO.Stores
 
         private ITexturedCharacterGlyph getShapedBaseGlyph(OutlineGlyphStore source, uint glyphIndex, int codepoint, bool useGlyphTextureArray)
         {
-            int loadGeneration = LoadGeneration;
-            if (!isShapedGlyphCacheCurrent(loadGeneration))
+            int generation = LoadGeneration;
+            if (!isShapedGlyphCacheCurrent(generation))
                 return null;
 
             var key = (source, glyphIndex);

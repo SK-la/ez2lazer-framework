@@ -82,7 +82,7 @@ namespace osu.Framework.Text
                 uint rawSubOffset = BinaryPrimitives.ReadUInt32BigEndian(cblc.Slice(arrayCursor + 4));
                 arrayCursor += 8;
 
-                long subtableOffset = subtableArrayOffset + (long)rawSubOffset;
+                long subtableOffset = subtableArrayOffset + rawSubOffset;
                 if (subtableOffset > int.MaxValue)
                     return null;
 

@@ -103,20 +103,20 @@ namespace osu.Framework.Tests.Ez
 
         private static byte[] createCblc(int firstGlyphDataLength, int secondGlyphDataLength, byte firstPpemX, byte firstPpemY, byte secondPpemX, byte secondPpemY)
         {
-            const int firstArrayOffset = 104;
-            const int firstSubtableOffset = 112;
-            const int secondArrayOffset = 128;
-            const int secondSubtableOffset = 136;
+            const int first_array_offset = 104;
+            const int first_subtable_offset = 112;
+            const int second_array_offset = 128;
+            const int second_subtable_offset = 136;
             byte[] cblc = new byte[156];
             BinaryPrimitives.WriteUInt16BigEndian(cblc, 3);
             BinaryPrimitives.WriteUInt32BigEndian(cblc.AsSpan(4), 2);
 
-            writeBitmapSizeRecord(cblc, 0, firstArrayOffset, firstPpemX, firstPpemY);
-            writeBitmapSizeRecord(cblc, 1, secondArrayOffset, secondPpemX, secondPpemY);
-            writeSubtableArray(cblc, firstArrayOffset, firstSubtableOffset - firstArrayOffset);
-            writeSubtableArray(cblc, secondArrayOffset, secondSubtableOffset - secondArrayOffset);
-            writeIndexSubtable(cblc, firstSubtableOffset, 0, firstGlyphDataLength);
-            writeIndexSubtable(cblc, secondSubtableOffset, firstGlyphDataLength, secondGlyphDataLength);
+            writeBitmapSizeRecord(cblc, 0, first_array_offset, firstPpemX, firstPpemY);
+            writeBitmapSizeRecord(cblc, 1, second_array_offset, secondPpemX, secondPpemY);
+            writeSubtableArray(cblc, first_array_offset, first_subtable_offset - first_array_offset);
+            writeSubtableArray(cblc, second_array_offset, second_subtable_offset - second_array_offset);
+            writeIndexSubtable(cblc, first_subtable_offset, 0, firstGlyphDataLength);
+            writeIndexSubtable(cblc, second_subtable_offset, firstGlyphDataLength, secondGlyphDataLength);
             return cblc;
         }
 

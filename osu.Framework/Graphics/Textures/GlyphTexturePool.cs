@@ -674,22 +674,22 @@ namespace osu.Framework.Graphics.Textures
         public static int PageStagingFallbackCount;
 
         internal readonly record struct Snapshot(
-            long UploadTicks,
-            long MipmapTicks,
-            long GpuWaitTicks,
-            long RasterTicks,
-            int DeferredGlyphLoads,
-            int StagingReuseBlocked,
-            int StagingSlotRecycled,
+            long UploadTicks1,
+            long MipmapTicks1,
+            long GpuWaitTicks1,
+            long RasterTicks1,
+            int DeferredGlyphLoads1,
+            int StagingReuseBlocked1,
+            int StagingSlotRecycled1,
             int PageStagingFallbacks)
         {
             public static Snapshot Capture() => new Snapshot(GlyphUploadDiagnostics.UploadTicks, GlyphUploadDiagnostics.MipmapTicks, GlyphUploadDiagnostics.GpuWaitTicks,
                 GlyphUploadDiagnostics.RasterTicks, GlyphUploadDiagnostics.DeferredGlyphLoads, GlyphUploadDiagnostics.StagingReuseBlocked, GlyphUploadDiagnostics.StagingSlotRecycled,
                 GlyphUploadDiagnostics.PageStagingFallbackCount);
 
-            public Snapshot Minus(Snapshot earlier) => new Snapshot(UploadTicks - earlier.UploadTicks, MipmapTicks - earlier.MipmapTicks, GpuWaitTicks - earlier.GpuWaitTicks,
-                RasterTicks - earlier.RasterTicks, DeferredGlyphLoads - earlier.DeferredGlyphLoads, StagingReuseBlocked - earlier.StagingReuseBlocked,
-                StagingSlotRecycled - earlier.StagingSlotRecycled, PageStagingFallbacks - earlier.PageStagingFallbacks);
+            public Snapshot Minus(Snapshot earlier) => new Snapshot(UploadTicks - earlier.UploadTicks1, MipmapTicks - earlier.MipmapTicks1, GpuWaitTicks - earlier.GpuWaitTicks1,
+                RasterTicks - earlier.RasterTicks1, DeferredGlyphLoads - earlier.DeferredGlyphLoads1, StagingReuseBlocked - earlier.StagingReuseBlocked1,
+                StagingSlotRecycled - earlier.StagingSlotRecycled1, PageStagingFallbacks - earlier.PageStagingFallbacks);
         }
     }
 

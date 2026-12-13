@@ -888,7 +888,7 @@ namespace osu.Framework.Graphics.Sprites
 
         private bool areShapedGlyphsPrepared(ShapedText shapedText, bool useGlyphTextureArray)
         {
-            IShapedTextGlyphLookupStore shapedStore = (IShapedTextGlyphLookupStore)store;
+            IShapedTextGlyphLookupStore shapedStore = store;
 
             foreach (ShapedTextGlyph glyph in shapedText.Glyphs)
             {
@@ -953,7 +953,7 @@ namespace osu.Framework.Graphics.Sprites
 
             if (preparedShapedText != null)
             {
-                IShapedTextGlyphLookupStore shapedStore = (IShapedTextGlyphLookupStore)store;
+                IShapedTextGlyphLookupStore shapedStore = store;
 
                 foreach (ShapedTextGlyph glyph in preparedShapedText.Glyphs)
                 {
@@ -997,7 +997,7 @@ namespace osu.Framework.Graphics.Sprites
             if (shapedText == null)
                 return;
 
-            IShapedTextGlyphLookupStore shapedStore = (IShapedTextGlyphLookupStore)store;
+            IShapedTextGlyphLookupStore shapedStore = store;
 
             foreach (ShapedTextGlyph glyph in shapedText.Glyphs)
             {
@@ -1073,7 +1073,7 @@ namespace osu.Framework.Graphics.Sprites
 
             if (((IShapedTextGlyphLookupStore)store).TryShapeText(font.FontName, ellipsis, out ShapedText shapedEllipsis))
             {
-                IShapedTextGlyphLookupStore shapedStore = (IShapedTextGlyphLookupStore)store;
+                IShapedTextGlyphLookupStore shapedStore = store;
 
                 foreach (ShapedTextGlyph glyph in shapedEllipsis.Glyphs)
                 {
@@ -1155,7 +1155,7 @@ namespace osu.Framework.Graphics.Sprites
                 return true;
             }
 
-            string familyName = font.FontNameNoFamily ?? string.Empty;
+            string familyName = font.FontNameNoFamily;
 
             if (familyName != primaryName)
             {
@@ -1454,7 +1454,6 @@ namespace osu.Framework.Graphics.Sprites
         {
             private readonly FontStore fontStore;
             private readonly SpriteText spriteText;
-            private readonly bool useGlyphTextureArray;
             private int layoutGeneration;
 
             public bool LayoutWasDeferred { get; private set; }
@@ -1463,7 +1462,7 @@ namespace osu.Framework.Graphics.Sprites
             {
                 this.spriteText = spriteText;
                 this.fontStore = fontStore;
-                this.useGlyphTextureArray = useGlyphTextureArray;
+                UseGlyphTextureArray = useGlyphTextureArray;
             }
 
             public void BeginLayout(int generation)
@@ -1474,7 +1473,7 @@ namespace osu.Framework.Graphics.Sprites
 
             public void DeferLayout() => LayoutWasDeferred = true;
 
-            public bool UseGlyphTextureArray => useGlyphTextureArray;
+            public bool UseGlyphTextureArray { get; }
 
             public bool TryShapeText(string? fontName, string text, out ShapedText shapedText)
                 => fontStore.TryShapeText(fontName, text, out shapedText);
@@ -1493,12 +1492,12 @@ namespace osu.Framework.Graphics.Sprites
                 if (glyph.Source == null)
                     return getCachedGlyph(spriteText.font.FontName, glyph.Codepoint);
 
-                ITexturedCharacterGlyph? cachedGlyph = fontStore.GetCachedShapedGlyph(glyph, this.useGlyphTextureArray);
+                ITexturedCharacterGlyph? cachedGlyph = fontStore.GetCachedShapedGlyph(glyph, UseGlyphTextureArray);
 
                 if (cachedGlyph != null)
                     return cachedGlyph;
 
-                if (!glyph.Owner.HasShapedGlyphPreparationFailed(glyph.Source, glyph.GlyphIndex, this.useGlyphTextureArray))
+                if (!glyph.Owner.HasShapedGlyphPreparationFailed(glyph.Source, glyph.GlyphIndex, UseGlyphTextureArray))
                     LayoutWasDeferred = true;
 
                 return null;
@@ -1506,8 +1505,8 @@ namespace osu.Framework.Graphics.Sprites
 
             public bool TryGetCachedShapedGlyph(ShapedTextGlyph glyph, bool useGlyphTextureArray)
                 => glyph.Source == null
-                    ? spriteText.isCodepointGlyphPrepared(glyph.Codepoint, this.useGlyphTextureArray)
-                    : ((IShapedTextGlyphLookupStore)fontStore).TryGetCachedShapedGlyph(glyph, this.useGlyphTextureArray);
+                    ? spriteText.isCodepointGlyphPrepared(glyph.Codepoint, UseGlyphTextureArray)
+                    : ((IShapedTextGlyphLookupStore)fontStore).TryGetCachedShapedGlyph(glyph, UseGlyphTextureArray);
 
             public ITexturedCharacterGlyph? Get(string? fontName, char character)
                 => getCachedGlyph(fontName, character);
@@ -1534,9 +1533,9 @@ namespace osu.Framework.Graphics.Sprites
                     return null;
                 }
 
-                if (!fontStore.TryGetCachedSpriteTextGlyph(fontName, codepoint, useGlyphTextureArray, out ITexturedCharacterGlyph? glyph, out FontStore? sourceOwner))
+                if (!fontStore.TryGetCachedSpriteTextGlyph(fontName, codepoint, UseGlyphTextureArray, out ITexturedCharacterGlyph? glyph, out FontStore? sourceOwner))
                 {
-                    if (!GlyphPreparation.HasCodepointFailure(fontStore, fontName, codepoint, useGlyphTextureArray))
+                    if (!GlyphPreparation.HasCodepointFailure(fontStore, fontName, codepoint, UseGlyphTextureArray))
                         LayoutWasDeferred = true;
 
                     return null;
