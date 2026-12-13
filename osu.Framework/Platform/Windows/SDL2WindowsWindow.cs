@@ -167,7 +167,13 @@ namespace osu.Framework.Platform.Windows
                            ?? (currentTextInputProperties is not TextInputProperties properties
                                || properties.Type.SupportsIme() && properties.AllowIme);
 
-            ScheduleCommand(() => Imm.SetImeAllowed(WindowHandle, allowed));
+            ScheduleCommand(() =>
+            {
+                if (!allowed)
+                    Imm.CancelComposition(WindowHandle);
+
+                Imm.SetImeAllowed(WindowHandle, allowed);
+            });
         }
 
         public override void ResetIme() => ScheduleCommand(() => Imm.CancelComposition(WindowHandle));
