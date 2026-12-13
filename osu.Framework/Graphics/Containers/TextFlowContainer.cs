@@ -591,7 +591,8 @@ namespace osu.Framework.Graphics.Containers
                             // in a second pass.
                             rowWidths[^1] = rowWidth;
                             // DIFFERENCE: `IHasLineBaseHeight` tracking.
-                            lineBaseHeights[^1] = Math.Max(lineBaseHeights[^1], (c as IHasLineBaseHeight)?.LineBaseHeight ?? 0);
+                            if (getLineBaseHeight(c) is float lineBaseHeight)
+                                lineBaseHeights[^1] = Math.Max(lineBaseHeights[^1], lineBaseHeight);
                         }
 
                         rowIndices[i] = rowWidths.Count - 1;

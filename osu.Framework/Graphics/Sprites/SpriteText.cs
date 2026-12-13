@@ -642,7 +642,7 @@ namespace osu.Framework.Graphics.Sprites
                     textBuilder.Reset();
                     textBuilder.AddText(displayedText, preparedShapedText);
 
-                    if (useGlyphTextureArray && glyphArrayLookupStore.LayoutWasDeferred)
+                    if (useGlyphTextureArray && glyphArrayLookupStore?.LayoutWasDeferred == true)
                     {
                         committed = false;
                     }
