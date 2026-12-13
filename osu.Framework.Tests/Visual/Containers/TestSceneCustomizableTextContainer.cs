@@ -21,6 +21,12 @@ namespace osu.Framework.Tests.Visual.Containers
         private FrameworkConfigManager configManager { get; set; }
 
         [Test]
+        public void TestEscapingNullText()
+        {
+            Assert.That(CustomizableTextContainer.Escape(null), Is.Empty);
+        }
+
+        [Test]
         public void TestLanguageSwitch()
         {
             CustomizableTextContainer container = null;
