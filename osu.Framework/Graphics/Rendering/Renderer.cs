@@ -1205,14 +1205,14 @@ namespace osu.Framework.Graphics.Rendering
                         array.Upload();
                 }
 
-                GlyphUploadDiagnostics.UploadTicks += Stopwatch.GetTimestamp() - uploadStart;
+                GlyphUploadDiagnostics.TotalUploadTicks += Stopwatch.GetTimestamp() - uploadStart;
 
                 long mipStart = Stopwatch.GetTimestamp();
 
                 foreach (var array in glyphTextureArraysForMipFlush)
                     array.FlushPendingMipmaps();
 
-                GlyphUploadDiagnostics.MipmapTicks += Stopwatch.GetTimestamp() - mipStart;
+                GlyphUploadDiagnostics.TotalMipmapTicks += Stopwatch.GetTimestamp() - mipStart;
 
                 glyphTextureArraysToUpload.Clear();
             }

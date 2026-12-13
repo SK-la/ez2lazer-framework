@@ -170,7 +170,7 @@ namespace osu.Framework.IO.Stores
 
             long elapsed = Stopwatch.GetTimestamp() - spriteTextGlyphWorkStart;
             glyphLoadChargedTicks += elapsed;
-            GlyphUploadDiagnostics.RasterTicks += elapsed;
+            GlyphUploadDiagnostics.TotalRasterTicks += elapsed;
             spriteTextGlyphWorkStart = 0;
         }
 

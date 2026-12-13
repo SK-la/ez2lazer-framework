@@ -67,7 +67,7 @@ namespace osu.Framework.Graphics.Veldrid
                     texture = existing.Texture;
                     sourceX = x;
                     sourceY = y;
-                    GlyphUploadDiagnostics.StagingSlotRecycled++;
+                    GlyphUploadDiagnostics.TotalStagingSlotRecycled++;
                     return true;
                 }
             }
@@ -92,7 +92,7 @@ namespace osu.Framework.Graphics.Veldrid
             {
                 SlotTexture existing = slot[reusableSlotIndex];
                 slot[reusableSlotIndex] = existing with { ExecutionIndex = pipeline.CurrentExecution };
-                GlyphUploadDiagnostics.StagingSlotRecycled++;
+                GlyphUploadDiagnostics.TotalStagingSlotRecycled++;
                 texture = existing.Texture;
                 sourceX = 0;
                 sourceY = 0;
@@ -116,7 +116,7 @@ namespace osu.Framework.Graphics.Veldrid
                 return true;
             }
 
-            GlyphUploadDiagnostics.PageStagingFallbackCount++;
+            GlyphUploadDiagnostics.TotalPageStagingFallbacks++;
             texture = create((int)destination.Width, (int)destination.Height, format);
             slot.Add(new SlotTexture(texture, pipeline.CurrentExecution, destination, IsPageTexture: true));
             sourceX = x;

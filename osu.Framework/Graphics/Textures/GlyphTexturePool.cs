@@ -664,32 +664,33 @@ namespace osu.Framework.Graphics.Textures
 
     internal static class GlyphUploadDiagnostics
     {
-        public static long UploadTicks;
-        public static long MipmapTicks;
-        public static long GpuWaitTicks;
-        public static long RasterTicks;
-        public static int DeferredGlyphLoads;
-        public static int StagingReuseBlocked;
-        public static int StagingSlotRecycled;
-        public static int PageStagingFallbackCount;
+        public static long TotalUploadTicks;
+        public static long TotalMipmapTicks;
+        public static long TotalGpuWaitTicks;
+        public static long TotalRasterTicks;
+        public static int TotalDeferredGlyphLoads;
+        public static int TotalStagingReuseBlocked;
+        public static int TotalStagingSlotRecycled;
+        public static int TotalPageStagingFallbacks;
 
         internal readonly record struct Snapshot(
-            long UploadTicks1,
-            long MipmapTicks1,
-            long GpuWaitTicks1,
-            long RasterTicks1,
-            int DeferredGlyphLoads1,
-            int StagingReuseBlocked1,
-            int StagingSlotRecycled1,
+            long UploadTicks,
+            long MipmapTicks,
+            long GpuWaitTicks,
+            long RasterTicks,
+            int DeferredGlyphLoads,
+            int StagingReuseBlocked,
+            int StagingSlotRecycled,
             int PageStagingFallbacks)
         {
-            public static Snapshot Capture() => new Snapshot(GlyphUploadDiagnostics.UploadTicks, GlyphUploadDiagnostics.MipmapTicks, GlyphUploadDiagnostics.GpuWaitTicks,
-                GlyphUploadDiagnostics.RasterTicks, GlyphUploadDiagnostics.DeferredGlyphLoads, GlyphUploadDiagnostics.StagingReuseBlocked, GlyphUploadDiagnostics.StagingSlotRecycled,
-                GlyphUploadDiagnostics.PageStagingFallbackCount);
+            public static Snapshot Capture() => new Snapshot(GlyphUploadDiagnostics.TotalUploadTicks, GlyphUploadDiagnostics.TotalMipmapTicks, GlyphUploadDiagnostics.TotalGpuWaitTicks,
+                GlyphUploadDiagnostics.TotalRasterTicks, GlyphUploadDiagnostics.TotalDeferredGlyphLoads, GlyphUploadDiagnostics.TotalStagingReuseBlocked,
+                GlyphUploadDiagnostics.TotalStagingSlotRecycled,
+                GlyphUploadDiagnostics.TotalPageStagingFallbacks);
 
-            public Snapshot Minus(Snapshot earlier) => new Snapshot(UploadTicks - earlier.UploadTicks1, MipmapTicks - earlier.MipmapTicks1, GpuWaitTicks - earlier.GpuWaitTicks1,
-                RasterTicks - earlier.RasterTicks1, DeferredGlyphLoads - earlier.DeferredGlyphLoads1, StagingReuseBlocked - earlier.StagingReuseBlocked1,
-                StagingSlotRecycled - earlier.StagingSlotRecycled1, PageStagingFallbacks - earlier.PageStagingFallbacks);
+            public Snapshot Minus(Snapshot earlier) => new Snapshot(UploadTicks - earlier.UploadTicks, MipmapTicks - earlier.MipmapTicks, GpuWaitTicks - earlier.GpuWaitTicks,
+                RasterTicks - earlier.RasterTicks, DeferredGlyphLoads - earlier.DeferredGlyphLoads, StagingReuseBlocked - earlier.StagingReuseBlocked,
+                StagingSlotRecycled - earlier.StagingSlotRecycled, PageStagingFallbacks - earlier.PageStagingFallbacks);
         }
     }
 
