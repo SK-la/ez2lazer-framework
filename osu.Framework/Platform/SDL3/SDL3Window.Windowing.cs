@@ -621,6 +621,7 @@ namespace osu.Framework.Platform.SDL3
                 updatingWindowStateAndSize = false;
 
                 fetchWindowSize();
+                updateCursorConfinement();
 
                 if (tryFetchMaximisedState(windowState, out bool maximized))
                     windowMaximised = maximized;
