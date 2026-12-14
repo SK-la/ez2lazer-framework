@@ -200,7 +200,7 @@ namespace osu.Framework.Threading
             if (read > 0)
             {
                 applyExclusivePullGain(buffer, read, thread!.exclusivePullGain);
-                EzLatencyManager.GLOBAL.ObserveOutputPath(buffer, read, thread.wasapiPullSampleFormat);
+                EzLatencyManager.GLOBAL.ObserveOutputPath(buffer, read, thread.wasapiPullSampleFormat, thread.wasapiPullSampleRate, thread.wasapiPullChannels);
             }
 
             return read;
@@ -291,6 +291,8 @@ namespace osu.Framework.Threading
         private WasapiExclusiveEndpointGain? exclusiveEndpointGain;
         private volatile float exclusivePullGain = 1f;
         private AcousticLevelMath.SampleFormat wasapiPullSampleFormat = AcousticLevelMath.SampleFormat.IeeeFloat32;
+        private int wasapiPullSampleRate;
+        private int wasapiPullChannels;
         private NAudioWasapiOutput? naudioDefaultOutput;
         private int? naudioBoundBassDeviceId;
         private string? naudioBoundEndpointId;
@@ -1140,6 +1142,8 @@ namespace osu.Framework.Threading
                 BassWasapi.GetInfo(out var wasapiInfo);
                 // WASAPIPROC 缓冲始终是 32-bit float。wasapiInfo.Format 是设备格式，BASSWASAPI 自己再转换。
                 wasapiPullSampleFormat = AcousticLevelMath.SampleFormat.IeeeFloat32;
+                wasapiPullSampleRate = wasapiInfo.Frequency;
+                wasapiPullChannels = wasapiInfo.Channels;
 
                 int bytesPerSample = wasapiInfo.Format switch
                 {

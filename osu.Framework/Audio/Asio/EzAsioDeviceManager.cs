@@ -1064,6 +1064,7 @@ namespace osu.Framework.Audio.Asio
 
                 if (BassAsio.ChannelEnableBass(false, channel, mixerHandle, true))
                 {
+                    installOutputLevelTap(mixerHandle);
                     Logger.Log($"ASIO output routing configured via BASS channel on channels {channel}/{channel + 1}", LoggingTarget.Runtime, LogLevel.Debug);
                     return true;
                 }
@@ -1130,8 +1131,64 @@ namespace osu.Framework.Audio.Asio
             return false;
         }
 
+        private static int outputLevelDsp;
+        private static int outputLevelMixer;
+        private static int outputLevelSampleRate;
+        private static int outputLevelChannels;
+
+        private static readonly DSPProcedure output_level_procedure = observeAsioMixLevel;
+
+        private static void installOutputLevelTap(int mixerHandle)
+        {
+            removeOutputLevelTap();
+
+            if (mixerHandle == 0)
+                return;
+
+            if (Bass.ChannelGetInfo(mixerHandle, out var info))
+            {
+                outputLevelSampleRate = info.Frequency;
+                outputLevelChannels = info.Channels;
+            }
+
+            outputLevelMixer = mixerHandle;
+            outputLevelDsp = Bass.ChannelSetDSP(mixerHandle, output_level_procedure);
+        }
+
+        private static void observeAsioMixLevel(int handle, int channel, IntPtr buffer, int length, IntPtr user)
+        {
+            if (length <= 0 || buffer == IntPtr.Zero)
+                return;
+
+            EzLatencyManager.GLOBAL.ObserveOutputPath(buffer, length, AcousticLevelMath.SampleFormat.IeeeFloat32, outputLevelSampleRate, outputLevelChannels);
+        }
+
+        private static void removeOutputLevelTap()
+        {
+            if (outputLevelDsp == 0 || outputLevelMixer == 0)
+            {
+                outputLevelDsp = 0;
+                outputLevelMixer = 0;
+                return;
+            }
+
+            try
+            {
+                Bass.ChannelRemoveDSP(outputLevelMixer, outputLevelDsp);
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"Exception while removing ASIO output level tap: {ex}", LoggingTarget.Runtime, LogLevel.Debug);
+            }
+
+            outputLevelDsp = 0;
+            outputLevelMixer = 0;
+        }
+
         private static void resetOutputRouting()
         {
+            removeOutputLevelTap();
+
             if (!BassAsio.GetInfo(out AsioInfo info))
                 return;
 
@@ -1305,7 +1362,7 @@ namespace osu.Framework.Audio.Asio
                     return length;
                 }
 
-                EzLatencyManager.GLOBAL.ObserveOutputPathFloat(buffer, bytesRead);
+                EzLatencyManager.GLOBAL.ObserveOutputPathFloat(buffer, bytesRead, TargetSampleRate, 2);
 
                 if (bytesRead < length)
                     clearRemainingBuffer(buffer, bytesRead, length);

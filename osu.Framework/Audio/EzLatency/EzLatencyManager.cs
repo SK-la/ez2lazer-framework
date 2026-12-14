@@ -36,6 +36,7 @@ namespace osu.Framework.Audio.EzLatency
         private readonly Lock probeSync = new Lock();
 
         private OutputPathAcousticProbe? outputPathProbe;
+        private volatile float outputLevel;
 
         private string? currentOutputDriverId;
         private AudioOutputMode? currentOutputMode;
@@ -83,6 +84,22 @@ namespace osu.Framework.Audio.EzLatency
         }
 
         /// <summary>
+        /// Latest RMS of the PCM handed to the output driver (0–1). Stays at 0 until <see cref="PublishOutputLevel"/> or a measurement is running.
+        /// </summary>
+        public float OutputLevel => outputLevel;
+
+        /// <summary>
+        /// When set, output callbacks keep <see cref="OutputLevel"/> current even when no measurement is armed.
+        /// </summary>
+        public bool PublishOutputLevel { get; set; }
+
+        /// <summary>
+        /// Raised on the output callback when an armed measurement first reaches the level threshold.
+        /// The value is milliseconds from the trigger to that sample.
+        /// </summary>
+        public event Action<double>? OutputLevelDetected;
+
+        /// <summary>
         /// RMS threshold for output-path level detection (0–1 linear).
         /// </summary>
         public void SetAcousticThreshold(float threshold)
@@ -122,36 +139,48 @@ namespace osu.Framework.Audio.EzLatency
 
         /// <summary>
         /// Observe IEEE-float PCM as it is pulled into the output driver (ASIO / NAudio float path).
-        /// Hot path: no alloc; only scans while a measurement is armed.
         /// </summary>
-        public void ObserveOutputPathFloat(IntPtr buffer, int bytes)
+        public void ObserveOutputPathFloat(IntPtr buffer, int bytes, int sampleRate = 0, int channels = 0)
         {
-            if (!analyzer.Enabled || !analyzer.AwaitAcoustic)
+            if (!shouldObserveOutput())
                 return;
 
-            Volatile.Read(ref outputPathProbe)?.ObserveFloat(buffer, bytes);
+            outputLevel = AcousticLevelMath.ComputeRms(buffer, bytes, AcousticLevelMath.SampleFormat.IeeeFloat32);
+            noteOutputOnset(Volatile.Read(ref outputPathProbe)?.ObserveFloat(buffer, bytes, sampleRate, channels));
         }
 
         /// <summary>
         /// Observe native PCM as it is pulled into BassWasapi (format matches the device buffer).
         /// </summary>
-        public void ObserveOutputPath(IntPtr buffer, int bytes, AcousticLevelMath.SampleFormat format)
+        public void ObserveOutputPath(IntPtr buffer, int bytes, AcousticLevelMath.SampleFormat format, int sampleRate = 0, int channels = 0)
         {
-            if (!analyzer.Enabled || !analyzer.AwaitAcoustic)
+            if (!shouldObserveOutput())
                 return;
 
-            Volatile.Read(ref outputPathProbe)?.Observe(buffer, bytes, format);
+            outputLevel = AcousticLevelMath.ComputeRms(buffer, bytes, format);
+            noteOutputOnset(Volatile.Read(ref outputPathProbe)?.Observe(buffer, bytes, format, sampleRate, channels));
         }
 
         /// <summary>
         /// Observe managed float PCM from <c>BassMixerWaveProvider.Read</c>.
         /// </summary>
-        public void ObserveOutputPath(byte[] buffer, int bytes, AcousticLevelMath.SampleFormat format)
+        public void ObserveOutputPath(byte[] buffer, int bytes, AcousticLevelMath.SampleFormat format, int sampleRate = 0, int channels = 0)
         {
-            if (!analyzer.Enabled || !analyzer.AwaitAcoustic)
+            if (!shouldObserveOutput())
                 return;
 
-            Volatile.Read(ref outputPathProbe)?.Observe(buffer, bytes, format);
+            outputLevel = AcousticLevelMath.ComputeRms(buffer, bytes, format);
+            noteOutputOnset(Volatile.Read(ref outputPathProbe)?.Observe(buffer, bytes, format, sampleRate, channels));
+        }
+
+        private bool shouldObserveOutput() => PublishOutputLevel || (analyzer.Enabled && analyzer.AwaitAcoustic);
+
+        private void noteOutputOnset(double? roundtripMs)
+        {
+            if (roundtripMs is not double ms)
+                return;
+
+            OutputLevelDetected?.Invoke(ms);
         }
 
         /// <summary>

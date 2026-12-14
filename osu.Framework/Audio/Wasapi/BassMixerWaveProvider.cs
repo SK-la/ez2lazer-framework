@@ -61,7 +61,7 @@ namespace osu.Framework.Audio.Wasapi
                 }
 
                 if (read > 0)
-                    EzLatencyManager.GLOBAL.ObserveOutputPath(rented, read, AcousticLevelMath.SampleFormat.IeeeFloat32);
+                    EzLatencyManager.GLOBAL.ObserveOutputPath(rented, read, AcousticLevelMath.SampleFormat.IeeeFloat32, WaveFormat.SampleRate, WaveFormat.Channels);
 
                 rented.AsSpan(0, Math.Min(read, buffer.Length)).CopyTo(buffer);
                 if (read < buffer.Length)

@@ -7,7 +7,7 @@ using osu.Framework.Logging;
 namespace osu.Framework.Audio.EzLatency
 {
     /// <summary>
-    /// Shared Arm / ignore-window / RMS threshold logic for acoustic-style detection.
+    /// Arms on a trigger and reports the first pull whose samples reach the level threshold.
     /// Safe to call from audio pull callbacks when only observing while armed.
     /// </summary>
     internal sealed class DigitalLevelDetector
@@ -46,37 +46,63 @@ namespace osu.Framework.Audio.EzLatency
         public void Disarm() => armed = false;
 
         /// <summary>
-        /// Soft-timeout poll + optional RMS detect on native PCM.
+        /// Soft-timeout poll plus level detection. Returns milliseconds since arm when this buffer contains the onset.
         /// </summary>
-        public void Observe(IntPtr buffer, int bytes, AcousticLevelMath.SampleFormat format)
+        public double? Observe(IntPtr buffer, int bytes, AcousticLevelMath.SampleFormat format, int sampleRate = 0, int channels = 0)
         {
             poll();
 
             if (!armed || bytes <= 0 || buffer == IntPtr.Zero || format == AcousticLevelMath.SampleFormat.Unsupported)
-                return;
+                return null;
 
             double now = getTimestamp();
-            float level = signalLevel(buffer, bytes, format);
-            tryRecord(now, level);
+
+            if (sampleRate > 0 && channels > 0)
+            {
+                int frame = AcousticLevelMath.FindFirstFrameAbove(buffer, bytes, format, channels, threshold);
+
+                if (frame < 0)
+                    return null;
+
+                return tryRecord(now + frame * 1000.0 / sampleRate);
+            }
+
+            if (signalLevel(buffer, bytes, format) < threshold)
+                return null;
+
+            return tryRecord(now);
         }
 
         /// <summary>IEEE float shortcut for ASIO / NAudio float pulls.</summary>
-        public void ObserveFloat(IntPtr buffer, int bytes) =>
-            Observe(buffer, bytes, AcousticLevelMath.SampleFormat.IeeeFloat32);
+        public double? ObserveFloat(IntPtr buffer, int bytes, int sampleRate = 0, int channels = 0) =>
+            Observe(buffer, bytes, AcousticLevelMath.SampleFormat.IeeeFloat32, sampleRate, channels);
 
         /// <summary>
-        /// Soft-timeout poll + optional RMS detect on a managed PCM byte buffer.
+        /// Soft-timeout poll plus level detection on a managed PCM byte buffer.
         /// </summary>
-        public void Observe(byte[] buffer, int bytes, AcousticLevelMath.SampleFormat format)
+        public double? Observe(byte[] buffer, int bytes, AcousticLevelMath.SampleFormat format, int sampleRate = 0, int channels = 0)
         {
             poll();
 
             if (!armed || bytes <= 0 || format == AcousticLevelMath.SampleFormat.Unsupported)
-                return;
+                return null;
 
             double now = getTimestamp();
-            float level = signalLevel(buffer, bytes, format);
-            tryRecord(now, level);
+
+            if (sampleRate > 0 && channels > 0)
+            {
+                int frame = AcousticLevelMath.FindFirstFrameAbove(buffer, format, channels, threshold);
+
+                if (frame < 0)
+                    return null;
+
+                return tryRecord(now + frame * 1000.0 / sampleRate);
+            }
+
+            if (signalLevel(buffer, bytes, format) < threshold)
+                return null;
+
+            return tryRecord(now);
         }
 
         private static float signalLevel(IntPtr buffer, int bytes, AcousticLevelMath.SampleFormat format) =>
@@ -97,22 +123,21 @@ namespace osu.Framework.Audio.EzLatency
             }
         }
 
-        private void tryRecord(double now, float rms)
+        private double? tryRecord(double onsetMs)
         {
-            if (rms < threshold)
-                return;
-
             armed = false;
-            double roundtripMs = Math.Max(0.01, now - armedInputTime);
+            double roundtripMs = Math.Max(0, onsetMs - armedInputTime);
 
             try
             {
-                recordHardware(Math.Max(now, roundtripMs), roundtripMs, 0, roundtripMs);
+                recordHardware(Math.Max(onsetMs, roundtripMs), roundtripMs, 0, roundtripMs);
             }
             catch (Exception ex)
             {
                 Logger.Log($"[EzLatency] digital level record failed: {ex.Message}", name: "ez_runtime", level: LogLevel.Debug);
             }
+
+            return roundtripMs;
         }
     }
 }

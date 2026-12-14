@@ -18,7 +18,6 @@ namespace osu.Framework.Audio.EzLatency
     [SupportedOSPlatform("windows")]
     public sealed class AcousticClosedLoopProbe : IDisposable
     {
-        private const double ignore_after_arm_ms = 8;
         private const float default_threshold = 0.02f;
 
         private readonly Lock sync = new Lock();
@@ -208,20 +207,28 @@ namespace osu.Framework.Audio.EzLatency
             if (!armed)
                 return;
 
-            double now = getTimestamp();
-            if (now - armedInputTime < ignore_after_arm_ms)
+            var format = toSampleFormat(cap.WaveFormat);
+            int channels = Math.Max(1, cap.WaveFormat.Channels);
+            int sampleRate = cap.WaveFormat.SampleRate;
+            int frame = AcousticLevelMath.FindFirstFrameAbove(buffer, format, channels, threshold);
+
+            if (frame < 0 || sampleRate <= 0)
                 return;
 
-            if (rms < threshold)
+            int bytesPerFrame = AcousticLevelMath.BytesPerSample(format) * channels;
+            int frameCount = bytesPerFrame > 0 ? buffer.Length / bytesPerFrame : 0;
+            double callbackMs = getTimestamp();
+            double packetStartMs = packetStart(qpcPosition, callbackMs, frameCount, sampleRate);
+
+            if (!AcousticLevelMath.TryOnsetRoundtrip(armedInputTime, packetStartMs, frame, sampleRate, out double roundtripMs))
                 return;
 
             armed = false;
-            double roundtripMs = Math.Max(0, now - armedInputTime);
 
             try
             {
                 // DriverTime = detect clock; OutputHardwareTime / LatencyDifference = round-trip ms.
-                recordHardware(now, roundtripMs, 0, roundtripMs);
+                recordHardware(callbackMs, roundtripMs, 0, roundtripMs);
             }
             catch (Exception ex)
             {
@@ -233,6 +240,23 @@ namespace osu.Framework.Audio.EzLatency
         {
             if (e.Exception != null)
                 Logger.Log($"[EzLatency] acoustic loopback stopped: {e.Exception.Message}", name: "ez_runtime", level: LogLevel.Debug);
+        }
+
+        private static double packetStart(long qpcPosition, double callbackMs, int frameCount, int sampleRate)
+        {
+            double durationMs = sampleRate > 0 && frameCount > 0 ? frameCount * 1000.0 / sampleRate : 0;
+            double fromCallback = callbackMs - durationMs;
+
+            if (qpcPosition <= 0)
+                return fromCallback;
+
+            // WASAPI reports this counter in 100-nanosecond units.
+            double qpcMs = qpcPosition / 10_000.0;
+
+            if (Math.Abs(qpcMs - fromCallback) > 2000)
+                return fromCallback;
+
+            return qpcMs;
         }
 
         private static AcousticLevelMath.SampleFormat toSampleFormat(WaveFormat format)

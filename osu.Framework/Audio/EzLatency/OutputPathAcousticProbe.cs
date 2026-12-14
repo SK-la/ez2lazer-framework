@@ -30,15 +30,16 @@ namespace osu.Framework.Audio.EzLatency
 
         public void Disarm() => detector.Disarm();
 
-        /// <summary>Observe native PCM from a driver pull callback.</summary>
-        public void Observe(IntPtr buffer, int bytes, AcousticLevelMath.SampleFormat format) =>
-            detector.Observe(buffer, bytes, format);
+        /// <summary>Observe native PCM from a driver pull callback. Returns milliseconds since arm when this buffer holds the onset.</summary>
+        public double? Observe(IntPtr buffer, int bytes, AcousticLevelMath.SampleFormat format, int sampleRate = 0, int channels = 0) =>
+            detector.Observe(buffer, bytes, format, sampleRate, channels);
 
         /// <summary>Observe IEEE-float interleaved PCM from a driver pull callback.</summary>
-        public void ObserveFloat(IntPtr buffer, int bytes) => detector.ObserveFloat(buffer, bytes);
+        public double? ObserveFloat(IntPtr buffer, int bytes, int sampleRate = 0, int channels = 0) =>
+            detector.ObserveFloat(buffer, bytes, sampleRate, channels);
 
         /// <summary>Observe managed PCM (e.g. NAudio <c>BassMixerWaveProvider</c>).</summary>
-        public void Observe(byte[] buffer, int bytes, AcousticLevelMath.SampleFormat format) =>
-            detector.Observe(buffer, bytes, format);
+        public double? Observe(byte[] buffer, int bytes, AcousticLevelMath.SampleFormat format, int sampleRate = 0, int channels = 0) =>
+            detector.Observe(buffer, bytes, format, sampleRate, channels);
     }
 }
