@@ -16,11 +16,15 @@ namespace osu.Framework.Platform.SDL3
 
         protected override unsafe void UpdateWindowStateAndSize(WindowState state, Display display, DisplayMode displayMode)
         {
-            bool switchingBetweenExclusiveFullscreenModes = state == WindowState.Fullscreen
-                                                            && SDL_GetWindowFlags(SDLWindowHandle).HasFlagFast(SDL_WindowFlags.SDL_WINDOW_FULLSCREEN)
-                                                            && SDL_GetWindowFullscreenMode(SDLWindowHandle) != null;
+            bool currentlyFullscreen = SDL_GetWindowFlags(SDLWindowHandle).HasFlagFast(SDL_WindowFlags.SDL_WINDOW_FULLSCREEN);
+            bool currentlyExclusive = currentlyFullscreen && SDL_GetWindowFullscreenMode(SDLWindowHandle) != null;
+            bool targetIsFullscreen = state is WindowState.Fullscreen or WindowState.FullscreenBorderless;
 
-            if (RuntimeInfo.OS != RuntimeInfo.Platform.macOS || switchingBetweenExclusiveFullscreenModes)
+            bool needsReset = RuntimeInfo.OS != RuntimeInfo.Platform.macOS
+                              || (state == WindowState.Fullscreen && currentlyExclusive)
+                              || (currentlyFullscreen && !targetIsFullscreen);
+
+            if (needsReset)
             {
                 // this reset is required even on changing from one fullscreen resolution to another.
                 // if it is not included, the GL context will not get the correct size.
