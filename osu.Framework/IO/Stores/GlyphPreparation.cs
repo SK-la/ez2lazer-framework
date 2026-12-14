@@ -56,7 +56,7 @@ namespace osu.Framework.IO.Stores
 
         private static readonly BlockingCollection<WorkKey> queue = new BlockingCollection<WorkKey>(new ConcurrentQueue<WorkKey>());
         private static readonly ConcurrentDictionary<WorkKey, Inflight> inflight = new ConcurrentDictionary<WorkKey, Inflight>();
-        private static readonly ConditionalWeakTable<FontStore, CodepointFailureState> codepointFailures = new ConditionalWeakTable<FontStore, CodepointFailureState>();
+        private static readonly ConditionalWeakTable<FontStore, CodepointFailureState> codepoint_failures = new ConditionalWeakTable<FontStore, CodepointFailureState>();
         private static int started;
 
         public static void Enqueue(FontStore store, string fontName, int codepoint, bool useArray, Group group)
@@ -80,7 +80,7 @@ namespace osu.Framework.IO.Stores
 
         public static bool HasCodepointFailure(FontStore store, string fontName, int codepoint, bool useArray)
         {
-            CodepointFailureState state = codepointFailures.GetValue(store, static _ => new CodepointFailureState());
+            CodepointFailureState state = codepoint_failures.GetValue(store, static _ => new CodepointFailureState());
             fontName ??= string.Empty;
 
             lock (state.Lock)
@@ -115,7 +115,7 @@ namespace osu.Framework.IO.Stores
 
                     group.AddWork();
                     item.Groups.Add(group);
-                    GlyphUploadDiagnostics.DeferredGlyphLoads++;
+                    GlyphUploadDiagnostics.TotalDeferredGlyphLoads++;
 
                     if (!item.Running)
                     {
@@ -169,7 +169,7 @@ namespace osu.Framework.IO.Stores
                 }
                 finally
                 {
-                    GlyphUploadDiagnostics.RasterTicks += Stopwatch.GetTimestamp() - start;
+                    GlyphUploadDiagnostics.TotalRasterTicks += Stopwatch.GetTimestamp() - start;
                     complete(key);
                 }
             }
@@ -180,7 +180,7 @@ namespace osu.Framework.IO.Stores
             if (key.Store.LoadGeneration != key.LoadGeneration)
                 return;
 
-            CodepointFailureState state = codepointFailures.GetValue(key.Store, static _ => new CodepointFailureState());
+            CodepointFailureState state = codepoint_failures.GetValue(key.Store, static _ => new CodepointFailureState());
 
             lock (state.Lock)
             {

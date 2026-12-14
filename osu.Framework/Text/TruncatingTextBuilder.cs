@@ -119,7 +119,6 @@ namespace osu.Framework.Text
 
                     if (MeasureShapedTextWidth(candidate) <= ShapedTextMaxWidth)
                     {
-                        bestIndex = i;
                         bestCandidate = candidate;
                     }
                 }

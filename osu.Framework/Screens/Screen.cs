@@ -71,7 +71,7 @@ namespace osu.Framework.Screens
 
             bool updated = base.UpdateSubTree();
 
-            if (!IsAwaitingFirstPresentation)
+            if (!IsAwaitingFirstPresentation || LoadState < LoadState.Ready)
                 return updated;
 
             int pendingGlyphPresentationHolds = Volatile.Read(ref glyphPresentationHolds);

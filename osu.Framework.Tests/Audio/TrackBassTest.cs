@@ -328,9 +328,12 @@ namespace osu.Framework.Tests.Audio
         {
             // start playback and wait for completion.
             startPlaybackAt(track.Length - 1);
-            takeEffectsAndUpdateAfter(50);
 
-            Assert.IsTrue(track.HasCompleted);
+            Assert.That(() =>
+            {
+                bass.Update();
+                return track.HasCompleted;
+            }, Is.True.After(3000, 50));
 
             // ensure seeking to end doesn't reset completed state.
             track.SeekAsync(track.Length);

@@ -642,7 +642,7 @@ namespace osu.Framework.Graphics.Sprites
                     textBuilder.Reset();
                     textBuilder.AddText(displayedText, preparedShapedText);
 
-                    if (useGlyphTextureArray && glyphArrayLookupStore.LayoutWasDeferred)
+                    if (useGlyphTextureArray && glyphArrayLookupStore?.LayoutWasDeferred == true)
                     {
                         committed = false;
                     }
@@ -1578,6 +1578,13 @@ namespace osu.Framework.Graphics.Sprites
 
                 return committedLineBaseHeight ?? font.Size;
             }
+        }
+
+        internal bool TryGetLineBaseHeight(out float lineBaseHeight)
+        {
+            computeCharacters();
+            lineBaseHeight = committedLineBaseHeight ?? font.Size;
+            return !committedLineBaseHeightIsMultiline;
         }
 
         public IEnumerable<LocalisableString> FilterTerms => Text.Yield();
