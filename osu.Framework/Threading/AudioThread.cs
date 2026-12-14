@@ -1516,13 +1516,53 @@ namespace osu.Framework.Threading
                 return false;
             }
 
-            double sampleRate = BassAsio.Rate;
+            double sampleRate = EzAsioDeviceManager.MixerSampleRate;
 
             if (sampleRate <= 0 || sampleRate > 1000000 || double.IsNaN(sampleRate) || double.IsInfinity(sampleRate))
             {
                 Logger.Log($"Invalid ASIO sample rate ({sampleRate}Hz); cannot start output.", name: "audio", level: LogLevel.Error);
                 freeAsio();
                 return false;
+            }
+
+            if (!openAsioMixer(sampleRate, bufferSize))
+                return false;
+
+            double runningRate = EzAsioDeviceManager.GetCurrentSampleRate();
+
+            if (runningRate > 0 && Math.Abs(runningRate - sampleRate) >= 1)
+            {
+                Logger.Log($"ASIO kept {runningRate}Hz after playback was opened at {sampleRate}Hz.", name: "audio", level: LogLevel.Important);
+                EzAsioDeviceManager.AcceptRunningRate();
+
+                if (!openAsioMixer(runningRate, bufferSize))
+                    return false;
+
+                sampleRate = runningRate;
+            }
+
+            int activeBufferSize = EzAsioDeviceManager.ActiveBufferSize > 0 ? EzAsioDeviceManager.ActiveBufferSize : bufferSize ?? 0;
+            int activeBitDepth = EzAsioDeviceManager.TargetBitDepth;
+
+            Manager.OnAsioDeviceConfigurationChanged?.Invoke(sampleRate, activeBufferSize, activeBitDepth);
+            Manager.OnAsioDeviceInitialized?.Invoke(sampleRate);
+            return true;
+        }
+
+        private bool openAsioMixer(double sampleRate, int? bufferSize)
+        {
+            if (globalMixerHandle.Value != null)
+            {
+                try
+                {
+                    Bass.StreamFree(globalMixerHandle.Value.Value);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log($"Exception freeing ASIO mixer: {ex.Message}", name: "audio", level: LogLevel.Error);
+                }
+
+                globalMixerHandle.Value = null;
             }
 
             const int mixer_channels = 2;
@@ -1546,11 +1586,6 @@ namespace osu.Framework.Threading
                 return false;
             }
 
-            int activeBufferSize = EzAsioDeviceManager.ActiveBufferSize > 0 ? EzAsioDeviceManager.ActiveBufferSize : bufferSize ?? 0;
-            int activeBitDepth = EzAsioDeviceManager.TargetBitDepth;
-
-            Manager.OnAsioDeviceConfigurationChanged?.Invoke(sampleRate, activeBufferSize, activeBitDepth);
-            Manager.OnAsioDeviceInitialized?.Invoke(sampleRate);
             return true;
         }
 

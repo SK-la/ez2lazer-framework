@@ -206,7 +206,7 @@ namespace osu.Framework.Audio.Asio
                         return false;
                     }
 
-                    requestedSampleRate = sampleRateToTry ?? successfulRate;
+                    rememberRequestedRate(useExternalPCM, sampleRateToTry, successfulRate);
                     requestedBufferSize = normaliseRequestedBufferSize(bufferSize);
                     appliedBufferSize = null;
                     ActiveDeviceIndex = deviceIndex;
@@ -276,7 +276,7 @@ namespace osu.Framework.Audio.Asio
                         return false;
                     }
 
-                    requestedSampleRate = sampleRateToTry ?? successfulRate;
+                    rememberRequestedRate(useExternalPCM, sampleRateToTry, successfulRate);
                     requestedBufferSize = normaliseRequestedBufferSize(bufferSize);
                     appliedBufferSize = null;
                     ActiveDeviceIndex = deviceIndex;
@@ -674,22 +674,35 @@ namespace osu.Framework.Audio.Asio
                     if (!configureOutputRouting(mixerHandle))
                         return false;
 
+                    // The channel is now bound to a mixer of the requested format. Drivers that ignore an idle
+                    // rate change switch when that format is what the output is about to play.
+                    requestSampleRateWhileStopped();
+
                     int resolvedBufferSize = resolveBufferSize(bufferSize ?? requestedBufferSize);
                     int threadCount = processingThreads > 0 ? processingThreads : 1;
 
-                    if (!BassAsio.Start(resolvedBufferSize, threadCount))
-                    {
-                        Logger.Log(
-                            $"Failed to start ASIO device (buffer={resolvedBufferSize}, threads={threadCount}): {BassAsio.LastError} (Code: {(int)BassAsio.LastError})",
-                            LoggingTarget.Runtime,
-                            LogLevel.Error);
-                        resetOutputRouting();
+                    if (!startAsio(resolvedBufferSize, threadCount))
                         return false;
+
+                    if (!deviceRateMatchesRequest())
+                    {
+                        double desired = requestedSampleRate ?? 0;
+                        Logger.Log(
+                            $"ASIO stayed at {readUsableDeviceRate()}Hz after output at {desired}Hz started; requesting the rate again.",
+                            LoggingTarget.Runtime,
+                            LogLevel.Important);
+
+                        if (BassAsio.IsStarted)
+                            BassAsio.Stop();
+
+                        requestSampleRateWhileStopped();
+
+                        if (!startAsio(resolvedBufferSize, threadCount))
+                            return false;
                     }
 
                     appliedBufferSize = resolvedBufferSize;
-
-                    Logger.Log($"ASIO device started successfully with buffer size {resolvedBufferSize} samples");
+                    Logger.Log($"ASIO device started at {readUsableDeviceRate()}Hz with buffer size {resolvedBufferSize} samples");
                     return true;
                 }
                 catch (Exception ex)
@@ -923,12 +936,80 @@ namespace osu.Framework.Audio.Asio
 
         private static double tryApplySampleRate(double desiredRate)
         {
-            if (!BassAsio.CheckRate(desiredRate))
+            if (!rateIsSupported(desiredRate))
             {
                 Logger.Log($"Requested ASIO sample rate {desiredRate}Hz is not supported; using device rate if available.", LoggingTarget.Runtime, LogLevel.Important);
                 return readUsableDeviceRate();
             }
 
+            requestRate(desiredRate);
+            double actualRate = readUsableDeviceRate();
+
+            if (ratesMatch(actualRate, desiredRate))
+                return actualRate;
+
+            Logger.Log(
+                $"ASIO lists {desiredRate}Hz but still reports {actualRate}Hz until output in that format is playing.",
+                LoggingTarget.Runtime,
+                LogLevel.Important);
+            return desiredRate;
+        }
+
+        // A supported request wins over the rate the idle driver is still reporting.
+        internal static double MixerSampleRate
+        {
+            get
+            {
+                lock (sync_root)
+                {
+                    double requested = requestedSampleRate ?? 0;
+                    return ChooseMixerRate(requested, readUsableDeviceRate(), rateIsSupported(requested));
+                }
+            }
+        }
+
+        internal static void AcceptRunningRate()
+        {
+            lock (sync_root)
+            {
+                double actual = readUsableDeviceRate();
+
+                if (isUsablePcmRate(actual))
+                    requestedSampleRate = actual;
+            }
+        }
+
+        internal static double ChooseMixerRate(double requestedRate, double deviceRate, bool requestedRateSupported)
+        {
+            if (requestedRateSupported && isUsablePcmRate(requestedRate))
+                return requestedRate;
+
+            return isUsablePcmRate(deviceRate) ? deviceRate : requestedRate;
+        }
+
+        private static void rememberRequestedRate(bool useExternalPcm, double? askedRate, double appliedRate)
+        {
+            if (useExternalPcm || askedRate is not > 0 || !rateIsSupported(askedRate.Value))
+            {
+                requestedSampleRate = isUsablePcmRate(appliedRate) ? appliedRate : askedRate;
+                return;
+            }
+
+            requestedSampleRate = askedRate;
+        }
+
+        private static void requestSampleRateWhileStopped()
+        {
+            double desired = requestedSampleRate ?? 0;
+
+            if (!isUsablePcmRate(desired) || !rateIsSupported(desired) || deviceRateMatchesRequest())
+                return;
+
+            requestRate(desired);
+        }
+
+        private static void requestRate(double desiredRate)
+        {
             try
             {
                 BassAsio.Rate = desiredRate;
@@ -936,24 +1017,48 @@ namespace osu.Framework.Audio.Asio
             catch (Exception ex)
             {
                 Logger.Log($"Failed to set ASIO sample rate to {desiredRate}Hz: {ex.Message}", LoggingTarget.Runtime, LogLevel.Important);
-                return readUsableDeviceRate();
             }
+        }
 
-            if (BassAsio.LastError != Errors.OK)
+        private static bool startAsio(int bufferSize, int threadCount)
+        {
+            if (BassAsio.Start(bufferSize, threadCount))
+                return true;
+
+            Logger.Log(
+                $"Failed to start ASIO device (buffer={bufferSize}, threads={threadCount}): {BassAsio.LastError} (Code: {(int)BassAsio.LastError})",
+                LoggingTarget.Runtime,
+                LogLevel.Error);
+            resetOutputRouting();
+            return false;
+        }
+
+        private static bool deviceRateMatchesRequest()
+        {
+            double desired = requestedSampleRate ?? 0;
+
+            if (!isUsablePcmRate(desired))
+                return true;
+
+            return ratesMatch(readUsableDeviceRate(), desired);
+        }
+
+        private static bool ratesMatch(double actual, double desired) =>
+            actual > 0 && Math.Abs(actual - desired) < sample_rate_tolerance;
+
+        private static bool rateIsSupported(double rate)
+        {
+            if (!isUsablePcmRate(rate))
+                return false;
+
+            try
             {
-                Logger.Log($"Failed to set ASIO sample rate to {desiredRate}Hz: {BassAsio.LastError}", LoggingTarget.Runtime, LogLevel.Error);
-                return readUsableDeviceRate();
+                return BassAsio.CheckRate(rate);
             }
-
-            double actualRate = BassAsio.Rate;
-
-            if (Math.Abs(actualRate - desiredRate) >= sample_rate_tolerance)
+            catch
             {
-                Logger.Log($"ASIO device reported a different sample rate after set: requested={desiredRate}Hz, actual={actualRate}Hz", LoggingTarget.Runtime, LogLevel.Important);
-                return actualRate > 0 ? actualRate : 0;
+                return false;
             }
-
-            return actualRate;
         }
 
         private static bool isUsablePcmRate(double rate) =>
