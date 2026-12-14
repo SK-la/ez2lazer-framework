@@ -8,6 +8,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using NUnit.Framework;
 using osu.Framework.Bindables;
 using osu.Framework.Configuration;
 using osu.Framework.Development;
@@ -23,6 +24,8 @@ using osu.Framework.Graphics.Veldrid.Textures;
 using osu.Framework.IO.Stores;
 using osu.Framework.Statistics;
 using osu.Framework.Text;
+using osuTK;
+using osuTK.Graphics;
 
 namespace osu.Framework.Tests.Graphics
 {
@@ -293,6 +296,7 @@ namespace osu.Framework.Tests.Graphics
                     int glyphCount = 0;
                     var pages = new HashSet<Texture>();
 
+                    int highestLayer = -1;
                     foreach (OutlineGlyphStore store in stores)
                     {
                         foreach (char character in glyphs)
@@ -301,26 +305,21 @@ namespace osu.Framework.Tests.Graphics
                             Assert.That(glyph, Is.Not.Null);
                             Assert.That(glyph!.Texture, Is.TypeOf<GlyphAtlasRegion>());
 
+                            using GlyphCoverageUpload? coverage = store.GetCoverage(character);
+                            Assert.That(coverage, Is.Not.Null);
+
+                            using TextureUpload rgba = store.Get($@"{store.FontName}/{(int)character:x4}");
+                            Assert.That(coverage!.Width, Is.EqualTo(rgba.Width));
+                            Assert.That(coverage.Height, Is.EqualTo(rgba.Height));
+
+                            ReadOnlySpan<Rgba32> rgbaPixels = rgba.Data;
+                            for (int i = 0; i < rgbaPixels.Length; i++)
+                                Assert.That(coverage.Data[i], Is.EqualTo(rgbaPixels[i].A), $"Coverage differs for {store.FontName}/{character} at pixel {i}.");
+
                             pages.Add(((GlyphAtlasRegion)glyph.Texture).ArrayTexture);
+                            highestLayer = Math.Max(highestLayer, ((GlyphAtlasRegion)glyph.Texture).Layer);
                             glyphCount++;
                         }
-                        var glyph = fontStore.GetForSpriteText(store.FontName, character, useGlyphTextureArray: true) as TexturedCharacterGlyph;
-                        Assert.That(glyph, Is.Not.Null);
-                        Assert.That(glyph!.Texture, Is.TypeOf<GlyphAtlasRegion>());
-
-                        using GlyphCoverageUpload? coverage = store.GetCoverage(character);
-                        Assert.That(coverage, Is.Not.Null);
-
-                        using TextureUpload rgba = store.Get($@"{store.FontName}/{(int)character:x4}");
-                        Assert.That(coverage!.Width, Is.EqualTo(rgba.Width));
-                        Assert.That(coverage.Height, Is.EqualTo(rgba.Height));
-
-                        ReadOnlySpan<Rgba32> rgbaPixels = rgba.Data;
-                        for (int i = 0; i < rgbaPixels.Length; i++)
-                            Assert.That(coverage.Data[i], Is.EqualTo(rgbaPixels[i].A), $"Coverage differs for {store.FontName}/{character} at pixel {i}.");
-
-                        highestLayer = Math.Max(highestLayer, ((GlyphAtlasRegion)glyph.Texture).Layer);
-                        glyphCount++;
                     }
 
                     Assert.That(glyphCount, Is.EqualTo(alias_count * glyphs.Length));
@@ -370,25 +369,11 @@ namespace osu.Framework.Tests.Graphics
         public void TestColourBitmapGlyphStoreUsesLegacyTexture()
         {
             runWithInitialisedVeldridRenderer(renderer =>
-            bool wasDrawThread = ThreadSafety.IsDrawThread;
-            ThreadSafety.IsDrawThread = true;
-
-            var renderer = new VeldridRenderer();
-            NamespacedResourceStore<byte[]>? resources = null;
-            TintedGlyphStore? glyphStore = null;
-            FontStore? fontStore = null;
-            ShaderManager? shaders = null;
-            IFrameBuffer? target = null;
-
-            try
             {
+                using var resources = new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(GlyphTextureArrayRenderingTest).Assembly), "Resources");
+                using var glyphStore = new TintedGlyphStore(resources, "Fonts/Roboto/Roboto-Regular");
                 using var fontStore = new FontStore(renderer, useAtlas: false);
                 fontStore.EnableGlyphTextureArrayForVisualTest();
-
-                var resources = new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(GlyphTextureArrayRenderingTest).Assembly), "Resources");
-                using var glyphStore = new TintedGlyphStore(resources, "Fonts/Roboto/Roboto-Regular");
-                resources = new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(GlyphTextureArrayRenderingTest).Assembly), "Resources");
-                glyphStore = new TintedGlyphStore(resources, "Fonts/Roboto/Roboto-Regular");
                 glyphStore.LoadFontAsync().GetAwaiter().GetResult();
                 fontStore.AddTextureSource(glyphStore);
 
@@ -396,10 +381,9 @@ namespace osu.Framework.Tests.Graphics
 
                 Assert.That(glyph, Is.Not.Null);
                 Assert.That(glyph!.Texture, Is.TypeOf<Texture>());
-            });
 
                 renderer.BeginFrame(new Vector2(target_size));
-                target = renderer.CreateFrameBuffer();
+                using IFrameBuffer target = renderer.CreateFrameBuffer();
                 target.Size = new Vector2(target_size);
                 target.Bind();
                 renderer.PushViewport(new RectangleI(0, 0, target_size, target_size));
@@ -407,7 +391,7 @@ namespace osu.Framework.Tests.Graphics
                 renderer.Clear(new ClearInfo(Color4.Black));
                 renderer.SetBlend(BlendingParameters.None);
 
-                shaders = new ShaderManager(renderer, new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), "Resources/Shaders"));
+                using var shaders = new ShaderManager(renderer, new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), "Resources/Shaders"));
                 IShader shader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE);
                 shader.Bind();
                 renderer.DrawQuad(glyph.Texture, new Quad(0, 0, target_size, target_size), ColourInfo.SingleColour(Color4.White));
@@ -439,20 +423,7 @@ namespace osu.Framework.Tests.Graphics
                 }
 
                 Assert.That(renderedTint, Is.True, "A glyph routed through the Legacy texture path should preserve its non-grayscale RGB tint.");
-            }
-            finally
-            {
-                target?.Dispose();
-                shaders?.Dispose();
-                fontStore?.Dispose();
-                glyphStore?.Dispose();
-                resources?.Dispose();
-
-                if (renderer.IsInitialised)
-                    renderer.DisposeOffline();
-
-                ThreadSafety.IsDrawThread = wasDrawThread;
-            }
+            });
         }
 
         [Test]
