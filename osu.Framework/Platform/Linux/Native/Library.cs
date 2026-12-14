@@ -4,7 +4,6 @@
 #nullable disable
 
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 
@@ -24,16 +23,22 @@ namespace osu.Framework.Platform.Linux.Native
         /// </summary>
         /// <param name="library">Full name of the library</param>
         /// <param name="flags">See 'man dlopen' for more information.</param>
-        public static void Load(string library, LoadFlags flags)
-        {
-            string paths = (string)AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES");
-            Debug.Assert(paths != null);
+        public static void Load(string library, LoadFlags flags) => TryLoad(library, flags);
 
-            foreach (string path in paths.Split(':'))
+        internal static IntPtr TryLoad(string library, LoadFlags flags)
+        {
+            if (AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES") is not string paths)
+                return IntPtr.Zero;
+
+            foreach (string path in paths.Split(':', StringSplitOptions.RemoveEmptyEntries))
             {
-                if (dlopen(Path.Combine(path, library), flags) != IntPtr.Zero)
-                    break;
+                IntPtr handle = dlopen(Path.Combine(path, library), flags);
+
+                if (handle != IntPtr.Zero)
+                    return handle;
             }
+
+            return IntPtr.Zero;
         }
 
         [Flags]

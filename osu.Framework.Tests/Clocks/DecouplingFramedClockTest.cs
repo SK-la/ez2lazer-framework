@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Diagnostics;
 using System.Threading;
 using NUnit.Framework;
 using osu.Framework.Timing;
@@ -413,10 +414,7 @@ namespace osu.Framework.Tests.Clocks
             decouplingClock.ProcessFrame();
 
             while (source.IsRunning)
-            {
-                decouplingClock.ProcessFrame();
-                Assert.That(decouplingClock.CurrentTime, Is.EqualTo(source.CurrentTime).Within(30));
-            }
+                assertFramedTimeMatchesSource();
 
             Assert.That(source.IsRunning, Is.False);
 
@@ -479,7 +477,7 @@ namespace osu.Framework.Tests.Clocks
                 decouplingClock.ProcessFrame();
             }
 
-            Assert.That(source.CurrentTime, Is.EqualTo(decouplingClock.CurrentTime).Within(30));
+            assertFramedTimeMatchesSource();
             Assert.That(source.IsRunning, Is.True);
 
             // Subsequently test stop/start works correctly.
@@ -531,11 +529,10 @@ namespace osu.Framework.Tests.Clocks
             while (decouplingClock.CurrentTime < 10000 - tolerance)
             {
                 Assert.That(source.IsRunning, Is.True);
-                Assert.That(source.CurrentTime, Is.EqualTo(decouplingClock.CurrentTime).Within(30));
                 Assert.That(decouplingClock.CurrentTime, Is.GreaterThanOrEqualTo(time));
                 time = decouplingClock.CurrentTime;
 
-                decouplingClock.ProcessFrame();
+                assertFramedTimeMatchesSource();
             }
 
             while (source.IsRunning)
@@ -577,6 +574,20 @@ namespace osu.Framework.Tests.Clocks
         }
 
         #endregion
+
+        // The framed clock copies the source time inside ProcessFrame. The source keeps moving until this
+        // assertion reads it, so the allowed gap is the wall time of that window.
+        private void assertFramedTimeMatchesSource()
+        {
+            var elapsed = Stopwatch.StartNew();
+            decouplingClock.ProcessFrame();
+            double framed = decouplingClock.CurrentTime;
+            double live = source.CurrentTime;
+            elapsed.Stop();
+
+            double allowed = elapsed.Elapsed.TotalMilliseconds * Math.Max(1, Math.Abs(source.Rate)) + 5;
+            Assert.That(Math.Abs(framed - live), Is.LessThanOrEqualTo(allowed));
+        }
 
         private class TestClockWithRange : TestClock
         {
