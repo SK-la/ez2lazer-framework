@@ -36,7 +36,8 @@ namespace osu.Framework.Audio
             long fundamentalFrames,
             long minFrames,
             long maxFrames,
-            bool exactPeriodSupported)
+            bool exactPeriodSupported,
+            IReadOnlyList<int>? supportedSampleRates = null)
         {
             if (minFrames > maxFrames)
                 (minFrames, maxFrames) = (maxFrames, minFrames);
@@ -57,36 +58,85 @@ namespace osu.Framework.Audio
                 low = thin(low);
             }
 
-            int[] rates = sampleRate > 0 ? new[] { sampleRate } : Array.Empty<int>();
+            IReadOnlyList<int> rates = supportedSampleRates is { Count: > 0 }
+                ? supportedSampleRates
+                : sampleRate > 0 ? new[] { sampleRate } : Array.Empty<int>();
+            var buffers = new List<AudioBufferOption>();
 
-            return new AudioOutputCapabilities(
+            for (int i = 0; i < legal.Count; i++)
+            {
+                int frames = legal[i];
+                buffers.Add(new AudioBufferOption(frames, sampleRate, frames == defaultFrame));
+            }
+
+            return create(
                 exactPeriodSupported && defaultFrame > 0,
-                false,
+                rates.Count > 1,
                 low.Count > 0,
                 defaultFrame > 0 ? new AudioBufferOption(defaultFrame, sampleRate, true) : default,
                 low,
+                buffers,
                 rates,
                 sampleRate);
         }
 
         /// <summary>
-        /// Exclusive mode exposes the device default period and, when it is shorter, the minimum period.
+        /// Exclusive buffers are multiples of the device minimum period, from that minimum through the engine maximum.
+        /// The default period is included even when it does not sit on that step.
         /// </summary>
-        public static AudioOutputCapabilities FromExclusivePeriods(int sampleRate, long defaultPeriodHns, long minimumPeriodHns, IReadOnlyList<int> sampleRates)
+        public static AudioOutputCapabilities FromExclusivePeriods(int sampleRate, long defaultPeriodHns, long minimumPeriodHns, IReadOnlyList<int> sampleRates, long fundamentalFrames = 0, long maxFrames = 0)
         {
             int defaultFrames = FramesFromHns(defaultPeriodHns, sampleRate);
             int minimumFrames = FramesFromHns(minimumPeriodHns, sampleRate);
+            long step = fundamentalFrames > 0 && minimumFrames > 0 && fundamentalFrames % minimumFrames == 0
+                ? fundamentalFrames
+                : Math.Max(1, minimumFrames);
+            long rangeMin = minimumFrames > 0 ? minimumFrames : defaultFrames;
+            long rangeMax = Math.Max(defaultFrames, maxFrames);
+            var frameCounts = enumerateSharedPeriods(defaultFrames, step, rangeMin, rangeMax);
+
+            if (minimumFrames > 0 && !frameCounts.Contains(minimumFrames))
+                frameCounts.Insert(0, minimumFrames);
+            var buffers = new List<AudioBufferOption>();
+
+            for (int i = 0; i < frameCounts.Count; i++)
+            {
+                int frames = frameCounts[i];
+                long periodHns = frames == defaultFrames && defaultPeriodHns > 0
+                    ? defaultPeriodHns
+                    : frames == minimumFrames && minimumPeriodHns > 0
+                        ? minimumPeriodHns
+                        : sampleRate > 0 ? frames * 10_000_000L / sampleRate : 0;
+
+                buffers.Add(new AudioBufferOption(frames, sampleRate, frames == defaultFrames, periodHns));
+            }
+
             var low = new List<AudioBufferOption>();
 
-            if (minimumFrames > 0 && defaultFrames > 0 && minimumFrames < defaultFrames)
-                low.Add(new AudioBufferOption(minimumFrames, sampleRate, false, minimumPeriodHns));
+            for (int i = 0; i < buffers.Count; i++)
+            {
+                if (defaultFrames > 0 && buffers[i].Frames < defaultFrames)
+                    low.Add(buffers[i]);
+            }
 
-            return new AudioOutputCapabilities(
-                defaultFrames > 0,
+            AudioBufferOption defaultBuffer = default;
+
+            for (int i = 0; i < buffers.Count; i++)
+            {
+                if (buffers[i].IsDefault)
+                {
+                    defaultBuffer = buffers[i];
+                    break;
+                }
+            }
+
+            return create(
+                buffers.Count > 0,
                 sampleRates.Count > 1,
                 low.Count > 0,
-                defaultFrames > 0 ? new AudioBufferOption(defaultFrames, sampleRate, true, defaultPeriodHns) : default,
+                defaultBuffer,
                 low,
+                buffers,
                 sampleRates,
                 sampleRate);
         }
@@ -120,13 +170,25 @@ namespace osu.Framework.Audio
             }
 
             int activeRate = sampleRate > 0 ? sampleRate : sampleRates.Count > 0 ? sampleRates[0] : 0;
+            var buffers = new List<AudioBufferOption>();
 
-            return new AudioOutputCapabilities(
+            for (int i = 0; i < bufferSizes.Count; i++)
+            {
+                int size = bufferSizes[i];
+
+                if (size > 0)
+                    buffers.Add(new AudioBufferOption(size, activeRate, size == defaultFrames));
+            }
+
+            buffers.Sort((a, b) => a.Frames.CompareTo(b.Frames));
+
+            return create(
                 canSet && defaultFrames > 0,
                 canSet && sampleRates.Count > 1,
                 low.Count > 0,
                 defaultFrames > 0 ? new AudioBufferOption(defaultFrames, activeRate, true) : default,
                 low,
+                buffers,
                 sampleRates,
                 activeRate);
         }
@@ -154,12 +216,32 @@ namespace osu.Framework.Audio
                 }
             }
 
-            return new AudioOutputCapabilities(
-                currentInRange,
+            var buffers = new List<AudioBufferOption>();
+
+            if (minFrames > 0 && maxFrames >= minFrames)
+            {
+                for (int frames = 1; frames <= maxFrames; frames <<= 1)
+                {
+                    if (frames >= minFrames)
+                        buffers.Add(new AudioBufferOption(frames, sampleRate, frames == currentFrames));
+
+                    if (frames > int.MaxValue / 2)
+                        break;
+                }
+
+                if (currentInRange && !containsFrames(buffers, currentFrames))
+                    buffers.Add(new AudioBufferOption(currentFrames, sampleRate, true));
+
+                buffers.Sort((a, b) => a.Frames.CompareTo(b.Frames));
+            }
+
+            return create(
+                buffers.Count > 1 || currentInRange,
                 canSetSampleRate && sampleRates.Count > 1,
                 low.Count > 0,
                 currentInRange ? new AudioBufferOption(currentFrames, sampleRate, true) : default,
                 low,
+                buffers,
                 sampleRates,
                 sampleRate);
         }
@@ -186,13 +268,28 @@ namespace osu.Framework.Audio
             }
 
             var rates = grantedRates.Count > 0 ? grantedRates : sampleRate > 0 ? new[] { sampleRate } : Array.Empty<int>();
+            var buffers = new List<AudioBufferOption>();
 
-            return new AudioOutputCapabilities(
-                probed && low.Count > 0,
+            if (defaultFrames > 0)
+                buffers.Add(new AudioBufferOption(defaultFrames, sampleRate, true));
+
+            for (int i = 0; i < grantedFrames.Count; i++)
+            {
+                int frames = grantedFrames[i];
+
+                if (frames > 0 && frames != defaultFrames)
+                    buffers.Add(new AudioBufferOption(frames, sampleRate, false));
+            }
+
+            buffers.Sort((a, b) => a.Frames.CompareTo(b.Frames));
+
+            return create(
+                probed && buffers.Count > 0,
                 probed && rates.Count > 1,
                 low.Count > 0,
                 defaultFrames > 0 ? new AudioBufferOption(defaultFrames, sampleRate, true) : default,
                 low,
+                buffers,
                 rates,
                 sampleRate);
         }
@@ -201,15 +298,51 @@ namespace osu.Framework.Audio
         {
             int frames = sampleRate > 0 && bufferMs > 0 ? sampleRate * bufferMs / 1000 : 0;
             int[] rates = sampleRate > 0 ? new[] { sampleRate } : Array.Empty<int>();
+            var buffers = frames > 0 ? new List<AudioBufferOption> { new AudioBufferOption(frames, sampleRate, true) } : new List<AudioBufferOption>();
 
-            return new AudioOutputCapabilities(
+            return create(
                 false,
                 false,
                 false,
                 frames > 0 ? new AudioBufferOption(frames, sampleRate, true) : default,
-                Array.Empty<AudioBufferOption>(),
+                new List<AudioBufferOption>(),
+                buffers,
                 rates,
                 sampleRate);
+        }
+
+        private static AudioOutputCapabilities create(
+            bool canSetBuffer,
+            bool canSetSampleRate,
+            bool lowLatencyAvailable,
+            AudioBufferOption defaultBuffer,
+            List<AudioBufferOption> lowLatencyBuffers,
+            List<AudioBufferOption> buffers,
+            IReadOnlyList<int> sampleRates,
+            int activeSampleRate)
+        {
+            buffers.Sort((a, b) => a.Frames.CompareTo(b.Frames));
+
+            return new AudioOutputCapabilities(
+                canSetBuffer,
+                canSetSampleRate,
+                lowLatencyAvailable,
+                defaultBuffer,
+                lowLatencyBuffers,
+                buffers,
+                sampleRates,
+                activeSampleRate);
+        }
+
+        private static bool containsFrames(List<AudioBufferOption> buffers, int frames)
+        {
+            for (int i = 0; i < buffers.Count; i++)
+            {
+                if (buffers[i].Frames == frames)
+                    return true;
+            }
+
+            return false;
         }
 
         private static List<int> enumerateSharedPeriods(long defaultFrames, long fundamentalFrames, long minFrames, long maxFrames)
@@ -220,13 +353,7 @@ namespace osu.Framework.Audio
                 return legal;
 
             if (fundamentalFrames <= 0)
-            {
-                addInRange(legal, minFrames, minFrames, maxFrames);
-                addInRange(legal, defaultFrames, minFrames, maxFrames);
-                addInRange(legal, maxFrames, minFrames, maxFrames);
-                legal.Sort();
-                return legal;
-            }
+                fundamentalFrames = minFrames;
 
             long start = minFrames;
             long remainder = minFrames % fundamentalFrames;
@@ -237,8 +364,8 @@ namespace osu.Framework.Audio
             for (long period = start; period <= maxFrames && legal.Count < 256; period += fundamentalFrames)
                 legal.Add((int)period);
 
-            if (defaultFrames % fundamentalFrames == 0)
-                addInRange(legal, defaultFrames, minFrames, maxFrames);
+            addInRange(legal, defaultFrames, minFrames, maxFrames);
+            addInRange(legal, maxFrames, minFrames, maxFrames);
 
             legal.Sort();
             return legal;

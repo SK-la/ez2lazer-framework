@@ -75,30 +75,25 @@ namespace osu.Framework.Audio
         }
 
         /// <summary>
-        /// Writes one buffer and sample rate, then reopens the current output once.
-        /// Low latency off with a zero frame count leaves the platform default untouched.
+        /// Writes one buffer, sample rate, and low-latency mode, then reopens the current output once.
+        /// <paramref name="lowLatency"/> does not replace the selected buffer.
+        /// Frame count 0 leaves the current buffer untouched.
         /// Returns false when the selection is not in <see cref="GetOutputCapabilities"/>.
         /// </summary>
-        public bool ApplyOutputSettings(bool lowLatency, int bufferFrames, int sampleRate = 0)
+        public bool ApplyOutputSettings(int bufferFrames, int sampleRate = 0, bool lowLatency = false)
         {
             var caps = GetOutputCapabilities(null, sampleRate);
             var (mode, _) = parseSelection(AudioDevice.Value);
 
-            if (lowLatency || bufferFrames > 0)
+            if (bufferFrames > 0)
             {
-                if (!caps.CanSetBuffer || !caps.TrySelectBuffer(lowLatency, bufferFrames, out var selected) || selected.Frames <= 0)
+                if (!caps.CanSetBuffer || !caps.TrySelectBuffer(bufferFrames, out var selected) || selected.Frames <= 0)
                 {
-                    Logger.Log($"Output settings were rejected (lowLatency={lowLatency}, frames={bufferFrames}).", name: "audio", level: LogLevel.Important);
+                    Logger.Log($"Output settings were rejected (frames={bufferFrames}).", name: "audio", level: LogLevel.Important);
                     return false;
                 }
 
                 bufferFrames = selected.Frames;
-                lowLatency = !selected.IsDefault;
-            }
-            else
-            {
-                lowLatency = false;
-                bufferFrames = 0;
             }
 
             if (sampleRate > 0 && !caps.TrySelectSampleRate(sampleRate))
@@ -114,8 +109,8 @@ namespace osu.Framework.Audio
 
             try
             {
-                OutputLowLatency.Value = lowLatency;
                 OutputBufferFrames.Value = bufferFrames;
+                OutputLowLatency.Value = lowLatency;
 
                 if (mode == EzLatency.AudioOutputMode.Asio)
                 {
@@ -162,32 +157,12 @@ namespace osu.Framework.Audio
         {
             var caps = GetOutputCapabilities();
             var (mode, _) = parseSelection(AudioDevice.Value);
+            int frames = OutputBufferFrames.Value;
 
-            if (OutputLowLatency.Value)
-            {
-                if (!caps.TrySelectBuffer(true, OutputBufferFrames.Value, out var selected) && caps.LowLatencyBuffers.Count > 0)
-                {
-                    applyingOutputSettings = true;
-                    OutputBufferFrames.Value = caps.LowLatencyBuffers[0].Frames;
-                    applyingOutputSettings = false;
-                    selected = caps.LowLatencyBuffers[0];
-                }
-
-                if (selected.Frames <= 0)
-                    return;
-
-                pushOutputSelection(mode, selected.Frames, OutputSampleRate.Value, reason);
+            if (frames > 0 && !caps.TrySelectBuffer(frames, out _))
                 return;
-            }
 
-            if (OutputBufferFrames.Value > 0 && caps.DefaultBuffer.Frames > 0 && OutputBufferFrames.Value != caps.DefaultBuffer.Frames)
-            {
-                applyingOutputSettings = true;
-                OutputBufferFrames.Value = caps.DefaultBuffer.Frames;
-                applyingOutputSettings = false;
-            }
-
-            pushOutputSelection(mode, OutputBufferFrames.Value, OutputSampleRate.Value, reason);
+            pushOutputSelection(mode, frames, OutputSampleRate.Value, reason);
         }
 
         private void pushOutputSelection(EzLatency.AudioOutputMode mode, int bufferFrames, int sampleRate, string reason)
@@ -261,13 +236,16 @@ namespace osu.Framework.Audio
                     return AudioOutputCapabilityBuilder.Fixed(rate, AudioOutputDefaults.DEFAULT_NAUDIO_LATENCY_MS);
                 }
 
+                var rates = WindowsOutputPeriodQuery.SupportedSampleRates(device, engine.SampleRate);
+
                 return AudioOutputCapabilityBuilder.FromSharedEnginePeriods(
                     engine.SampleRate,
                     engine.DefaultFrames,
                     engine.FundamentalFrames,
                     engine.MinFrames,
                     engine.MaxFrames,
-                    engine.IsFloat);
+                    engine.IsFloat,
+                    rates);
             }
             finally
             {
@@ -303,11 +281,25 @@ namespace osu.Framework.Audio
                 if (periods == null)
                     return AudioOutputCapabilityBuilder.Fixed(rate, AudioOutputDefaults.WASAPI_EXCLUSIVE_MIN_BUFFER_MS);
 
+                var engine = WindowsOutputPeriodQuery.TryGetShared(device);
+
+                foreach (int probed in WindowsOutputPeriodQuery.SupportedSampleRates(device, rate))
+                {
+                    if (!rates.Contains(probed))
+                        rates.Add(probed);
+                }
+
                 if (!rates.Contains(rate))
                     rates.Add(rate);
 
                 rates.Sort();
-                return AudioOutputCapabilityBuilder.FromExclusivePeriods(rate, periods.Value.defaultHns, periods.Value.minimumHns, rates);
+                return AudioOutputCapabilityBuilder.FromExclusivePeriods(
+                    rate,
+                    periods.Value.defaultHns,
+                    periods.Value.minimumHns,
+                    rates,
+                    engine?.FundamentalFrames ?? 0,
+                    engine?.MaxFrames ?? 0);
             }
             finally
             {

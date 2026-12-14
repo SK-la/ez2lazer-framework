@@ -45,7 +45,7 @@ namespace osu.Framework.Audio.Wasapi
         /// Creates a decode mixer and starts NAudio playback that pulls from it.
         /// </summary>
         /// <returns>Mixer handle on success; null on failure (caller should fall back to classic BASS output).</returns>
-        public int? Start(int bassDeviceId, bool lowLatency, int bufferFrames)
+        public int? Start(int bassDeviceId, bool lowLatency, int bufferFrames, int requestedSampleRate = 0)
         {
             Stop();
 
@@ -78,38 +78,36 @@ namespace osu.Framework.Audio.Wasapi
             }
 
             var engine = WindowsOutputPeriodQuery.TryGetShared(device);
-            bool exactPeriod = lowLatency || bufferFrames > 0;
+            bool rateMatchesMix = requestedSampleRate <= 0 || engine == null || requestedSampleRate == engine.SampleRate;
+            bool exactPeriod = lowLatency && rateMatchesMix && engine is { HasEnginePeriods: true, IsFloat: true, MixFormat: not null };
             AudioBufferOption selected = default;
 
             if (exactPeriod)
             {
-                if (engine?.MixFormat == null || !engine.HasEnginePeriods || !engine.IsFloat)
-                {
-                    Logger.Log("NAudio default output: the shared engine did not provide a settable period.", name: "audio", level: LogLevel.Important);
-                    Stop();
-                    return null;
-                }
+                int periodFrames = bufferFrames > 0 ? bufferFrames : (int)engine!.DefaultFrames;
 
                 var capabilities = AudioOutputCapabilityBuilder.FromSharedEnginePeriods(
-                    engine.SampleRate,
+                    engine!.SampleRate,
                     engine.DefaultFrames,
                     engine.FundamentalFrames,
                     engine.MinFrames,
                     engine.MaxFrames,
                     true);
 
-                if (!capabilities.TrySelectBuffer(lowLatency, bufferFrames, out selected) || selected.Frames <= 0)
+                if (!capabilities.TrySelectBuffer(periodFrames, out selected) || selected.Frames <= 0)
                 {
-                    Logger.Log($"NAudio default output: {bufferFrames} frames is not an available period (lowLatency={lowLatency}).", name: "audio", level: LogLevel.Important);
+                    Logger.Log($"NAudio default output: {periodFrames} frames is not a period reported by the device.", name: "audio", level: LogLevel.Important);
                     Stop();
                     return null;
                 }
             }
 
             var deviceFormat = WindowsAudioFormatQuery.TryGetDeviceFormat(device);
-            int sampleRate = exactPeriod
-                ? engine!.SampleRate
-                : deviceFormat is { SampleRate: > 0 } ? deviceFormat.SampleRate : AudioOutputDefaults.DEFAULT_SAMPLE_RATE;
+            int sampleRate = !rateMatchesMix
+                ? requestedSampleRate
+                : exactPeriod
+                    ? engine!.SampleRate
+                    : deviceFormat is { SampleRate: > 0 } ? deviceFormat.SampleRate : AudioOutputDefaults.DEFAULT_SAMPLE_RATE;
             int channels = exactPeriod
                 ? engine!.Channels
                 : deviceFormat is { Channels: > 0 } ? deviceFormat.Channels : 2;
@@ -148,20 +146,22 @@ namespace osu.Framework.Audio.Wasapi
                     BufferFrames = periodOutput.BufferFrames;
                     RequestedLatencyMs = Math.Max(1, (int)Math.Round(selected.Milliseconds));
                     ActualLatencyMs = periodOutput.LatencyMilliseconds;
-                    LowLatencyActive = lowLatency;
-                    LowLatencyRequested = lowLatency;
+                    LowLatencyActive = true;
+                    LowLatencyRequested = true;
 
                     Logger.Log(
-                        $"NAudio default output started: bassDevice={bassDeviceId} (\"{bassInfo.Name}\"), wasapi=\"{device.FriendlyName}\", endpoint={BoundEndpointId}, {sourceFormat.SampleRate}Hz/{sourceFormat.Channels}ch, period={BufferFrames} frames, requestedLatency={RequestedLatencyMs}ms, actualLatency={ActualLatencyMs}ms, lowLatency={lowLatency}, mmcss={AudioOutputDefaults.DEFAULT_NAUDIO_MMCSS_TASK} (requested)"
+                        $"NAudio default output started: bassDevice={bassDeviceId} (\"{bassInfo.Name}\"), wasapi=\"{device.FriendlyName}\", endpoint={BoundEndpointId}, {sourceFormat.SampleRate}Hz/{sourceFormat.Channels}ch, period={BufferFrames} frames, requestedLatency={RequestedLatencyMs}ms, actualLatency={ActualLatencyMs}ms, mmcss={AudioOutputDefaults.DEFAULT_NAUDIO_MMCSS_TASK} (requested)"
                         + (playbackDriverId == null ? " (via Windows default endpoint; BASS Driver empty)" : string.Empty),
                         name: "audio", level: LogLevel.Important);
 
                     return handle;
                 }
 
-                int latencyMs = engine is { DefaultFrames: > 0, SampleRate: > 0 }
-                    ? Math.Max(1, (int)Math.Round(engine.DefaultFrames * 1000.0 / engine.SampleRate))
-                    : AudioOutputDefaults.DEFAULT_NAUDIO_LATENCY_MS;
+                int latencyMs = bufferFrames > 0 && engine is { SampleRate: > 0 }
+                    ? Math.Max(1, (int)Math.Round(bufferFrames * 1000.0 / engine.SampleRate))
+                    : engine is { DefaultFrames: > 0, SampleRate: > 0 }
+                        ? Math.Max(1, (int)Math.Round(engine.DefaultFrames * 1000.0 / engine.SampleRate))
+                        : AudioOutputDefaults.DEFAULT_NAUDIO_LATENCY_MS;
 
                 Exception? lastError = null;
                 var attempts = new (bool eventSync, int latencyMs)[]

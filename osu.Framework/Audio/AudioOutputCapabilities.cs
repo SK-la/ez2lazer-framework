@@ -18,6 +18,7 @@ namespace osu.Framework.Audio
             false,
             default,
             Array.Empty<AudioBufferOption>(),
+            Array.Empty<AudioBufferOption>(),
             Array.Empty<int>(),
             0);
 
@@ -47,6 +48,11 @@ namespace osu.Framework.Audio
         public IReadOnlyList<AudioBufferOption> LowLatencyBuffers { get; }
 
         /// <summary>
+        /// Every buffer the endpoint reported, shortest first. This is the dropdown list.
+        /// </summary>
+        public IReadOnlyList<AudioBufferOption> Buffers { get; }
+
+        /// <summary>
         /// Sample rates that can be shown. A single entry when the rate follows the device and cannot be changed.
         /// </summary>
         public IReadOnlyList<int> SampleRates { get; }
@@ -62,6 +68,7 @@ namespace osu.Framework.Audio
             bool lowLatencyAvailable,
             AudioBufferOption defaultBuffer,
             IReadOnlyList<AudioBufferOption> lowLatencyBuffers,
+            IReadOnlyList<AudioBufferOption> buffers,
             IReadOnlyList<int> sampleRates,
             int activeSampleRate)
         {
@@ -70,50 +77,37 @@ namespace osu.Framework.Audio
             LowLatencyAvailable = lowLatencyAvailable;
             DefaultBuffer = defaultBuffer;
             LowLatencyBuffers = lowLatencyBuffers;
+            Buffers = buffers;
             SampleRates = sampleRates;
             ActiveSampleRate = activeSampleRate;
         }
 
         internal AudioOutputCapabilities WithoutSettableChoices()
-            => new AudioOutputCapabilities(false, false, false, DefaultBuffer, Array.Empty<AudioBufferOption>(), SampleRates, ActiveSampleRate);
+            => new AudioOutputCapabilities(false, false, false, DefaultBuffer, Array.Empty<AudioBufferOption>(), Buffers, SampleRates, ActiveSampleRate);
 
         /// <summary>
-        /// Resolves a dropdown selection. Frame count 0 with low latency off means the setting is untouched.
-        /// Frame count 0 with low latency on selects the shortest listed period.
+        /// Resolves a dropdown selection. Frame count 0 leaves the current buffer untouched.
+        /// A positive frame count is accepted only when it is one of <see cref="Buffers"/>.
         /// </summary>
-        public bool TrySelectBuffer(bool lowLatency, int frames, out AudioBufferOption selected)
+        public bool TrySelectBuffer(int frames, out AudioBufferOption selected)
         {
             selected = default;
-
-            if (lowLatency)
-            {
-                if (!LowLatencyAvailable || LowLatencyBuffers.Count == 0)
-                    return false;
-
-                if (frames <= 0)
-                {
-                    selected = LowLatencyBuffers[0];
-                    return selected.Frames > 0;
-                }
-
-                for (int i = 0; i < LowLatencyBuffers.Count; i++)
-                {
-                    if (LowLatencyBuffers[i].Frames != frames)
-                        continue;
-
-                    selected = LowLatencyBuffers[i];
-                    return true;
-                }
-
-                return false;
-            }
 
             if (frames <= 0)
                 return true;
 
-            if (DefaultBuffer.Frames > 0 && frames == DefaultBuffer.Frames)
+            if (DefaultBuffer.Frames == frames)
             {
                 selected = DefaultBuffer;
+                return true;
+            }
+
+            for (int i = 0; i < Buffers.Count; i++)
+            {
+                if (Buffers[i].Frames != frames)
+                    continue;
+
+                selected = Buffers[i];
                 return true;
             }
 

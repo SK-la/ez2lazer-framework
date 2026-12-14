@@ -35,6 +35,8 @@ namespace osu.Framework.Tests.Visual.Ez
         private const double hit_gap_ms = 1600;
         private const double hit_timeout_ms = 1400;
         private const float heard_rms = 0.002f;
+        // 50 ms. A longer file is still sounding at the next arm, and that tail is counted as the new hit.
+        private const string click_sample = "tone.wav";
 
         public override bool AutomaticallyRunFirstStep => false;
 
@@ -81,7 +83,7 @@ namespace osu.Framework.Tests.Visual.Ez
         [BackgroundDependencyLoader]
         private void load()
         {
-            sample = sampleStore.Get("long.mp3") ?? sampleStore.Get("sample-track.mp3");
+            sample = sampleStore.Get(click_sample);
             savedAllowReal = AudioThread.AllowRealWindowsAudioOutput;
             allowRealWasSaved = true;
             AudioThread.AllowRealWindowsAudioOutput = true;
@@ -108,7 +110,7 @@ namespace osu.Framework.Tests.Visual.Ez
                             },
                             new SpriteText
                             {
-                                Text = "Pick a listed buffer and sample rate, apply, then measure.\nFive hits are played. Shared mode shows loopback time. Exclusive and ASIO show the output-path probe.",
+                                Text = "Buffer and sample rate are the device list. Low latency opens that chosen period on the low-latency path and does not replace it.\nFive short hits are played. Shared mode shows loopback time. Exclusive and ASIO show the output-path probe.",
                                 Font = FrameworkFont.Condensed.With(size: 14),
                                 Colour = Color4.LightGray,
                             },
@@ -190,7 +192,6 @@ namespace osu.Framework.Tests.Visual.Ez
             audioManager.OnWindowsOutputRuntimeChanged += onRuntimeChanged;
             audioManager.AudioDevice.ValueChanged += onAudioDeviceBindableChanged;
             deviceDropdown.Current.ValueChanged += onDeviceDropdownChanged;
-            lowLatencyCheckbox.Current.ValueChanged += onLowLatencyChanged;
             refreshDeviceList();
             refreshAll();
         }
@@ -217,7 +218,6 @@ namespace osu.Framework.Tests.Visual.Ez
             audioManager.OnWindowsOutputRuntimeChanged -= onRuntimeChanged;
             audioManager.AudioDevice.ValueChanged -= onAudioDeviceBindableChanged;
             deviceDropdown.Current.ValueChanged -= onDeviceDropdownChanged;
-            lowLatencyCheckbox.Current.ValueChanged -= onLowLatencyChanged;
             cancelPendingHits();
             stopLoopback();
             EzLatencyManager.GLOBAL.Enabled.Value = false;
@@ -265,14 +265,6 @@ namespace osu.Framework.Tests.Visual.Ez
             refreshAll();
         }
 
-        private void onLowLatencyChanged(ValueChangedEvent<bool> _)
-        {
-            if (filling)
-                return;
-
-            fillDraftLists();
-        }
-
         private void refreshDeviceList()
         {
             var items = new List<string> { default_item };
@@ -291,20 +283,32 @@ namespace osu.Framework.Tests.Visual.Ez
 
         private void refreshAll()
         {
+            clearMeasurements();
             audioManager.RefreshOutputCapabilities(audioManager.AudioDevice.Value, () => Scheduler.AddOnce(fillFromCapabilities));
+        }
+
+        private void clearMeasurements()
+        {
+            cancelPendingHits();
+            hitMs.Clear();
+            resultLines.Clear();
+            hitHeard.Clear();
+            fireSeq = 0;
+            armedId = 0;
+            resultsText.Text = string.Empty;
+            statsText.Text = "loopback hits: 0";
+            EzLatencyManager.GLOBAL.ClearStatistics();
         }
 
         private void fillFromCapabilities()
         {
             capabilities = audioManager.GetOutputCapabilities();
+            int bufferCount = capabilities.Buffers.Count > 0 ? capabilities.Buffers.Count : capabilities.DefaultBuffer.Frames > 0 ? 1 : 0;
             string setBuffer = capabilities.CanSetBuffer ? "buffer can be set" : "buffer is fixed";
             string setRate = capabilities.CanSetSampleRate ? "sample rate can be set" : "sample rate follows the device";
-            string low = capabilities.LowLatencyAvailable ? $"{capabilities.LowLatencyBuffers.Count} shorter buffers" : "no shorter buffer";
-            capabilityText.Text = $"{setBuffer} · {setRate} · {low}";
+            capabilityText.Text = $"{bufferCount} buffers · {capabilities.SampleRates.Count} sample rates · {setBuffer} · {setRate}";
 
             filling = true;
-            lowLatencyCheckbox.Current.Value = capabilities.LowLatencyAvailable && lowLatencyCheckbox.Current.Value;
-            filling = false;
             fillDraftLists();
             refreshStatus();
             bindLoopbackToCurrentDevice();
@@ -312,39 +316,56 @@ namespace osu.Framework.Tests.Visual.Ez
 
         private void fillDraftLists()
         {
-            bool lowLatency = lowLatencyCheckbox.Current.Value && capabilities.LowLatencyAvailable;
             var buffers = new List<AudioBufferOption>();
 
-            if (!lowLatency && capabilities.DefaultBuffer.Frames > 0)
+            if (capabilities.Buffers.Count > 0)
+                buffers.AddRange(capabilities.Buffers);
+            else if (capabilities.DefaultBuffer.Frames > 0)
                 buffers.Add(capabilities.DefaultBuffer);
-            else if (lowLatency)
-                buffers.AddRange(capabilities.LowLatencyBuffers);
 
             bufferLabels.Clear();
 
             foreach (var option in buffers)
-                bufferLabels[option.Frames] = $"{option.Frames} frames · {option.Milliseconds:0.0} ms";
+            {
+                if (option.Frames <= 0 || bufferLabels.ContainsKey(option.Frames))
+                    continue;
+
+                string mark = option.IsDefault ? " · default" : string.Empty;
+                bufferLabels[option.Frames] = $"{option.Frames} frames · {option.Milliseconds:0.0} ms{mark}";
+            }
 
             if (bufferLabels.Count == 0)
                 bufferLabels[0] = "no listed buffer";
 
-            var rates = capabilities.SampleRates.Where(rate => rate > 0).Distinct().ToList();
+            var rates = capabilities.SampleRates.Where(rate => rate > 0).Distinct().OrderBy(rate => rate).ToList();
             rateLabels.Clear();
 
             foreach (int rate in rates)
-                rateLabels[rate] = capabilities.CanSetSampleRate ? $"{rate} Hz" : $"{rate} Hz (device)";
+            {
+                string mark = rate == capabilities.ActiveSampleRate ? " · current" : string.Empty;
+                rateLabels[rate] = $"{rate} Hz{mark}";
+            }
 
             if (rateLabels.Count == 0)
                 rateLabels[0] = "no listed rate";
 
-            filling = true;
-            bufferDropdown.Items = bufferLabels.Keys.ToList();
-            rateDropdown.Items = rateLabels.Keys.ToList();
+            int previousBuffer = bufferDropdown.Items.Any() ? bufferDropdown.Current.Value : 0;
+            int previousRate = rateDropdown.Items.Any() ? rateDropdown.Current.Value : 0;
 
-            if (bufferDropdown.Items.Any())
+            filling = true;
+            bufferDropdown.Items = bufferLabels.Keys.OrderBy(frames => frames).ToList();
+            rateDropdown.Items = rateLabels.Keys.OrderBy(rate => rate).ToList();
+
+            if (bufferDropdown.Items.Contains(previousBuffer) && previousBuffer > 0)
+                bufferDropdown.Current.Value = previousBuffer;
+            else if (bufferDropdown.Items.Contains(capabilities.DefaultBuffer.Frames))
+                bufferDropdown.Current.Value = capabilities.DefaultBuffer.Frames;
+            else if (bufferDropdown.Items.Any())
                 bufferDropdown.Current.Value = bufferDropdown.Items.First();
 
-            if (rateDropdown.Items.Contains(capabilities.ActiveSampleRate))
+            if (rateDropdown.Items.Contains(previousRate) && previousRate > 0)
+                rateDropdown.Current.Value = previousRate;
+            else if (rateDropdown.Items.Contains(capabilities.ActiveSampleRate))
                 rateDropdown.Current.Value = capabilities.ActiveSampleRate;
             else if (rateDropdown.Items.Any())
                 rateDropdown.Current.Value = rateDropdown.Items.First();
@@ -355,10 +376,9 @@ namespace osu.Framework.Tests.Visual.Ez
         private void applyDraft(bool measureAfter)
         {
             int frames = bufferDropdown.Items.Any() ? bufferDropdown.Current.Value : 0;
-            int rate = capabilities.CanSetSampleRate && rateDropdown.Items.Any() ? rateDropdown.Current.Value : 0;
-            bool lowLatency = lowLatencyCheckbox.Current.Value && capabilities.LowLatencyAvailable;
+            int rate = rateDropdown.Items.Any() && capabilities.CanSetSampleRate ? rateDropdown.Current.Value : 0;
 
-            if ((lowLatency || frames > 0) && !capabilities.CanSetBuffer)
+            if (frames > 0 && !capabilities.CanSetBuffer)
             {
                 appendResult("buffer cannot be changed on this output");
 
@@ -368,9 +388,9 @@ namespace osu.Framework.Tests.Visual.Ez
                 return;
             }
 
-            bool applied = audioManager.ApplyOutputSettings(lowLatency, frames, rate);
+            bool applied = audioManager.ApplyOutputSettings(frames, rate, lowLatencyCheckbox.Current.Value);
             appendResult(applied
-                ? $"applied  lowLatency={lowLatency}  frames={frames}  rate={(rate > 0 ? rate.ToString() : "unchanged")}"
+                ? $"applied  lowLatency={lowLatencyCheckbox.Current.Value}  frames={frames}  rate={(rate > 0 ? rate.ToString() : "unchanged")}"
                 : "rejected");
 
             if (measureAfter && applied)
@@ -429,9 +449,14 @@ namespace osu.Framework.Tests.Visual.Ez
                     : $"loopback silent {loopbackHeard}/{burst_count}");
             }
 
-            appendResult(stats.AcousticRecordCount > 0
-                ? $"output probe n={stats.AcousticRecordCount}  avg={stats.AvgAcousticRoundtrip:F1} ms"
-                : "output probe silent");
+            // The pull probe stamps when samples enter the driver, before the device buffer plays them out.
+            if (!loopbackCheck || loopbackHeard == 0)
+            {
+                appendResult(stats.AcousticRecordCount > 0
+                    ? $"output probe n={stats.AcousticRecordCount}  avg={stats.AvgAcousticRoundtrip:F1} ms"
+                    : "output probe silent");
+            }
+
             refreshStats();
         }
 
@@ -490,9 +515,8 @@ namespace osu.Framework.Tests.Visual.Ez
 
         private void reloadSample()
         {
-            sampleStore.Invalidate("long.mp3");
-            sampleStore.Invalidate("sample-track.mp3");
-            sample = sampleStore.Get("long.mp3") ?? sampleStore.Get("sample-track.mp3");
+            sampleStore.Invalidate(click_sample);
+            sample = sampleStore.Get(click_sample);
         }
 
         private void bindLoopbackToCurrentDevice()

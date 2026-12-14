@@ -1002,7 +1002,6 @@ namespace osu.Framework.Threading
         {
             periodHns = 0;
             int frames = Manager?.OutputBufferFrames.Value ?? 0;
-            bool lowLatency = Manager?.OutputLowLatency.Value ?? false;
             int legacyMs = Manager?.WasapiExclusiveBufferMs.Value ?? 0;
 
             if (!string.IsNullOrEmpty(endpointId) && OperatingSystem.IsWindows())
@@ -1023,23 +1022,26 @@ namespace osu.Framework.Threading
                                 periods.Value.minimumHns,
                                 Array.Empty<int>());
 
-                            if (frames <= 0 && !lowLatency)
+                            if (frames > 0)
                             {
-                                if (legacyMs > 0)
+                                if (capabilities.TrySelectBuffer(frames, out var selected) && selected.PeriodHns > 0)
                                 {
-                                    periodHns = legacyMs * 10_000L;
+                                    periodHns = selected.PeriodHns;
                                     return true;
                                 }
 
-                                if (capabilities.DefaultBuffer.PeriodHns > 0)
-                                {
-                                    periodHns = capabilities.DefaultBuffer.PeriodHns;
-                                    return true;
-                                }
+                                return false;
                             }
-                            else if (capabilities.TrySelectBuffer(lowLatency, frames, out var selected) && selected.PeriodHns > 0)
+
+                            if (legacyMs > 0)
                             {
-                                periodHns = selected.PeriodHns;
+                                periodHns = legacyMs * 10_000L;
+                                return true;
+                            }
+
+                            if (capabilities.DefaultBuffer.PeriodHns > 0)
+                            {
+                                periodHns = capabilities.DefaultBuffer.PeriodHns;
                                 return true;
                             }
 
@@ -1053,7 +1055,7 @@ namespace osu.Framework.Threading
                 }
             }
 
-            if (frames > 0 || lowLatency)
+            if (frames > 0)
                 return false;
 
             int fallbackMs = legacyMs > 0 ? legacyMs : AudioOutputDefaults.WASAPI_EXCLUSIVE_MIN_BUFFER_MS;
@@ -1321,7 +1323,8 @@ namespace osu.Framework.Threading
                 int? mixer = naudioDefaultOutput.Start(
                     bassDeviceId,
                     Manager?.OutputLowLatency.Value ?? false,
-                    Manager?.OutputBufferFrames.Value ?? 0);
+                    Manager?.OutputBufferFrames.Value ?? 0,
+                    Manager?.OutputSampleRate.Value ?? 0);
 
                 if (!isValidBassHandle(mixer))
                 {

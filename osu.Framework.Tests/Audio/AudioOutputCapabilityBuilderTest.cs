@@ -20,11 +20,11 @@ namespace osu.Framework.Tests.Audio
             Assert.That(caps.CanSetSampleRate, Is.False);
             Assert.That(caps.LowLatencyBuffers.Select(b => b.Frames), Does.Contain(144));
             Assert.That(caps.LowLatencyBuffers.All(b => b.Frames < 480));
-            Assert.That(caps.TrySelectBuffer(true, 144, out var selected), Is.True);
+            Assert.That(caps.TrySelectBuffer(144, out var selected), Is.True);
             Assert.That(selected.Frames, Is.EqualTo(144));
-            Assert.That(caps.TrySelectBuffer(false, 144, out _), Is.False);
-            Assert.That(caps.TrySelectBuffer(false, 480, out selected), Is.True);
+            Assert.That(caps.TrySelectBuffer(480, out selected), Is.True);
             Assert.That(selected.IsDefault, Is.True);
+            Assert.That(caps.Buffers.Select(buffer => buffer.Frames), Does.Contain(960));
         }
 
         [Test]
@@ -41,7 +41,9 @@ namespace osu.Framework.Tests.Audio
             var caps = AudioOutputCapabilityBuilder.FromSharedEnginePeriods(48000, 480, 0, 128, 960, true);
 
             Assert.That(caps.DefaultBuffer.Frames, Is.EqualTo(480));
-            Assert.That(caps.LowLatencyBuffers.Select(b => b.Frames), Is.EqualTo(new[] { 128 }));
+            Assert.That(caps.Buffers.Select(buffer => buffer.Frames), Does.Contain(128));
+            Assert.That(caps.Buffers.Select(buffer => buffer.Frames), Does.Contain(256));
+            Assert.That(caps.Buffers.Select(buffer => buffer.Frames), Does.Contain(960));
         }
 
         [Test]
@@ -63,9 +65,12 @@ namespace osu.Framework.Tests.Audio
 
             Assert.That(caps.DefaultBuffer.Frames, Is.EqualTo(480));
             Assert.That(caps.DefaultBuffer.PeriodHns, Is.EqualTo(standard));
-            Assert.That(caps.LowLatencyBuffers, Has.Count.EqualTo(1));
-            Assert.That(caps.LowLatencyBuffers[0].Frames, Is.EqualTo(144));
-            Assert.That(caps.LowLatencyBuffers[0].PeriodHns, Is.EqualTo(minimum));
+            Assert.That(caps.LowLatencyBuffers.Select(buffer => buffer.Frames), Does.Contain(144));
+            Assert.That(caps.LowLatencyBuffers.Select(buffer => buffer.Frames), Does.Contain(288));
+            Assert.That(caps.DefaultBuffer.Frames, Is.EqualTo(480));
+            Assert.That(caps.Buffers.Select(buffer => buffer.Frames), Does.Contain(144));
+            Assert.That(caps.Buffers.Select(buffer => buffer.Frames), Does.Contain(288));
+            Assert.That(caps.Buffers.Select(buffer => buffer.Frames), Does.Contain(480));
             Assert.That(caps.CanSetSampleRate, Is.True);
             Assert.That(caps.TrySelectSampleRate(96000), Is.False);
             Assert.That(caps.TrySelectSampleRate(44100), Is.True);
@@ -87,8 +92,12 @@ namespace osu.Framework.Tests.Audio
 
             Assert.That(caps.DefaultBuffer.Frames, Is.EqualTo(256));
             Assert.That(caps.LowLatencyBuffers.Select(b => b.Frames), Is.EqualTo(new[] { 64, 128 }));
-            Assert.That(caps.TrySelectBuffer(false, 512, out _), Is.False);
-            Assert.That(caps.TrySelectBuffer(true, 0, out var selected), Is.True);
+            Assert.That(caps.TrySelectBuffer(512, out var longer), Is.True);
+            Assert.That(longer.Frames, Is.EqualTo(512));
+            Assert.That(caps.Buffers.Select(buffer => buffer.Frames), Is.EqualTo(new[] { 64, 128, 256, 512 }));
+            Assert.That(caps.TrySelectBuffer(0, out var untouched), Is.True);
+            Assert.That(untouched.Frames, Is.EqualTo(0));
+            Assert.That(caps.TrySelectBuffer(64, out var selected), Is.True);
             Assert.That(selected.Frames, Is.EqualTo(64));
         }
 
@@ -110,7 +119,7 @@ namespace osu.Framework.Tests.Audio
             Assert.That(caps.DefaultBuffer.Frames, Is.EqualTo(200));
             Assert.That(caps.LowLatencyBuffers.Select(b => b.Frames), Is.EqualTo(new[] { 32, 64, 128 }));
             Assert.That(caps.CanSetSampleRate, Is.True);
-            Assert.That(caps.TrySelectBuffer(false, 0, out _), Is.True);
+            Assert.That(caps.TrySelectBuffer(0, out _), Is.True);
         }
 
         [Test]
@@ -123,7 +132,10 @@ namespace osu.Framework.Tests.Audio
             Assert.That(unread.LowLatencyAvailable, Is.False);
             Assert.That(probed.LowLatencyBuffers.Select(b => b.Frames), Is.EqualTo(new[] { 128 }));
             Assert.That(probed.CanSetSampleRate, Is.True);
-            Assert.That(probed.TrySelectBuffer(true, 512, out _), Is.False);
+            Assert.That(probed.TrySelectBuffer(512, out var longer), Is.True);
+            Assert.That(longer.Frames, Is.EqualTo(512));
+            Assert.That(probed.Buffers.Select(b => b.Frames), Does.Contain(128));
+            Assert.That(probed.Buffers.Select(b => b.Frames), Does.Contain(512));
         }
 
         [Test]
@@ -133,7 +145,7 @@ namespace osu.Framework.Tests.Audio
 
             Assert.That(caps.DefaultBuffer.Frames, Is.EqualTo(480));
             Assert.That(caps.CanSetBuffer, Is.False);
-            Assert.That(caps.TrySelectBuffer(true, 128, out _), Is.False);
+            Assert.That(caps.TrySelectBuffer(128, out _), Is.False);
             Assert.That(caps.TrySelectSampleRate(44100), Is.False);
             Assert.That(caps.TrySelectSampleRate(48000), Is.True);
         }

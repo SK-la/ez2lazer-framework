@@ -102,7 +102,7 @@ namespace osu.Framework.Audio
         public readonly Bindable<int> WasapiExclusiveBufferMs = new Bindable<int>(AudioOutputDefaults.WASAPI_EXCLUSIVE_AUTO);
 
         /// <summary>
-        /// Low-latency periods for the active output. Off keeps <see cref="AudioOutputCapabilities.DefaultBuffer"/> only.
+        /// Opens the shared engine on the selected period. Does not change <see cref="OutputBufferFrames"/>.
         /// </summary>
         public readonly BindableBool OutputLowLatency = new BindableBool();
 
@@ -863,15 +863,7 @@ namespace osu.Framework.Audio
                 if (syncingSelection || applyingOutputSettings)
                     return;
 
-                if (e.NewValue && !GetOutputCapabilities().LowLatencyAvailable)
-                {
-                    applyingOutputSettings = true;
-                    OutputLowLatency.Value = false;
-                    applyingOutputSettings = false;
-                    return;
-                }
-
-                applyOutputBindableChange("Output low latency changed");
+                applyOutputBindableChange(e.NewValue ? "Low latency mode on" : "Low latency mode off");
             };
 
             OutputBufferFrames.ValueChanged += e =>
@@ -883,7 +875,7 @@ namespace osu.Framework.Audio
                 {
                     var caps = GetOutputCapabilities();
 
-                    if (!caps.CanSetBuffer || !caps.TrySelectBuffer(OutputLowLatency.Value, e.NewValue, out _))
+                    if (!caps.CanSetBuffer || !caps.TrySelectBuffer(e.NewValue, out _))
                     {
                         applyingOutputSettings = true;
                         OutputBufferFrames.Value = e.OldValue;
