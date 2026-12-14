@@ -19,7 +19,7 @@ namespace osu.Framework.Audio.Wasapi
     [SupportedOSPlatform("windows")]
     internal sealed class SharedEnginePeriodOutput : IDisposable
     {
-        private readonly object sync = new object();
+        private readonly Lock sync = new Lock();
         private AudioClient? client;
         private EventWaitHandle? frameEvent;
         private Thread? thread;
@@ -169,13 +169,13 @@ namespace osu.Framework.Audio.Wasapi
             try
             {
                 rented.AsSpan(0, byteCount).Clear();
-                int read = provider.Read(rented.AsSpan(0, byteCount));
+                provider.Read(rented.AsSpan(0, byteCount));
                 IntPtr buffer = render.GetBuffer(frameCount);
 
                 try
                 {
                     Marshal.Copy(rented, 0, buffer, byteCount);
-                    render.ReleaseBuffer(frameCount, read <= 0 ? AudioClientBufferFlags.Silent : AudioClientBufferFlags.None);
+                    render.ReleaseBuffer(frameCount, AudioClientBufferFlags.None);
                 }
                 catch
                 {

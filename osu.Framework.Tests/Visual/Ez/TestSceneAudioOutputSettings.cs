@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.Versioning;
 using ManagedBass;
@@ -55,6 +56,7 @@ namespace osu.Framework.Tests.Visual.Ez
         private SpriteText statusText = null!;
         private SpriteText loopbackText = null!;
         private SpriteText statsText = null!;
+        private BasicScrollContainer resultsScroll = null!;
         private SpriteText resultsText = null!;
         private Box meterFill = null!;
         private AcousticClosedLoopProbe? loopback;
@@ -102,86 +104,103 @@ namespace osu.Framework.Tests.Visual.Ez
                     Direction = FillDirection.Vertical,
                     Padding = new MarginPadding(20),
                     Spacing = new Vector2(0, 10),
-                        Children = new Drawable[]
+                    Children = new Drawable[]
+                    {
+                        new SpriteText
                         {
-                            new SpriteText
+                            Text = "Audio output settings",
+                            Font = FrameworkFont.Condensed.With(size: 24),
+                        },
+                        new SpriteText
+                        {
+                            Text = "Buffer, sample rate and low latency apply as soon as they change. Apply runs the current choice again.\nReset clears measurements. Five short hits time the play-to-level crossing. Shared uses loopback. Exclusive and ASIO use the output level.",
+                            Font = FrameworkFont.Condensed.With(size: 14),
+                            Colour = Color4.LightGray,
+                        },
+                        deviceDropdown = new BasicDropdown<string>
+                        {
+                            Width = 720,
+                            Depth = -1,
+                        },
+                        new FillFlowContainer
+                        {
+                            AutoSizeAxes = Axes.Y,
+                            Width = 720,
+                            Direction = FillDirection.Horizontal,
+                            Spacing = new Vector2(12, 0),
+                            Depth = -1,
+                            Children = new Drawable[]
                             {
-                                Text = "Audio output settings",
-                                Font = FrameworkFont.Condensed.With(size: 24),
-                            },
-                            new SpriteText
-                            {
-                                Text = "Buffer, sample rate and low latency apply as soon as they change. Apply runs the current choice again.\nReset clears measurements. Five short hits time the play-to-level crossing. Shared uses loopback. Exclusive and ASIO use the output level.",
-                                Font = FrameworkFont.Condensed.With(size: 14),
-                                Colour = Color4.LightGray,
-                            },
-                            deviceDropdown = new BasicDropdown<string>
-                            {
-                                Width = 720,
-                                Depth = -1,
-                            },
-                            lowLatencyCheckbox = new BasicCheckbox
-                            {
-                                LabelText = "Low latency",
-                            },
-                            bufferDropdown = new LabeledDropdown(bufferLabels),
-                            rateDropdown = new LabeledDropdown(rateLabels),
-                            new FillFlowContainer
-                            {
-                                AutoSizeAxes = Axes.Both,
-                                Direction = FillDirection.Horizontal,
-                                Spacing = new Vector2(8),
-                                Children = new Drawable[]
+                                lowLatencyCheckbox = new BasicCheckbox
                                 {
-                                    createActionButton("Refresh", refreshAll, 140),
-                                    createActionButton("Reset", clearMeasurements, 140),
-                                    createActionButton("Apply", () => applyDraft(false), 140),
-                                    createActionButton("Measure", measure, 140),
-                                    createActionButton("Apply and measure", () => applyDraft(true), 220),
-                                }
+                                    LabelText = "Low latency",
+                                    Margin = new MarginPadding { Top = 8 },
+                                },
+                                bufferDropdown = new LabeledDropdown(bufferLabels, 280),
+                                rateDropdown = new LabeledDropdown(rateLabels, 280),
                             },
-                            capabilityText = new SpriteText
+                        },
+                        new FillFlowContainer
+                        {
+                            AutoSizeAxes = Axes.Both,
+                            Direction = FillDirection.Horizontal,
+                            Spacing = new Vector2(8),
+                            Children = new Drawable[]
                             {
-                                Font = FrameworkFont.Condensed.With(size: 14),
-                                Colour = Color4.LightGray,
-                            },
-                            statusText = new SpriteText
+                                createActionButton("Refresh", refreshAll, 140),
+                                createActionButton("Reset", clearMeasurements, 140),
+                                createActionButton("Apply", () => applyDraft(false), 140),
+                                createActionButton("Measure", measure, 140),
+                                createActionButton("Apply and measure", () => applyDraft(true), 220),
+                            }
+                        },
+                        capabilityText = new SpriteText
+                        {
+                            Font = FrameworkFont.Condensed.With(size: 14),
+                            Colour = Color4.LightGray,
+                        },
+                        statusText = new SpriteText
+                        {
+                            Font = FrameworkFont.Condensed.With(size: 14),
+                        },
+                        loopbackText = new SpriteText
+                        {
+                            Font = FrameworkFont.Condensed.With(size: 14),
+                        },
+                        new Container
+                        {
+                            RelativeSizeAxes = Axes.X,
+                            Height = 18,
+                            Children = new Drawable[]
                             {
-                                Font = FrameworkFont.Condensed.With(size: 14),
-                            },
-                            loopbackText = new SpriteText
-                            {
-                                Font = FrameworkFont.Condensed.With(size: 14),
-                            },
-                            new Container
-                            {
-                                RelativeSizeAxes = Axes.X,
-                                Height = 18,
-                                Children = new Drawable[]
+                                new Box
                                 {
-                                    new Box
-                                    {
-                                        RelativeSizeAxes = Axes.Both,
-                                        Colour = new Color4(0.16f, 0.17f, 0.2f, 1f),
-                                    },
-                                    meterFill = new Box
-                                    {
-                                        RelativeSizeAxes = Axes.Both,
-                                        Width = 0,
-                                        Colour = new Color4(0.25f, 0.75f, 0.4f, 1f),
-                                    },
-                                }
-                            },
-                            statsText = new SpriteText
-                            {
-                                Font = FrameworkFont.Condensed.With(size: 16),
-                                Text = "hits: 0",
-                            },
-                            resultsText = new SpriteText
+                                    RelativeSizeAxes = Axes.Both,
+                                    Colour = new Color4(0.16f, 0.17f, 0.2f, 1f),
+                                },
+                                meterFill = new Box
+                                {
+                                    RelativeSizeAxes = Axes.Both,
+                                    Width = 0,
+                                    Colour = new Color4(0.25f, 0.75f, 0.4f, 1f),
+                                },
+                            }
+                        },
+                        statsText = new SpriteText
+                        {
+                            Font = FrameworkFont.Condensed.With(size: 16),
+                            Text = "hits: 0",
+                        },
+                        resultsScroll = new BasicScrollContainer
+                        {
+                            RelativeSizeAxes = Axes.X,
+                            Height = 320,
+                            Child = resultsText = new SpriteText
                             {
                                 Font = FrameworkFont.Condensed.With(size: 14),
                             },
-                        }
+                        },
+                    }
                 }
             };
         }
@@ -370,7 +389,7 @@ namespace osu.Framework.Tests.Visual.Ez
                     continue;
 
                 string mark = option.IsDefault ? " · default" : string.Empty;
-                bufferLabels[option.Frames] = $"{option.Frames} frames · {option.Milliseconds:0.0} ms{mark}";
+                bufferLabels[option.Frames] = $"{option.Frames} frames · {formatMs(option.Milliseconds)} ms{mark}";
             }
 
             if (bufferLabels.Count == 0)
@@ -477,6 +496,9 @@ namespace osu.Framework.Tests.Visual.Ez
             EzLatencyManager.GLOBAL.SetAcousticThreshold(heard_rms);
             EzLatencyManager.GLOBAL.Enabled.Value = true;
 
+            if (OperatingSystem.IsWindows())
+                disarmLoopback();
+
             int startId = fireSeq;
 
             for (int i = 0; i < burst_count; i++)
@@ -546,7 +568,7 @@ namespace osu.Framework.Tests.Visual.Ez
                 bool wasTimeout = hitHeard.ContainsKey(id);
                 hitHeard[id] = true;
                 hitMs.Add(ms);
-                string line = $"#{id}  {ms:F1} ms";
+                string line = $"#{id}  {formatMs(ms)} ms";
 
                 if (wasTimeout)
                     replaceResult($"#{id}  timeout", line);
@@ -557,10 +579,9 @@ namespace osu.Framework.Tests.Visual.Ez
                 return;
             }
 
-            if (hitHeard.ContainsKey(id))
+            if (!hitHeard.TryAdd(id, false))
                 return;
 
-            hitHeard[id] = false;
             appendResult($"#{id}  timeout");
             refreshStats();
         }
@@ -614,6 +635,9 @@ namespace osu.Framework.Tests.Visual.Ez
 
         [SupportedOSPlatform("windows")]
         private void armLoopback() => loopback?.Arm(nowMs());
+
+        [SupportedOSPlatform("windows")]
+        private void disarmLoopback() => loopback?.Disarm();
 
         private float loopbackRms() => OperatingSystem.IsWindows() ? loopbackRmsWindows() : 0;
 
@@ -678,7 +702,13 @@ namespace osu.Framework.Tests.Visual.Ez
         private void appendResult(string line)
         {
             resultLines.Add(line);
+            showResults();
+        }
+
+        private void showResults()
+        {
             resultsText.Text = string.Join('\n', resultLines);
+            Scheduler.Add(() => resultsScroll.ScrollToEnd(false));
         }
 
         private void replaceResult(string from, string to)
@@ -690,7 +720,7 @@ namespace osu.Framework.Tests.Visual.Ez
             else
                 resultLines.Add(to);
 
-            resultsText.Text = string.Join('\n', resultLines);
+            showResults();
         }
 
         private void refreshStats()
@@ -703,8 +733,10 @@ namespace osu.Framework.Tests.Visual.Ez
                 return;
             }
 
-            statsText.Text = $"{kind} hits: {hitMs.Count}/{fireSeq}  avg={hitMs.Average():F1} ms  min={hitMs.Min():F1}  max={hitMs.Max():F1}";
+            statsText.Text = $"{kind} hits: {hitMs.Count}/{fireSeq}  avg={formatMs(hitMs.Average())} ms  min={formatMs(hitMs.Min())}  max={formatMs(hitMs.Max())}";
         }
+
+        private static string formatMs(double ms) => ms.ToString("0.0", CultureInfo.InvariantCulture);
 
         private static double nowMs() => System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 
@@ -757,10 +789,10 @@ namespace osu.Framework.Tests.Visual.Ez
         {
             private readonly Dictionary<int, string> labels;
 
-            public LabeledDropdown(Dictionary<int, string> labels)
+            public LabeledDropdown(Dictionary<int, string> labels, float width)
             {
                 this.labels = labels;
-                Width = 720;
+                Width = width;
             }
 
             protected override LocalisableString GenerateItemText(int item) =>
