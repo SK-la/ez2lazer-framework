@@ -280,11 +280,7 @@ namespace osu.Framework.Tests.Audio
             secondMixer.Add(track);
             bass.Update();
 
-            Assert.That(() =>
-            {
-                bass.Update();
-                return secondMixer.ChannelIsActive(track);
-            }, Is.Not.EqualTo(PlaybackState.Playing).After(3000, 50));
+            Assert.That(secondMixer.ChannelIsActive(track), Is.Not.EqualTo(PlaybackState.Playing));
         }
 
         private int getHandle() => ((IBassAudioChannel)track).Handle;
