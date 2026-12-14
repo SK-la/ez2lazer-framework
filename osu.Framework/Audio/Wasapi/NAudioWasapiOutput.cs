@@ -95,7 +95,7 @@ namespace osu.Framework.Audio.Wasapi
                     true);
 
                 if (!capabilities.TrySelectBuffer(periodFrames, out selected) || selected.Frames <= 0)
-                    selected = new AudioBufferOption(periodFrames, engine!.SampleRate, false);
+                    selected = new AudioBufferOption(periodFrames, engine.SampleRate, false);
             }
 
             var deviceFormat = WindowsAudioFormatQuery.TryGetDeviceFormat(device);

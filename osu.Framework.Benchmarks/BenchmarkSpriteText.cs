@@ -139,28 +139,120 @@ namespace osu.Framework.Benchmarks
 
         private static class ColdBurstReport
         {
-            internal readonly record struct Sample(
-                GlyphRenderingMode Mode,
-                string Device,
-                double UpdateP95,
-                double UpdateMax,
-                double DrawP95,
-                double DrawMax,
-                double GpuP95,
-                double GpuMax,
-                double FrameP95,
-                double FrameMax,
-                double AllRowsVisibleMs,
-                double FirstRowVisibleMs,
-                double RowVisibleP95,
-                int Pages,
-                int Glyphs,
-                int Fallbacks,
-                GlyphUploadDiagnostics.Snapshot Diagnostics,
-                double[] FrameTimes,
-                double[] UpdateTimes,
-                double[] DrawTimes,
-                double[] GpuTimes);
+            internal readonly record struct Sample
+            {
+                public Sample(GlyphRenderingMode Mode,
+                              string Device,
+                              double UpdateP95,
+                              double UpdateMax,
+                              double DrawP95,
+                              double DrawMax,
+                              double GpuP95,
+                              double GpuMax,
+                              double FrameP95,
+                              double FrameMax,
+                              double AllRowsVisibleMs,
+                              double FirstRowVisibleMs,
+                              double RowVisibleP95,
+                              int Pages,
+                              int Glyphs,
+                              int Fallbacks,
+                              GlyphUploadDiagnostics.Snapshot Diagnostics,
+                              double[] FrameTimes,
+                              double[] UpdateTimes,
+                              double[] DrawTimes,
+                              double[] GpuTimes)
+                {
+                    this.Mode = Mode;
+                    this.Device = Device;
+                    this.UpdateP95 = UpdateP95;
+                    this.UpdateMax = UpdateMax;
+                    this.DrawP95 = DrawP95;
+                    this.DrawMax = DrawMax;
+                    this.GpuP95 = GpuP95;
+                    this.GpuMax = GpuMax;
+                    this.FrameP95 = FrameP95;
+                    this.FrameMax = FrameMax;
+                    this.AllRowsVisibleMs = AllRowsVisibleMs;
+                    this.FirstRowVisibleMs = FirstRowVisibleMs;
+                    this.RowVisibleP95 = RowVisibleP95;
+                    this.Pages = Pages;
+                    this.Glyphs = Glyphs;
+                    this.Fallbacks = Fallbacks;
+                    this.Diagnostics = Diagnostics;
+                    this.FrameTimes = FrameTimes;
+                    this.UpdateTimes = UpdateTimes;
+                    this.DrawTimes = DrawTimes;
+                    this.GpuTimes = GpuTimes;
+                }
+
+                public GlyphRenderingMode Mode { get; init; }
+                public string Device { get; init; }
+                public double UpdateP95 { get; init; }
+                public double UpdateMax { get; init; }
+                public double DrawP95 { get; init; }
+                public double DrawMax { get; init; }
+                public double GpuP95 { get; init; }
+                public double GpuMax { get; init; }
+                public double FrameP95 { get; init; }
+                public double FrameMax { get; init; }
+                public double AllRowsVisibleMs { get; init; }
+                public double FirstRowVisibleMs { get; init; }
+                public double RowVisibleP95 { get; init; }
+                public int Pages { get; init; }
+                public int Glyphs { get; init; }
+                public int Fallbacks { get; init; }
+                public GlyphUploadDiagnostics.Snapshot Diagnostics { get; init; }
+                public double[] FrameTimes { get; init; }
+                public double[] UpdateTimes { get; init; }
+                public double[] DrawTimes { get; init; }
+                public double[] GpuTimes { get; init; }
+
+                public void Deconstruct(out GlyphRenderingMode mode,
+                                        out string device,
+                                        out double updateP95,
+                                        out double updateMax,
+                                        out double drawP95,
+                                        out double drawMax,
+                                        out double gpuP95,
+                                        out double gpuMax,
+                                        out double frameP95,
+                                        out double frameMax,
+                                        out double allRowsVisibleMs,
+                                        out double firstRowVisibleMs,
+                                        out double rowVisibleP95,
+                                        out int pages,
+                                        out int glyphs,
+                                        out int fallbacks,
+                                        out GlyphUploadDiagnostics.Snapshot diagnostics,
+                                        out double[] frameTimes,
+                                        out double[] updateTimes,
+                                        out double[] drawTimes,
+                                        out double[] gpuTimes)
+                {
+                    mode = Mode;
+                    device = Device;
+                    updateP95 = UpdateP95;
+                    updateMax = UpdateMax;
+                    drawP95 = DrawP95;
+                    drawMax = DrawMax;
+                    gpuP95 = GpuP95;
+                    gpuMax = GpuMax;
+                    frameP95 = FrameP95;
+                    frameMax = FrameMax;
+                    allRowsVisibleMs = AllRowsVisibleMs;
+                    firstRowVisibleMs = FirstRowVisibleMs;
+                    rowVisibleP95 = RowVisibleP95;
+                    pages = Pages;
+                    glyphs = Glyphs;
+                    fallbacks = Fallbacks;
+                    diagnostics = Diagnostics;
+                    frameTimes = FrameTimes;
+                    updateTimes = UpdateTimes;
+                    drawTimes = DrawTimes;
+                    gpuTimes = GpuTimes;
+                }
+            }
 
             private static readonly List<Sample> samples = new List<Sample>();
             private static bool paired;

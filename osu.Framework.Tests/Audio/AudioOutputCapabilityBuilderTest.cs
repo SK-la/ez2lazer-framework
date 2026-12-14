@@ -59,8 +59,8 @@ namespace osu.Framework.Tests.Audio
         [Test]
         public void ExclusiveListsMinimumOnlyWhenShorter()
         {
-            long minimum = 3 * 10_000;
-            long standard = 10 * 10_000;
+            const long minimum = 3 * 10_000;
+            const long standard = 10 * 10_000;
             var caps = AudioOutputCapabilityBuilder.FromExclusivePeriods(48000, standard, minimum, new[] { 44100, 48000 });
 
             Assert.That(caps.DefaultBuffer.Frames, Is.EqualTo(480));

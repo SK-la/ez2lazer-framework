@@ -122,11 +122,11 @@ namespace osu.Framework.Text
             this.useFontSizeAsHeight = useFontSizeAsHeight;
             this.startOffset = startOffset;
             this.spacing = spacing;
-            this.ShapedTextMaxWidth = maxWidth;
+            ShapedTextMaxWidth = maxWidth;
 
             Characters = characterList ?? new List<TextBuilderGlyph>();
             this.neverFixedWidthCharacters = neverFixedWidthCharacters ?? Array.Empty<char>();
-            this.FallbackCharacter = fallbackCharacter;
+            FallbackCharacter = fallbackCharacter;
             this.fixedWidthReferenceCharacter = fixedWidthReferenceCharacter;
 
             currentPos = startOffset;
@@ -174,10 +174,9 @@ namespace osu.Framework.Text
                 if (preparedShapedText == null)
                     shapedStore.TryShapeText(font.FontName, text, out preparedShapedText);
 
-                if (preparedShapedText != null)
-                    preparedShapedText = PrepareShapedTextForLayout(preparedShapedText);
+                preparedShapedText = PrepareShapedTextForLayout(preparedShapedText);
 
-                if (preparedShapedText != null && tryAddShapedText(shapedStore, preparedShapedText))
+                if (tryAddShapedText(shapedStore, preparedShapedText))
                 {
                     if (preparedShapedText.IsTruncated && this is TruncatingTextBuilder truncatingTextBuilder)
                         truncatingTextBuilder.MarkTruncated();
@@ -356,9 +355,9 @@ namespace osu.Framework.Text
             for (int i = start; i < start + count; i++)
                 advance += glyphs[i].XAdvance;
 
-            float spacing = currentNewLine ? 0 : this.spacing.X;
+            float currentPosX = currentNewLine ? 0 : spacing.X;
 
-            if (!HasAvailableSpace(spacing + advance))
+            if (!HasAvailableSpace(currentPosX + advance))
             {
                 OnWidthExceeded();
 
@@ -366,10 +365,10 @@ namespace osu.Framework.Text
                     return false;
 
                 if (currentNewLine)
-                    spacing = 0;
+                    currentPosX = 0;
             }
 
-            currentPos.X += spacing;
+            currentPos.X += currentPosX;
 
             for (int i = start; i < start + count; i++)
             {

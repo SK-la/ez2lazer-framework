@@ -56,7 +56,7 @@ namespace osu.Framework.Text
         {
             this.store = store;
             this.font = font;
-            this.EllipsisString = ellipsisString;
+            EllipsisString = ellipsisString;
             this.useFontSizeAsHeight = useFontSizeAsHeight;
             this.spacing = spacing;
             this.neverFixedWidthCharacters = neverFixedWidthCharacters;
