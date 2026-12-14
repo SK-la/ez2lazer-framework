@@ -155,12 +155,8 @@ namespace osu.Framework.Audio
 
         private void applyOutputBindableChange(string reason)
         {
-            var caps = GetOutputCapabilities();
             var (mode, _) = parseSelection(AudioDevice.Value);
             int frames = OutputBufferFrames.Value;
-
-            if (frames > 0 && !caps.TrySelectBuffer(frames, out _))
-                return;
 
             pushOutputSelection(mode, frames, OutputSampleRate.Value, reason);
         }

@@ -95,11 +95,7 @@ namespace osu.Framework.Audio.Wasapi
                     true);
 
                 if (!capabilities.TrySelectBuffer(periodFrames, out selected) || selected.Frames <= 0)
-                {
-                    Logger.Log($"NAudio default output: {periodFrames} frames is not a period reported by the device.", name: "audio", level: LogLevel.Important);
-                    Stop();
-                    return null;
-                }
+                    selected = new AudioBufferOption(periodFrames, engine!.SampleRate, false);
             }
 
             var deviceFormat = WindowsAudioFormatQuery.TryGetDeviceFormat(device);

@@ -107,7 +107,7 @@ namespace osu.Framework.Audio
         public readonly BindableBool OutputLowLatency = new BindableBool();
 
         /// <summary>
-        /// Selected buffer in frames. Zero leaves the platform default in place until a listed size is applied.
+        /// Selected buffer in frames. Zero leaves the platform default. A positive value is opened as written, including a value set in framework.ini that the detected list does not contain.
         /// </summary>
         public readonly Bindable<int> OutputBufferFrames = new Bindable<int>();
 
@@ -757,6 +757,9 @@ namespace osu.Framework.Audio
                 config.BindWith(FrameworkSetting.AudioDevice, AudioDevice);
                 config.BindWith(FrameworkSetting.AudioUseExperimentalWasapi, UseExperimentalWasapi);
                 config.BindWith(FrameworkSetting.AsioUseExternalPCM, AsioUseExternalPCM);
+                config.BindWith(FrameworkSetting.OutputLowLatency, OutputLowLatency);
+                config.BindWith(FrameworkSetting.OutputBufferFrames, OutputBufferFrames);
+                config.BindWith(FrameworkSetting.OutputSampleRate, OutputSampleRate);
                 config.BindWith(FrameworkSetting.VolumeUniversal, Volume);
                 config.BindWith(FrameworkSetting.VolumeEffect, VolumeSample);
                 config.BindWith(FrameworkSetting.VolumeMusic, VolumeTrack);
@@ -871,19 +874,6 @@ namespace osu.Framework.Audio
                 if (syncingSelection || applyingOutputSettings)
                     return;
 
-                if (e.NewValue > 0)
-                {
-                    var caps = GetOutputCapabilities();
-
-                    if (!caps.CanSetBuffer || !caps.TrySelectBuffer(e.NewValue, out _))
-                    {
-                        applyingOutputSettings = true;
-                        OutputBufferFrames.Value = e.OldValue;
-                        applyingOutputSettings = false;
-                        return;
-                    }
-                }
-
                 applyOutputBindableChange($"Output buffer changed to {e.NewValue} frames");
             };
 
@@ -891,19 +881,6 @@ namespace osu.Framework.Audio
             {
                 if (syncingSelection || applyingOutputSettings)
                     return;
-
-                if (e.NewValue > 0)
-                {
-                    var caps = GetOutputCapabilities();
-
-                    if (!caps.CanSetSampleRate || !caps.TrySelectSampleRate(e.NewValue))
-                    {
-                        applyingOutputSettings = true;
-                        OutputSampleRate.Value = e.OldValue;
-                        applyingOutputSettings = false;
-                        return;
-                    }
-                }
 
                 applyOutputBindableChange($"Output sample rate changed to {e.NewValue}Hz");
             };

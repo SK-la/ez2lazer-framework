@@ -1027,12 +1027,11 @@ namespace osu.Framework.Threading
                             if (frames > 0)
                             {
                                 if (capabilities.TrySelectBuffer(frames, out var selected) && selected.PeriodHns > 0)
-                                {
                                     periodHns = selected.PeriodHns;
-                                    return true;
-                                }
+                                else
+                                    periodHns = frames * 10_000_000L / sampleRate;
 
-                                return false;
+                                return periodHns > 0;
                             }
 
                             if (legacyMs > 0)

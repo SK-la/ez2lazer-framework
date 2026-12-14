@@ -34,6 +34,9 @@ namespace osu.Framework.Configuration
             SetDefault(FrameworkSetting.AudioDevice, string.Empty);
             SetDefault(FrameworkSetting.AudioUseExperimentalWasapi, false);
             SetDefault(FrameworkSetting.AsioUseExternalPCM, true);
+            SetDefault(FrameworkSetting.OutputLowLatency, false);
+            SetDefault(FrameworkSetting.OutputBufferFrames, 0, 0, 1_000_000);
+            SetDefault(FrameworkSetting.OutputSampleRate, 0, 0, 1_000_000);
             SetDefault(FrameworkSetting.VolumeUniversal, 1.0, 0.0, 1.0, 0.01);
             SetDefault(FrameworkSetting.VolumeMusic, 1.0, 0.0, 1.0, 0.01);
             SetDefault(FrameworkSetting.VolumeEffect, 1.0, 0.0, 1.0, 0.01);
@@ -84,6 +87,22 @@ namespace osu.Framework.Configuration
         AudioDevice,
         AudioUseExperimentalWasapi,
         AsioUseExternalPCM,
+
+        /// <summary>
+        /// Opens the selected buffer on the low-latency path. Does not change <see cref="OutputBufferFrames"/>.
+        /// </summary>
+        OutputLowLatency,
+
+        /// <summary>
+        /// Buffer length in frames. Zero leaves the platform default. A positive value is requested as written, including values that are not in the detected list.
+        /// </summary>
+        OutputBufferFrames,
+
+        /// <summary>
+        /// Output sample rate. Zero leaves the device rate. A positive value is requested as written.
+        /// </summary>
+        OutputSampleRate,
+
         VolumeUniversal,
         VolumeEffect,
         VolumeMusic,
