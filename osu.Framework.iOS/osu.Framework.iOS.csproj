@@ -19,7 +19,7 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="SkiaSharp.NativeAssets.iOS" Version="4.159.0" />
-    <PackageReference Include="HarfBuzzSharp.NativeAssets.iOS" Version="14.4.0" />
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.iOS" Version="15.0.0.100" />
     <None Include="runtimes\**\*" Pack="true" PackagePath="runtimes" />
     <None Include="$(MSBuildThisFileDirectory)..\tools\AssemblyStripper.cs" Pack="true" PackagePath="build\tools\AssemblyStripper.cs" />
     <None Include="osu.Framework.iOS.Workarounds.targets" Pack="true" PackagePath="build\$(PackageId).targets" />

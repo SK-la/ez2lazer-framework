@@ -24,7 +24,7 @@
     <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="4.159.0" />
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.159.0" />
     <PackageReference Include="Svg.Skia" Version="5.2.5" />
-    <PackageReference Include="HarfBuzzSharp" Version="14.4.0" />
+    <PackageReference Include="HarfBuzzSharp" Version="15.0.0.100" />
     <PackageReference Include="Meziantou.Framework.Unicode" Version="2.0.19" />
     <PackageReference Include="Sdcb.SimdCodecs.Pnm" Version="2.1.0" />
     <PackageReference Include="Sdcb.SimdCodecs.Qoi" Version="2.1.0" />
@@ -37,7 +37,7 @@
       <IncludeAssets>all</IncludeAssets>
     </PackageReference>
     <PackageReference Include="FFmpeg.AutoGen" Version="4.3.0.1" />
-    <PackageReference Include="Microsoft.Extensions.ObjectPool" Version="10.0.13" />
+    <PackageReference Include="Microsoft.Extensions.ObjectPool" Version="11.0.1" />
     <PackageReference Include="ppy.managed-midi" Version="1.10.3" />
     <PackageReference Include="ManagedBass" Version="4.0.2" />
     <PackageReference Include="ManagedBass.Fx" Version="4.0.2" />
@@ -46,7 +46,7 @@
     <PackageReference Include="ManagedBass.Asio" Version="4.0.2" />
     <PackageReference Include="ez2lazer.Veldrid" Version="2026.1110.2"/>
     <!-- Used to compile HLSL to DXBC ahead of draw-thread shader creation (see ShaderCompilationStore.CompileHlslBytecode). -->
-    <PackageReference Include="Vortice.D3DCompiler" Version="3.8.3" />
+    <PackageReference Include="Vortice.D3DCompiler" Version="3.9.0" />
     <PackageReference Include="McEndu.FreeTypeSharp" Version="4.1.5" />
     <PackageReference Include="SharpFNT" Version="2.0.0" />
     <PackageReference Include="NUnit" Version="4.6.1" />
@@ -69,7 +69,7 @@
     <!-- Any version ahead of this will cause runtime issues on iOS
          See https://github.com/xoofx/markdig/issues/564 -->
     <PackageReference Include="Markdig" Version="1.6.0" />
-    <PackageReference Include="System.Numerics.Tensors" Version="10.0.13" />
+    <PackageReference Include="System.Numerics.Tensors" Version="11.0.1" />
   </ItemGroup>
   <!-- PlutoSVG FreeType OT-SVG hooks (plutosvgft). Packed into ez2lazer.Framework for NuGet consumers.
        Do NOT set CopyToOutputDirectory here: flowing win/linux .dll/.so into iOS app projects causes mtouch MT158
