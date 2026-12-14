@@ -69,6 +69,7 @@ namespace osu.Framework.Tests.Visual.Ez
         private int armedId;
         private bool filling;
         private bool applyingDevice;
+        private bool applyingDraft;
         private bool allowRealWasSaved;
         private bool savedAllowReal;
         private bool haveSavedOutput;
@@ -110,7 +111,7 @@ namespace osu.Framework.Tests.Visual.Ez
                             },
                             new SpriteText
                             {
-                                Text = "Buffer and sample rate are the device list. Low latency opens that chosen period on the low-latency path and does not replace it.\nFive short hits are played. Shared mode shows loopback time. Exclusive and ASIO show the output-path probe.",
+                                Text = "Buffer, sample rate and low latency apply as soon as they change. Apply runs the current choice again.\nReset clears measurements. Five short hits time the play-to-level crossing. Shared uses loopback. Exclusive and ASIO use the output level.",
                                 Font = FrameworkFont.Condensed.With(size: 14),
                                 Colour = Color4.LightGray,
                             },
@@ -133,6 +134,7 @@ namespace osu.Framework.Tests.Visual.Ez
                                 Children = new Drawable[]
                                 {
                                     createActionButton("Refresh", refreshAll, 140),
+                                    createActionButton("Reset", clearMeasurements, 140),
                                     createActionButton("Apply", () => applyDraft(false), 140),
                                     createActionButton("Measure", measure, 140),
                                     createActionButton("Apply and measure", () => applyDraft(true), 220),
@@ -189,9 +191,14 @@ namespace osu.Framework.Tests.Visual.Ez
             base.LoadComplete();
 
             rememberOutput();
+            EzLatencyManager.GLOBAL.PublishOutputLevel = true;
+            EzLatencyManager.GLOBAL.OutputLevelDetected += onOutputLevelDetected;
             audioManager.OnWindowsOutputRuntimeChanged += onRuntimeChanged;
             audioManager.AudioDevice.ValueChanged += onAudioDeviceBindableChanged;
             deviceDropdown.Current.ValueChanged += onDeviceDropdownChanged;
+            bufferDropdown.Current.ValueChanged += onBufferDraftChanged;
+            rateDropdown.Current.ValueChanged += onRateDraftChanged;
+            lowLatencyCheckbox.Current.ValueChanged += onLowLatencyDraftChanged;
             refreshDeviceList();
             refreshAll();
         }
@@ -200,14 +207,22 @@ namespace osu.Framework.Tests.Visual.Ez
         {
             base.Update();
 
-            if (!OperatingSystem.IsWindows() || loopback == null)
+            bool shared = usesLoopback(audioManager.AudioDevice.Value);
+            float rms = shared ? loopbackRms() : EzLatencyManager.GLOBAL.OutputLevel;
+            meterFill.Width = Math.Clamp((float)Math.Sqrt(Math.Clamp(rms, 0f, 1f)), 0f, 1f);
+
+            if (!shared)
             {
-                meterFill.Width = 0;
+                loopbackText.Text = $"output: curr={rms:0.0000}";
                 return;
             }
 
-            float rms = loopback.CurrentRms;
-            meterFill.Width = Math.Clamp((float)Math.Sqrt(Math.Clamp(rms, 0f, 1f)), 0f, 1f);
+            if (!OperatingSystem.IsWindows() || loopback == null)
+            {
+                loopbackText.Text = OperatingSystem.IsWindows() ? "loopback: off" : "loopback: Windows only";
+                return;
+            }
+
             loopbackText.Text = loopback.IsRunning
                 ? $"loopback: curr={rms:0.0000} peak={loopback.PeakRms:0.0000}"
                 : "loopback: off";
@@ -215,9 +230,14 @@ namespace osu.Framework.Tests.Visual.Ez
 
         protected override void Dispose(bool isDisposing)
         {
+            EzLatencyManager.GLOBAL.OutputLevelDetected -= onOutputLevelDetected;
+            EzLatencyManager.GLOBAL.PublishOutputLevel = false;
             audioManager.OnWindowsOutputRuntimeChanged -= onRuntimeChanged;
             audioManager.AudioDevice.ValueChanged -= onAudioDeviceBindableChanged;
             deviceDropdown.Current.ValueChanged -= onDeviceDropdownChanged;
+            bufferDropdown.Current.ValueChanged -= onBufferDraftChanged;
+            rateDropdown.Current.ValueChanged -= onRateDraftChanged;
+            lowLatencyCheckbox.Current.ValueChanged -= onLowLatencyDraftChanged;
             cancelPendingHits();
             stopLoopback();
             EzLatencyManager.GLOBAL.Enabled.Value = false;
@@ -281,10 +301,29 @@ namespace osu.Framework.Tests.Visual.Ez
             applyingDevice = false;
         }
 
-        private void refreshAll()
-        {
-            clearMeasurements();
+        private void refreshAll() =>
             audioManager.RefreshOutputCapabilities(audioManager.AudioDevice.Value, () => Scheduler.AddOnce(fillFromCapabilities));
+
+        private void onBufferDraftChanged(ValueChangedEvent<int> _) => onDraftChanged();
+
+        private void onRateDraftChanged(ValueChangedEvent<int> _) => onDraftChanged();
+
+        private void onLowLatencyDraftChanged(ValueChangedEvent<bool> _) => onDraftChanged();
+
+        private void onDraftChanged()
+        {
+            if (filling || applyingDraft)
+                return;
+
+            applyDraft(false);
+        }
+
+        private void onOutputLevelDetected(double roundtripMs)
+        {
+            if (usesLoopback(audioManager.AudioDevice.Value))
+                return;
+
+            Scheduler.Add(() => completeHit(armedId, roundtripMs));
         }
 
         private void clearMeasurements()
@@ -296,7 +335,7 @@ namespace osu.Framework.Tests.Visual.Ez
             fireSeq = 0;
             armedId = 0;
             resultsText.Text = string.Empty;
-            statsText.Text = "loopback hits: 0";
+            statsText.Text = "hits: 0";
             EzLatencyManager.GLOBAL.ClearStatistics();
         }
 
@@ -375,6 +414,23 @@ namespace osu.Framework.Tests.Visual.Ez
 
         private void applyDraft(bool measureAfter)
         {
+            if (applyingDraft)
+                return;
+
+            applyingDraft = true;
+
+            try
+            {
+                applyDraftNow(measureAfter);
+            }
+            finally
+            {
+                applyingDraft = false;
+            }
+        }
+
+        private void applyDraftNow(bool measureAfter)
+        {
             int frames = bufferDropdown.Items.Any() ? bufferDropdown.Current.Value : 0;
             int rate = rateDropdown.Items.Any() && capabilities.CanSetSampleRate ? rateDropdown.Current.Value : 0;
 
@@ -440,21 +496,17 @@ namespace osu.Framework.Tests.Visual.Ez
                     loopbackHeard++;
             }
 
-            var stats = EzLatencyManager.GLOBAL.GetStatistics();
-
             if (loopbackCheck)
             {
                 appendResult(loopbackHeard > 0
                     ? $"loopback heard {loopbackHeard}/{burst_count}"
                     : $"loopback silent {loopbackHeard}/{burst_count}");
             }
-
-            // The pull probe stamps when samples enter the driver, before the device buffer plays them out.
-            if (!loopbackCheck || loopbackHeard == 0)
+            else
             {
-                appendResult(stats.AcousticRecordCount > 0
-                    ? $"output probe n={stats.AcousticRecordCount}  avg={stats.AvgAcousticRoundtrip:F1} ms"
-                    : "output probe silent");
+                appendResult(loopbackHeard > 0
+                    ? $"output heard {loopbackHeard}/{burst_count}"
+                    : $"output silent {loopbackHeard}/{burst_count}");
             }
 
             refreshStats();
@@ -563,6 +615,11 @@ namespace osu.Framework.Tests.Visual.Ez
         [SupportedOSPlatform("windows")]
         private void armLoopback() => loopback?.Arm(nowMs());
 
+        private float loopbackRms() => OperatingSystem.IsWindows() ? loopbackRmsWindows() : 0;
+
+        [SupportedOSPlatform("windows")]
+        private float loopbackRmsWindows() => loopback?.CurrentRms ?? 0;
+
         private bool loopbackIsRunning() => OperatingSystem.IsWindows() && loopbackRunningWindows();
 
         [SupportedOSPlatform("windows")]
@@ -638,13 +695,15 @@ namespace osu.Framework.Tests.Visual.Ez
 
         private void refreshStats()
         {
+            string kind = usesLoopback(audioManager.AudioDevice.Value) ? "loopback" : "output";
+
             if (hitMs.Count == 0)
             {
-                statsText.Text = $"loopback hits: 0 / {fireSeq}";
+                statsText.Text = $"{kind} hits: 0 / {fireSeq}";
                 return;
             }
 
-            statsText.Text = $"loopback hits: {hitMs.Count}/{fireSeq}  avg={hitMs.Average():F1} ms  min={hitMs.Min():F1}  max={hitMs.Max():F1}";
+            statsText.Text = $"{kind} hits: {hitMs.Count}/{fireSeq}  avg={hitMs.Average():F1} ms  min={hitMs.Min():F1}  max={hitMs.Max():F1}";
         }
 
         private static double nowMs() => System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
