@@ -18,8 +18,8 @@ using osu.Framework.Logging;
 using osuTK;
 using osuTK.Input;
 using SDL;
-using RectangleF = osu.Framework.Graphics.Primitives.RectangleF;
 using static SDL.SDL3;
+using RectangleF = osu.Framework.Graphics.Primitives.RectangleF;
 
 namespace osu.Framework.Platform.SDL3
 {
@@ -252,7 +252,7 @@ namespace osu.Framework.Platform.SDL3
             SDL_StartTextInputWithProperties(SDLWindowHandle, props).LogErrorIfFailed();
         });
 
-        public void StopTextInput() => ScheduleCommand(() => SDL_StopTextInput(SDLWindowHandle).LogErrorIfFailed());
+        public virtual void StopTextInput() => ScheduleCommand(() => SDL_StopTextInput(SDLWindowHandle).LogErrorIfFailed());
 
         /// <summary>
         /// Resets internal state of the platform-native IME.

@@ -96,6 +96,18 @@ namespace osu.Framework.Platform
         event Action? KeymapChanged;
 
         /// <summary>
+        /// Overrides whether input method composition is allowed for this window.
+        /// </summary>
+        /// <param name="allowed">
+        /// Whether input method composition is allowed, or <see langword="null"/> to use the active text input session's setting
+        /// or the platform default when no text input session is active.
+        /// </param>
+        /// <remarks>Platforms without runtime input method control may ignore this request.</remarks>
+        void SetImeAllowedOverride(bool? allowed)
+        {
+        }
+
+        /// <summary>
         /// Invoked when the user drops a file into the window.
         /// </summary>
         event Action<string>? DragDrop;

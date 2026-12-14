@@ -11,8 +11,8 @@ using osu.Framework.Platform.SDL3;
 using osu.Framework.Platform.Windows.Native;
 using osuTK;
 using SDL;
-using Icon = osu.Framework.Platform.Windows.Native.Icon;
 using static SDL.SDL3;
+using Icon = osu.Framework.Platform.Windows.Native.Icon;
 
 namespace osu.Framework.Platform.Windows
 {
@@ -28,6 +28,8 @@ namespace osu.Framework.Platform.Windows
 
         private Icon? smallIcon;
         private Icon? largeIcon;
+        private TextInputProperties? currentTextInputProperties;
+        private bool? imeAllowedOverride;
 
         /// <summary>
         /// Whether to apply the <see cref="windows_borderless_width_hack"/>.
@@ -94,8 +96,37 @@ namespace osu.Framework.Platform.Windows
 
         public override void StartTextInput(TextInputProperties properties)
         {
+            currentTextInputProperties = properties;
             base.StartTextInput(properties);
-            ScheduleCommand(() => Imm.SetImeAllowed(WindowHandle, properties.Type.SupportsIme() && properties.AllowIme));
+            updateImeAllowed();
+        }
+
+        public override void StopTextInput()
+        {
+            currentTextInputProperties = null;
+            base.StopTextInput();
+            updateImeAllowed();
+        }
+
+        public void SetImeAllowedOverride(bool? allowed)
+        {
+            imeAllowedOverride = allowed;
+            updateImeAllowed();
+        }
+
+        private void updateImeAllowed()
+        {
+            bool allowed = imeAllowedOverride
+                           ?? (currentTextInputProperties is not TextInputProperties properties
+                               || properties.Type.SupportsIme() && properties.AllowIme);
+
+            ScheduleCommand(() =>
+            {
+                if (!allowed)
+                    Imm.CancelComposition(WindowHandle);
+
+                Imm.SetImeAllowed(WindowHandle, allowed);
+            });
         }
 
         public override void ResetIme() => ScheduleCommand(() => Imm.CancelComposition(WindowHandle));
