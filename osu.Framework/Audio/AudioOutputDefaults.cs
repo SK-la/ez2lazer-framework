@@ -12,23 +12,29 @@ namespace osu.Framework.Audio
         public const int DEFAULT_ASIO_BUFFER_SIZE = 128;
 
         /// <summary>
-        /// Auto exclusive buffer: the audio thread tries a ladder from
-        /// <see cref="WASAPI_EXCLUSIVE_MIN_BUFFER_MS"/> up to <see cref="WASAPI_EXCLUSIVE_MAX_BUFFER_MS"/>.
+        /// Exclusive buffer is left to the device default period.
         /// </summary>
         public const int WASAPI_EXCLUSIVE_AUTO = 0;
 
+        /// <summary>
+        /// Single exclusive attempt used when the device period cannot be read, in milliseconds.
+        /// </summary>
         public const int WASAPI_EXCLUSIVE_MIN_BUFFER_MS = 10;
+
         public const int WASAPI_EXCLUSIVE_STEP_BUFFER_MS = 20;
         public const int WASAPI_EXCLUSIVE_MAX_BUFFER_MS = 40;
 
         public static int WasapiExclusivePeriodMs(int bufferMs) => Math.Clamp(bufferMs / 4, 2, 10);
 
         /// <summary>
-        /// Requested shared-mode latency for the default NAudio WASAPI output path (milliseconds).
-        /// Combined with preferred (non-required) <c>WithLowLatency()</c> so IAudioClient3 can negotiate
-        /// a smaller period when available, otherwise standard shared mode is used.
+        /// Shared-mode latency used when the engine period cannot be read, in milliseconds.
         /// </summary>
         public const int DEFAULT_NAUDIO_LATENCY_MS = 10;
+
+        /// <summary>
+        /// Classic BASS device buffer on hosts that do not report a settable period, in milliseconds.
+        /// </summary>
+        public const int CLASSIC_DEVICE_BUFFER_MS = 10;
 
         /// <summary>
         /// MMCSS task name for the NAudio render thread. NAudio only registers the thread with MMCSS when a

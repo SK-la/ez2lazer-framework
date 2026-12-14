@@ -35,6 +35,7 @@ namespace osu.Framework.iOS
         public IOSGameHost()
             : base(string.Empty)
         {
+            IOSAudioSessionCapabilities.Register();
         }
 
         protected override IWindow CreateWindow(GraphicsSurfaceType preferredSurface)
