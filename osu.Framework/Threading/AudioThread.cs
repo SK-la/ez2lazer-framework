@@ -437,9 +437,15 @@ namespace osu.Framework.Threading
             if (outputMode == AudioOutputMode.Default && !useNAudioDefault)
             {
                 classicSampleRate = Manager?.OutputSampleRate.Value ?? 0;
+                int classicFrames = Manager?.OutputBufferFrames.Value ?? 0;
 
-                if (!tryApplyClassicHostFormat(latencyDeviceName, classicSampleRate, Manager?.OutputBufferFrames.Value ?? 0))
-                    return false;
+                if (!tryApplyClassicHostFormat(latencyDeviceName, classicSampleRate, classicFrames))
+                {
+                    Logger.Log(
+                        $"Output format {classicSampleRate} Hz / {classicFrames} frames was not applied on this device. Keeping the device default.",
+                        name: "audio",
+                        level: LogLevel.Important);
+                }
             }
 
             if (!tryInitBassDevice(bassHostDeviceId, classicSampleRate))
@@ -580,10 +586,10 @@ namespace osu.Framework.Threading
                     return MacOSHostAudioFormatQuery.TryApplyOutput(deviceName, sampleRate, bufferFrames);
 
                 case RuntimeInfo.Platform.iOS:
-                    return HostAudioSessionControl.Apply?.Invoke(sampleRate, bufferFrames) ?? false;
+                    return HostAudioSessionControl.Apply?.Invoke(sampleRate, bufferFrames) ?? true;
 
                 default:
-                    return false;
+                    return true;
             }
         }
 

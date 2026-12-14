@@ -257,7 +257,8 @@ namespace osu.Framework.Audio
             string driver = tryGetBassDriver(deviceName);
             string endpoint = WindowsAudioFormatQuery.TryResolvePlaybackEndpointId(string.IsNullOrEmpty(driver) ? null : driver);
             var rates = WasapiExclusiveFormatList.GetSampleRates(endpoint);
-            int rate = sampleRate > 0 && rates.Contains(sampleRate) ? sampleRate : WasapiExclusiveFormatList.PreferredRate(rates);
+            int rate = sampleRate > 0 ? sampleRate : OutputSampleRate.Value;
+            rate = rate > 0 && rates.Contains(rate) ? rate : WasapiExclusiveFormatList.PreferredRate(rates);
 
             var device = WindowsAudioFormatQuery.TryOpenPlaybackDevice(driver);
 

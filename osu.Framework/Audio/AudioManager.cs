@@ -260,7 +260,7 @@ namespace osu.Framework.Audio
         private ImmutableList<string> previousAsioDeviceNames = ImmutableList<string>.Empty;
 
         private static int asioNativeUnavailableLogged;
-        private static bool classicDevicePeriodOverridden;
+        private static int? classicDevicePeriodBeforeOverride;
 
         private const string legacy_type_bass = "BASS";
         private const string legacy_type_wasapi_shared = "WASAPI Shared";
@@ -1259,18 +1259,18 @@ namespace osu.Framework.Audio
                      && RuntimeInfo.OS != RuntimeInfo.Platform.Windows
                      && OutputBufferFrames.Value > 0)
             {
+                classicDevicePeriodBeforeOverride ??= Bass.GetConfig(ManagedBass.Configuration.DevicePeriod);
                 Bass.Configure(ManagedBass.Configuration.DevicePeriod, -OutputBufferFrames.Value);
                 Bass.DeviceBufferLength = 1;
-                classicDevicePeriodOverridden = true;
             }
             else
             {
                 // Setting the period on every init changes macOS completion after a device switch.
-                // Only restore it after a custom frame period was applied.
-                if (classicDevicePeriodOverridden)
+                // Put back the value BASS had before the first custom frame count.
+                if (classicDevicePeriodBeforeOverride is int originalPeriod)
                 {
-                    Bass.Configure(ManagedBass.Configuration.DevicePeriod, AudioOutputDefaults.CLASSIC_DEVICE_BUFFER_MS);
-                    classicDevicePeriodOverridden = false;
+                    Bass.Configure(ManagedBass.Configuration.DevicePeriod, originalPeriod);
+                    classicDevicePeriodBeforeOverride = null;
                 }
 
                 Bass.DeviceBufferLength = AudioOutputDefaults.CLASSIC_DEVICE_BUFFER_MS;
