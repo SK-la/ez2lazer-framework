@@ -14,10 +14,9 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using BenchmarkDotNet.Attributes;
-using NUnit.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Configuration;
+using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Colour;
 using osu.Framework.Graphics.Containers;
@@ -35,8 +34,6 @@ using osu.Framework.Statistics;
 using osu.Framework.Testing;
 using osu.Framework.Text;
 using osu.Framework.Utils;
-using osuTK;
-using osuTK.Graphics;
 
 namespace osu.Framework.Benchmarks
 {
@@ -49,6 +46,8 @@ namespace osu.Framework.Benchmarks
         private const int row_count = 28;
         private const int row_height = 28;
         private const int visible_row_count = 24;
+        private const double p95_allowed_regression_fraction = 0.10;
+        private const double p95_allowed_regression_milliseconds = 8;
         private const int pair_alphabet_first = 0x20;
         private const int pair_alphabet_length = 95;
         private const int multipage_store_count = 16;
@@ -145,121 +144,28 @@ namespace osu.Framework.Benchmarks
 
         private static class ColdBurstReport
         {
-            internal readonly record struct Sample
-            {
-                public Sample(GlyphRenderingMode Mode,
-                              string Device,
-                              double UpdateP95,
-                              double UpdateMax,
-                              double DrawP95,
-                              double DrawMax,
-                              double GpuP95,
-                              double GpuMax,
-                              double FrameP95,
-                              double FrameMax,
-                              double AllRowsVisibleMs,
-                              double FirstRowVisibleMs,
-                              double RowVisibleP95,
-                              int Pages,
-                              int Glyphs,
-                              int Fallbacks,
-                              GlyphUploadDiagnostics.Snapshot Diagnostics,
-                              double[] FrameTimes,
-                              double[] UpdateTimes,
-                              double[] DrawTimes,
-                              double[] GpuTimes)
-                {
-                    this.Mode = Mode;
-                    this.Device = Device;
-                    this.UpdateP95 = UpdateP95;
-                    this.UpdateMax = UpdateMax;
-                    this.DrawP95 = DrawP95;
-                    this.DrawMax = DrawMax;
-                    this.GpuP95 = GpuP95;
-                    this.GpuMax = GpuMax;
-                    this.FrameP95 = FrameP95;
-                    this.FrameMax = FrameMax;
-                    this.AllRowsVisibleMs = AllRowsVisibleMs;
-                    this.FirstRowVisibleMs = FirstRowVisibleMs;
-                    this.RowVisibleP95 = RowVisibleP95;
-                    this.Pages = Pages;
-                    this.Glyphs = Glyphs;
-                    this.Fallbacks = Fallbacks;
-                    this.Diagnostics = Diagnostics;
-                    this.FrameTimes = FrameTimes;
-                    this.UpdateTimes = UpdateTimes;
-                    this.DrawTimes = DrawTimes;
-                    this.GpuTimes = GpuTimes;
-                }
-
-                public GlyphRenderingMode Mode { get; init; }
-                public string Device { get; init; }
-                public double UpdateP95 { get; init; }
-                public double UpdateMax { get; init; }
-                public double DrawP95 { get; init; }
-                public double DrawMax { get; init; }
-                public double GpuP95 { get; init; }
-                public double GpuMax { get; init; }
-                public double FrameP95 { get; init; }
-                public double FrameMax { get; init; }
-                public double AllRowsVisibleMs { get; init; }
-                public double FirstRowVisibleMs { get; init; }
-                public double RowVisibleP95 { get; init; }
-                public int Pages { get; init; }
-                public int Glyphs { get; init; }
-                public int Fallbacks { get; init; }
-                public GlyphUploadDiagnostics.Snapshot Diagnostics { get; init; }
-                public double[] FrameTimes { get; init; }
-                public double[] UpdateTimes { get; init; }
-                public double[] DrawTimes { get; init; }
-                public double[] GpuTimes { get; init; }
-
-                public void Deconstruct(out GlyphRenderingMode mode,
-                                        out string device,
-                                        out double updateP95,
-                                        out double updateMax,
-                                        out double drawP95,
-                                        out double drawMax,
-                                        out double gpuP95,
-                                        out double gpuMax,
-                                        out double frameP95,
-                                        out double frameMax,
-                                        out double allRowsVisibleMs,
-                                        out double firstRowVisibleMs,
-                                        out double rowVisibleP95,
-                                        out int pages,
-                                        out int glyphs,
-                                        out int fallbacks,
-                                        out GlyphUploadDiagnostics.Snapshot diagnostics,
-                                        out double[] frameTimes,
-                                        out double[] updateTimes,
-                                        out double[] drawTimes,
-                                        out double[] gpuTimes)
-                {
-                    mode = Mode;
-                    device = Device;
-                    updateP95 = UpdateP95;
-                    updateMax = UpdateMax;
-                    drawP95 = DrawP95;
-                    drawMax = DrawMax;
-                    gpuP95 = GpuP95;
-                    gpuMax = GpuMax;
-                    frameP95 = FrameP95;
-                    frameMax = FrameMax;
-                    allRowsVisibleMs = AllRowsVisibleMs;
-                    firstRowVisibleMs = FirstRowVisibleMs;
-                    rowVisibleP95 = RowVisibleP95;
-                    pages = Pages;
-                    glyphs = Glyphs;
-                    fallbacks = Fallbacks;
-                    diagnostics = Diagnostics;
-                    frameTimes = FrameTimes;
-                    updateTimes = UpdateTimes;
-                    drawTimes = DrawTimes;
-                    gpuTimes = GpuTimes;
-                }
-            }
-
+            internal readonly record struct Sample(
+                GlyphRenderingMode Mode,
+                string Device,
+                double UpdateP95,
+                double UpdateMax,
+                double DrawP95,
+                double DrawMax,
+                double GpuP95,
+                double GpuMax,
+                double FrameP95,
+                double FrameMax,
+                double AllRowsVisibleMs,
+                double FirstRowVisibleMs,
+                double RowVisibleP95,
+                int Pages,
+                int Glyphs,
+                int Fallbacks,
+                GlyphUploadDiagnostics.Snapshot Diagnostics,
+                double[] FrameTimes,
+                double[] UpdateTimes,
+                double[] DrawTimes,
+                double[] GpuTimes);
             private static readonly List<Sample> samples = new List<Sample>();
             private static bool paired;
 
@@ -693,6 +599,9 @@ namespace osu.Framework.Benchmarks
             private readonly int[] uploadPixelSamples = new int[multipage_sample_frames];
             private int measuredFrames;
             private int framesToMeasure;
+            public Action? FrameDrawn;
+
+            public BenchmarkHost(string path)
             private long managedHeapAtSampleStart;
             private long workingSetAtSampleStart;
             private long peakRgbaTextureBytes;
@@ -721,6 +630,8 @@ namespace osu.Framework.Benchmarks
                 Config.SetValue(FrameworkSetting.GlyphRenderingMode, RequestedGlyphRenderingMode);
             }
 
+            public long PeakTrackedTextureBytes { get; private set; }
+
             public void StartSample(int frames)
             {
                 measuredFrames = 0;
@@ -740,6 +651,8 @@ namespace osu.Framework.Benchmarks
             {
                 Array.Clear(FrameStatistics.COUNTERS);
                 base.DrawFrame();
+                FrameDrawn?.Invoke();
+                PeakTrackedTextureBytes = Math.Max(PeakTrackedTextureBytes, rgbaBytes.Value + arrayBytes.Value);
                 peakRgbaTextureBytes = Math.Max(peakRgbaTextureBytes, rgbaBytes.Value);
                 peakGlyphArrayTextureBytes = Math.Max(peakGlyphArrayTextureBytes, arrayBytes.Value);
 
@@ -754,15 +667,38 @@ namespace osu.Framework.Benchmarks
                 }
             }
 
-            public void Report(string scenario, OffscreenFrameRecording recording)
+            public void Report(string scenario, OffscreenFrameRecording recording, int r8Glyphs = 0, int r8Fallbacks = 0)
             {
+                double[] updateTimes = recording.UpdateTimes.ToArray();
+                double[] drawTimes = recording.DrawTimes.ToArray();
+                double[] gpuTimes = recording.GpuTimes.ToArray();
                 long managedHeapAtSampleEnd = GC.GetTotalMemory(forceFullCollection: false);
                 long workingSetAtSampleEnd = Environment.WorkingSet;
                 double[] frameTimes = new double[recording.Frames];
-                for (int i = 0; i < frameTimes.Length; i++)
-                    frameTimes[i] = recording.UpdateTimes[i] + recording.DrawTimes[i] + recording.GpuTimes[i];
 
+                for (int i = 0; i < frameTimes.Length; i++)
+                    frameTimes[i] = updateTimes[i] + drawTimes[i] + gpuTimes[i];
+
+                Array.Sort(updateTimes);
+                Array.Sort(drawTimes);
+                Array.Sort(gpuTimes);
                 Array.Sort(frameTimes);
+
+                Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "{0} update max/p50/p95 {1:F3}/{2:F3}/{3:F3} ms; draw max/p95 {4:F3}/{5:F3} ms; GPU max/p95 {6:F3}/{7:F3} ms; frame max/p50/p95/p99 {8:F3}/{9:F3}/{10:F3}/{11:F3} ms; managed bytes/frame {12:F0}.",
+                    scenario,
+                    updateTimes[^1],
+                    percentile(updateTimes, 0.50),
+                    percentile(updateTimes, 0.95),
+                    drawTimes[^1],
+                    percentile(drawTimes, 0.95),
+                    gpuTimes[^1],
+                    percentile(gpuTimes, 0.95),
+                    frameTimes[^1],
+                    percentile(frameTimes, 0.50),
+                    percentile(frameTimes, 0.95),
+                    percentile(frameTimes, 0.99),
+                    recording.AllocatedBytes.Average()));
                 Console.WriteLine(FormattableString.Invariant(
                     $"{scenario} frame p50/p95/p99 (n={recording.Frames}) {percentile(0.50):F3}/{percentile(0.95):F3}/{percentile(0.99):F3} ms; managed bytes/frame {recording.AllocatedBytes.Average():F0}."));
                 Console.WriteLine(FormattableString.Invariant(
@@ -808,7 +744,549 @@ namespace osu.Framework.Benchmarks
                         $"{counter}/frame p50/p95/p99 {percentileLong(values, 0.50)}/{percentileLong(values, 0.95)}/{percentileLong(values, 0.99)}; mean {values.Average():F2}."));
                 }
 
+                Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "Texture-bind flushes/frame {0:F2}; peak tracked texture payload {1:N0} bytes; R8 glyphs {2}; R8 fallbacks {3}.",
+                    flushSamples.Take(recording.Frames).Average(),
+                    PeakTrackedTextureBytes,
+                    r8Glyphs,
+                    r8Fallbacks));
+
+                static double percentile(double[] sorted, double fraction) => sorted[(int)Math.Ceiling(fraction * sorted.Length) - 1];
+            }
+        }
+
+        private static class WaveReport
+        {
+            internal readonly record struct Sample(
+                GlyphRenderingMode Mode,
+                string Device,
+                double FirstVisibleMs,
+                double AllWavesMs,
+                double PostUpdateP95,
+                double PostUpdateMax,
+                double PostDrawP95,
+                double PostDrawMax,
+                double PostGpuP95,
+                double PostGpuMax,
+                double PostFrameP95,
+                double PostFrameMax,
+                int Fallbacks);
+
+            private static readonly List<Sample> samples = new List<Sample>();
+
+            public static void Begin() => samples.Clear();
+
+            public static void Add(Sample sample) => samples.Add(sample);
+
+            public static void Write()
+            {
+                Sample[] rgba = samples.Where(sample => sample.Mode == GlyphRenderingMode.RGBAGlyph).ToArray();
+                Sample[] r8 = samples.Where(sample => sample.Mode == GlyphRenderingMode.R8Glyph).ToArray();
+
+                if (rgba.Length == 0 || r8.Length == 0)
+                    return;
+
+                Console.WriteLine($"Wave device: {rgba[0].Device}");
                 Console.WriteLine(FormattableString.Invariant(
+                    $"First visible ms RGBA [{join(rgba, sample => sample.FirstVisibleMs)}] R8 [{join(r8, sample => sample.FirstVisibleMs)}]."));
+                Console.WriteLine(FormattableString.Invariant(
+                    $"First visible to all waves ms RGBA [{join(rgba, sample => sample.AllWavesMs)}] R8 [{join(r8, sample => sample.AllWavesMs)}]."));
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Post-visible frame P95/max RGBA {rgba.Max(sample => sample.PostFrameP95):F1}/{rgba.Max(sample => sample.PostFrameMax):F1} ms; R8 {r8.Max(sample => sample.PostFrameP95):F1}/{r8.Max(sample => sample.PostFrameMax):F1} ms."));
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Post-visible update P95/max RGBA {rgba.Max(sample => sample.PostUpdateP95):F1}/{rgba.Max(sample => sample.PostUpdateMax):F1}; draw {rgba.Max(sample => sample.PostDrawP95):F1}/{rgba.Max(sample => sample.PostDrawMax):F1}; GPU {rgba.Max(sample => sample.PostGpuP95):F1}/{rgba.Max(sample => sample.PostGpuMax):F1}."));
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Post-visible update P95/max R8 {r8.Max(sample => sample.PostUpdateP95):F1}/{r8.Max(sample => sample.PostUpdateMax):F1}; draw {r8.Max(sample => sample.PostDrawP95):F1}/{r8.Max(sample => sample.PostDrawMax):F1}; GPU {r8.Max(sample => sample.PostGpuP95):F1}/{r8.Max(sample => sample.PostGpuMax):F1}."));
+
+                static string join(Sample[] runs, Func<Sample, double> select)
+                    => string.Join(", ", runs.Select(sample => select(sample).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)));
+            }
+        }
+
+        private sealed partial class WaveBurstGame : Game
+        {
+            private const int first_rows = 8;
+            private const int later_waves = 4;
+            private const int rows_per_wave = 8;
+            private const int glyphs_per_row = 12;
+            private const int wave_gap_frames = 6;
+            private const int recorded_frames = 360;
+
+            private readonly BenchmarkHost host;
+            private readonly string fontPath;
+            private readonly GlyphRenderingMode glyphRenderingMode;
+            private readonly Container rows = new Container { RelativeSizeAxes = Axes.Both };
+            private readonly List<SpriteText>[] waves = new List<SpriteText>[1 + later_waves];
+            private readonly int[] waveAddedFrame = new int[1 + later_waves];
+            private readonly int[] waveReadyFrame = new int[1 + later_waves];
+            private string[] titles = Array.Empty<string>();
+            private bool started;
+            private int frameIndex;
+            private int wavesAdded;
+            private int nextWaveFrame = int.MaxValue;
+            private long startedAt;
+            private double firstVisibleMs = -1;
+            private double allWavesMs = -1;
+
+            [Resolved]
+            private FrameworkConfigManager config { get; set; } = null!;
+
+            public WaveBurstGame(BenchmarkHost host, string fontPath, GlyphRenderingMode glyphRenderingMode)
+            {
+                this.host = host;
+                this.fontPath = fontPath;
+                this.glyphRenderingMode = glyphRenderingMode;
+
+                for (int i = 0; i < waves.Length; i++)
+                {
+                    waves[i] = new List<SpriteText>();
+                    waveAddedFrame[i] = -1;
+                    waveReadyFrame[i] = -1;
+                }
+            }
+
+            [BackgroundDependencyLoader]
+            private void load()
+            {
+                config.GetBindable<GlyphRenderingMode>(FrameworkSetting.GlyphRenderingMode).Value = glyphRenderingMode;
+
+                var outlineFont = new OutlineFont(new ResourceStore<byte[]>(new FileResourceStore(fontPath)), Path.GetFileNameWithoutExtension(fontPath))
+                {
+                    Resolution = 100
+                };
+                var glyphStore = new OutlineGlyphStore(outlineFont, nameOverride: "Cold");
+                glyphStore.LoadFontAsync().WaitSafely();
+                Fonts.AddTextureSource(glyphStore);
+
+                const int needed = (1 + later_waves) * rows_per_wave * glyphs_per_row;
+                var codepoints = new List<int>(needed);
+
+                for (int codepoint = 0x4e00; codepoint <= 0x9fff && codepoints.Count < needed; codepoint++)
+                {
+                    if (glyphStore.HasGlyph(codepoint))
+                        codepoints.Add(codepoint);
+                }
+
+                if (codepoints.Count < needed)
+                    throw new InvalidOperationException($"Font exposes {codepoints.Count} BMP Han glyphs, fewer than {needed}.");
+
+                titles = new string[needed / glyphs_per_row];
+
+                for (int row = 0; row < titles.Length; row++)
+                {
+                    titles[row] = string.Create(glyphs_per_row, (codepoints, row, glyphs_per_row), static (span, state) =>
+                    {
+                        for (int i = 0; i < span.Length; i++)
+                            span[i] = (char)state.codepoints[(state.row * state.glyphs_per_row) + i];
+                    });
+                }
+
+                Console.WriteLine($"{host.DeviceDescription}; wave glyphRenderingMode={glyphRenderingMode}; first={first_rows}; later={later_waves}x{rows_per_wave}; gap={wave_gap_frames} frames.");
+                Add(rows);
+            }
+
+            protected override void Update()
+            {
+                base.Update();
+
+                if (!started)
+                {
+                    addWave();
+                    host.StartRecording(recorded_frames);
+                    startedAt = Stopwatch.GetTimestamp();
+                    started = true;
+                }
+                else if (firstVisibleMs >= 0 && wavesAdded <= later_waves && frameIndex >= nextWaveFrame)
+                {
+                    addWave();
+                    nextWaveFrame = frameIndex + wave_gap_frames;
+                }
+
+                int recorded = frameIndex;
+                markReady(recorded);
+
+                if (host.TakeRecording() is OffscreenFrameRecording recording)
+                    finish(recording);
+
+                frameIndex++;
+            }
+
+            private void addWave()
+            {
+                int wave = wavesAdded++;
+                waveAddedFrame[wave] = frameIndex;
+                int rowBase = wave * rows_per_wave;
+
+                for (int row = 0; row < rows_per_wave; row++)
+                {
+                    var text = new SpriteText
+                    {
+                        Text = titles[rowBase + row],
+                        Font = new FontUsage("Cold", 21),
+                        X = 24,
+                        Y = ((wave * rows_per_wave) + row) * row_height
+                    };
+                    waves[wave].Add(text);
+                    rows.Add(text);
+                }
+            }
+
+            private void markReady(int recorded)
+            {
+                outer: for (int wave = 0; wave < wavesAdded; wave++)
+                {
+                    if (waveReadyFrame[wave] >= 0)
+                        continue;
+
+                    for (int i = 0; i < waves[wave].Count; i++)
+                    {
+                        if (!waves[wave][i].IsGlyphDrawReady)
+                        {
+                            continue outer;
+                        }
+                    }
+
+                    waveReadyFrame[wave] = recorded;
+
+                    if (wave == 0)
+                    {
+                        firstVisibleMs = Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+                        nextWaveFrame = recorded + wave_gap_frames;
+                    }
+                }
+
+                if (allWavesMs < 0 && wavesAdded == 1 + later_waves && Array.IndexOf(waveReadyFrame, -1) < 0)
+                    allWavesMs = Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds - firstVisibleMs;
+            }
+
+            private void finish(OffscreenFrameRecording recording)
+            {
+                int firstFrame = waveReadyFrame[0] < 0 ? 0 : waveReadyFrame[0];
+                int last = recording.Frames;
+                int postCount = Math.Max(0, last - firstFrame);
+                double[] update = new double[postCount];
+                double[] draw = new double[postCount];
+                double[] gpu = new double[postCount];
+                double[] frame = new double[postCount];
+
+                for (int i = 0; i < postCount; i++)
+                {
+                    int source = firstFrame + i;
+                    update[i] = recording.UpdateTimes[source];
+                    draw[i] = recording.DrawTimes[source];
+                    gpu[i] = recording.GpuTimes[source];
+                    frame[i] = update[i] + draw[i] + gpu[i];
+                }
+
+                double updateP95 = percentile(update);
+                double drawP95 = percentile(draw);
+                double gpuP95 = percentile(gpu);
+                double frameP95 = percentile(frame);
+
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Wave {glyphRenderingMode}: first visible={firstVisibleMs:F1} ms; first-to-all-waves={allWavesMs:F1} ms; post update p95/max {updateP95:F2}/{max(update):F2}; draw {drawP95:F2}/{max(draw):F2}; GPU {gpuP95:F2}/{max(gpu):F2}; frame {frameP95:F2}/{max(frame):F2}; fallbacks={Fonts.GlyphTextureArrayFallbackCount}."));
+
+                for (int wave = 1; wave < waveReadyFrame.Length; wave++)
+                {
+                    int from = waveAddedFrame[wave];
+                    int to = waveReadyFrame[wave];
+                    double waveMax = 0;
+
+                    if (from >= 0 && to >= from)
+                    {
+                        for (int index = from; index <= to && index < recording.Frames; index++)
+                        {
+                            waveMax = Math.Max(waveMax,
+                                recording.UpdateTimes[index] + recording.DrawTimes[index] + recording.GpuTimes[index]);
+                        }
+                    }
+
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"  wave {wave}: added frame {from}, ready frame {to}, span {(from < 0 || to < 0 ? -1 : to - from)} frames, frame max {waveMax:F1} ms."));
+                }
+
+                WaveReport.Add(new WaveReport.Sample(
+                    glyphRenderingMode,
+                    host.DeviceDescription,
+                    firstVisibleMs,
+                    allWavesMs,
+                    updateP95,
+                    max(update),
+                    drawP95,
+                    max(draw),
+                    gpuP95,
+                    max(gpu),
+                    frameP95,
+                    max(frame),
+                    Fonts.GlyphTextureArrayFallbackCount));
+                host.Exit();
+
+                static double max(double[] values) => values.Length == 0 ? 0 : values.Max();
+
+                static double percentile(double[] values)
+                {
+                    if (values.Length == 0)
+                        return 0;
+
+                    double[] sorted = values.ToArray();
+                    Array.Sort(sorted);
+                    return sorted[(int)Math.Ceiling(0.95 * sorted.Length) - 1];
+                }
+            }
+        }
+
+        private sealed partial class ColdBurstGame : Game
+        {
+            private readonly BenchmarkHost host;
+            private readonly string fontPath;
+            private readonly int rowBurst;
+            private readonly int glyphsPerRow;
+            private readonly int recordedFrames;
+            private readonly GlyphRenderingMode glyphRenderingMode;
+            private readonly bool warmBeforeBurst;
+            private readonly Container rows = new Container { RelativeSizeAxes = Axes.Both };
+            private readonly List<SpriteText> texts = new List<SpriteText>();
+            private readonly int[] rowReadyFrames;
+            private readonly int[] rowReadyCandidateFrames;
+            private readonly long[] rowReadyTimestamps;
+            private SpriteText? warmText;
+            private string[] titles = Array.Empty<string>();
+            private int warmFrames;
+            private bool burstAdded;
+            private int nextRecordedFrame;
+            private int readyFrame = -1;
+            private long burstStartedAt;
+            private double readyElapsedMilliseconds;
+            private GlyphUploadDiagnostics.Snapshot diagnosticsAtBurst;
+
+            [Resolved]
+            private FrameworkConfigManager config { get; set; } = null!;
+
+            public ColdBurstGame(BenchmarkHost host,
+                                 string fontPath,
+                                 int rowBurst,
+                                 int glyphsPerRow,
+                                 int recordedFrames,
+                                 GlyphRenderingMode glyphRenderingMode,
+                                 bool warmBeforeBurst)
+            {
+                this.host = host;
+                this.fontPath = fontPath;
+                this.rowBurst = rowBurst;
+                this.glyphsPerRow = glyphsPerRow;
+                this.recordedFrames = recordedFrames;
+                this.glyphRenderingMode = glyphRenderingMode;
+                this.warmBeforeBurst = warmBeforeBurst;
+                rowReadyFrames = new int[rowBurst];
+                Array.Fill(rowReadyFrames, -1);
+                rowReadyCandidateFrames = new int[rowBurst];
+                Array.Fill(rowReadyCandidateFrames, -1);
+                rowReadyTimestamps = new long[rowBurst];
+            }
+
+            [BackgroundDependencyLoader]
+            private void load()
+            {
+                config.GetBindable<GlyphRenderingMode>(FrameworkSetting.GlyphRenderingMode).Value = glyphRenderingMode;
+
+                var outlineFont = new OutlineFont(new ResourceStore<byte[]>(new FileResourceStore(fontPath)), Path.GetFileNameWithoutExtension(fontPath))
+                {
+                    Resolution = 100
+                };
+                var glyphStore = new OutlineGlyphStore(outlineFont, nameOverride: "Cold");
+                glyphStore.LoadFontAsync().WaitSafely();
+                Fonts.AddTextureSource(glyphStore);
+
+                var codepoints = new List<int>(rowBurst * glyphsPerRow);
+
+                for (int codepoint = 0x4e00; codepoint <= 0x9fff && codepoints.Count < rowBurst * glyphsPerRow; codepoint++)
+                {
+                    if (glyphStore.HasGlyph(codepoint))
+                        codepoints.Add(codepoint);
+                }
+
+                if (codepoints.Count < rowBurst * glyphsPerRow)
+                    throw new InvalidOperationException($"Font exposes {codepoints.Count} BMP Han glyphs, fewer than the {rowBurst * glyphsPerRow} required.");
+
+                titles = new string[rowBurst];
+
+                for (int row = 0; row < rowBurst; row++)
+                {
+                    titles[row] = string.Create(glyphsPerRow, (codepoints, row, glyphsPerRow), static (span, state) =>
+                    {
+                        for (int i = 0; i < span.Length; i++)
+                            span[i] = (char)state.codepoints[(state.row * state.glyphsPerRow) + i];
+                    });
+                }
+
+                Console.WriteLine(
+                    $"{host.DeviceDescription}; glyphRenderingMode={glyphRenderingMode}; warmBeforeBurst={warmBeforeBurst}; cold burst rows={rowBurst}; unique Han={codepoints.Count}; no preload.");
+                Add(rows);
+            }
+
+            protected override void Update()
+            {
+                base.Update();
+
+                if (warmText == null)
+                {
+                    warmText = new SpriteText { Text = "\u9fa0", Font = new FontUsage("Cold", 21), Alpha = warmBeforeBurst ? 1 : 0 };
+                    rows.Add(warmText);
+                    return;
+                }
+
+                if (warmBeforeBurst && warmFrames++ < 2)
+                {
+                    if (warmFrames == 2)
+                        warmText.Alpha = 0;
+
+                    return;
+                }
+
+                if (!burstAdded)
+                {
+                    host.StartRecording(recordedFrames);
+                    burstStartedAt = Stopwatch.GetTimestamp();
+                    diagnosticsAtBurst = GlyphUploadDiagnostics.Snapshot.Capture();
+                    host.FrameDrawn = recordRowVisibilityAfterDraw;
+
+                    for (int i = 0; i < titles.Length; i++)
+                    {
+                        var text = new SpriteText { Text = titles[i], Font = new FontUsage("Cold", 21), X = 24, Y = i * row_height };
+                        texts.Add(text);
+                        rows.Add(text);
+                    }
+
+                    burstAdded = true;
+                }
+
+                int frameIndex = nextRecordedFrame++;
+                int ready = 0;
+
+                for (int i = 0; i < texts.Count; i++)
+                {
+                    if (texts[i].IsGlyphDrawReady)
+                    {
+                        if (rowReadyCandidateFrames[i] < 0)
+                            rowReadyCandidateFrames[i] = frameIndex;
+
+                        ready++;
+                    }
+                }
+
+                if (host.TakeRecording() is OffscreenFrameRecording recording)
+                {
+                    int activeFrameCount = readyFrame < 0
+                        ? recording.Frames
+                        : Math.Clamp(readyFrame + 1, 1, recording.Frames);
+                    double[] updateTimes = recording.UpdateTimes.Take(activeFrameCount).ToArray();
+                    double[] drawTimes = recording.DrawTimes.Take(activeFrameCount).ToArray();
+                    double[] gpuTimes = recording.GpuTimes.Take(activeFrameCount).ToArray();
+                    double[] frameTimes = new double[activeFrameCount];
+
+                    for (int i = 0; i < frameTimes.Length; i++)
+                        frameTimes[i] = updateTimes[i] + drawTimes[i] + gpuTimes[i];
+
+                    double[] sortedUpdate = updateTimes.ToArray();
+                    double[] sortedDraw = drawTimes.ToArray();
+                    double[] sortedGpu = gpuTimes.ToArray();
+                    double[] sortedFrame = frameTimes.ToArray();
+                    Array.Sort(sortedUpdate);
+                    Array.Sort(sortedDraw);
+                    Array.Sort(sortedGpu);
+                    Array.Sort(sortedFrame);
+
+                    int peakUpdateFrame = 0;
+
+                    for (int i = 1; i < updateTimes.Length; i++)
+                    {
+                        if (updateTimes[i] > updateTimes[peakUpdateFrame])
+                            peakUpdateFrame = i;
+                    }
+
+                    string readyText = readyFrame < 0
+                        ? $"visible rows={ready}/{titles.Length} within {recording.Frames} frames"
+                        : $"all rows visible after GPU completion at recorded frame {readyFrame} ({readyElapsedMilliseconds:F1} ms wall time)";
+
+                    double[] sortedRowReadyTimes = rowReadyTimestamps.Where(timestamp => timestamp != 0)
+                                                                     .Select(timestamp => Stopwatch.GetElapsedTime(burstStartedAt, timestamp).TotalMilliseconds)
+                                                                     .Order()
+                                                                     .ToArray();
+                    string rowReadyText = sortedRowReadyTimes.Length == rowBurst
+                        ? FormattableString.Invariant(
+                            $"first row visible={sortedRowReadyTimes[0]:F1} ms, per-row visible p95={percentile(sortedRowReadyTimes, 0.95):F1} ms, all rows visible={readyElapsedMilliseconds:F1} ms ({readyFrame + 1} frames)")
+                        : $"visible rows={sortedRowReadyTimes.Length}/{rowBurst}";
+
+                    Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "Active load ({0} frames) update p95/max {1:F3}/{2:F3} ms (peak frame {3}); draw p95/max {4:F3}/{5:F3} ms; GPU p95/max {6:F3}/{7:F3} ms; frame p95/max {8:F3}/{9:F3} ms; {10}; {11}.",
+                        activeFrameCount,
+                        percentile(sortedUpdate, 0.95),
+                        updateTimes.Max(),
+                        peakUpdateFrame,
+                        percentile(sortedDraw, 0.95),
+                        drawTimes.Max(),
+                        percentile(sortedGpu, 0.95),
+                        gpuTimes.Max(),
+                        percentile(sortedFrame, 0.95),
+                        frameTimes.Max(),
+                        readyText,
+                        rowReadyText));
+                    GlyphUploadDiagnostics.Snapshot diagnostics = GlyphUploadDiagnostics.Snapshot.Capture().Minus(diagnosticsAtBurst);
+                    Console.WriteLine(
+                        $"R8 pages={Fonts.GlyphTextureArrayPageCount}; glyphs={Fonts.GlyphTextureArrayGlyphCount}; fallbacks={Fonts.GlyphTextureArrayFallbackCount}; peak tracked texture payload={host.PeakTrackedTextureBytes:N0} B.");
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"Glyph budget deferrals={diagnostics.DeferredGlyphLoads}; raster={Stopwatch.GetElapsedTime(0, diagnostics.RasterTicks).TotalMilliseconds:F1} ms; frame-start upload={Stopwatch.GetElapsedTime(0, diagnostics.UploadTicks).TotalMilliseconds:F1} ms; mip={Stopwatch.GetElapsedTime(0, diagnostics.MipmapTicks).TotalMilliseconds:F1} ms; gpu wait before upload={Stopwatch.GetElapsedTime(0, diagnostics.GpuWaitTicks).TotalMilliseconds:F1} ms; staging slots recycled after submit={diagnostics.StagingSlotRecycled}; staging reuse blocked={diagnostics.StagingReuseBlocked}; page staging fallbacks={diagnostics.PageStagingFallbacks}."));
+                    ColdBurstReport.Add(new ColdBurstReport.Sample(
+                        glyphRenderingMode,
+                        host.DeviceDescription,
+                        percentile(sortedUpdate, 0.95),
+                        updateTimes.Max(),
+                        percentile(sortedDraw, 0.95),
+                        drawTimes.Max(),
+                        percentile(sortedGpu, 0.95),
+                        gpuTimes.Max(),
+                        percentile(sortedFrame, 0.95),
+                        frameTimes.Max(),
+                        readyFrame < 0 ? -1 : readyElapsedMilliseconds,
+                        sortedRowReadyTimes.Length == 0 ? -1 : sortedRowReadyTimes[0],
+                        sortedRowReadyTimes.Length == rowBurst ? percentile(sortedRowReadyTimes, 0.95) : -1,
+                        Fonts.GlyphTextureArrayPageCount,
+                        Fonts.GlyphTextureArrayGlyphCount,
+                        Fonts.GlyphTextureArrayFallbackCount,
+                        diagnostics,
+                        frameTimes.ToArray(),
+                        updateTimes.ToArray(),
+                        drawTimes.ToArray(),
+                        gpuTimes.ToArray()));
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"First updates: {string.Join(", ", updateTimes.Take(12).Select(time => time.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)))}"));
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"Updates >= 2 ms: {string.Join(", ", updateTimes.Select((time, index) => (time, index)).Where(sample => sample.time >= 2).Select(sample => $"{sample.index}:{sample.time:F2}"))}"));
+                    host.Exit();
+                }
+
+                static double percentile(double[] sorted, double fraction) => sorted[(int)Math.Ceiling(fraction * sorted.Length) - 1];
+            }
+
+            private void recordRowVisibilityAfterDraw()
+            {
+                int drawnFrame = nextRecordedFrame - 1;
+                long drawnAt = Stopwatch.GetTimestamp();
+
+                for (int i = 0; i < rowReadyFrames.Length; i++)
+                {
+                    if (rowReadyFrames[i] >= 0 || rowReadyCandidateFrames[i] < 0 || rowReadyCandidateFrames[i] > drawnFrame)
+                        continue;
+
+                    rowReadyFrames[i] = drawnFrame;
+                    rowReadyTimestamps[i] = drawnAt;
+                }
+
+                if (readyFrame >= 0 || Array.IndexOf(rowReadyFrames, -1) >= 0)
+                    return;
+
+                readyFrame = drawnFrame;
+                readyElapsedMilliseconds = Stopwatch.GetElapsedTime(burstStartedAt, drawnAt).TotalMilliseconds;
                     $"Texture-bind flushes/frame {flushSamples.Take(recording.Frames).Average():F2}; renderer-wide upload regions/frame p50/p95/p99 {percentileInt(uploadRegions, 0.50)}/{percentileInt(uploadRegions, 0.95)}/{percentileInt(uploadRegions, 0.99)}; upload pixels/frame p50/p95/p99 {percentileInt(uploadPixels, 0.50):N0}/{percentileInt(uploadPixels, 0.95):N0}/{percentileInt(uploadPixels, 0.99):N0}; total uploads {uploadRegions.Sum():N0} regions / {uploadPixels.Sum():N0} pixels; peak tracked payload RGBA={peakRgbaTextureBytes:N0} B, glyph array={peakGlyphArrayTextureBytes:N0} B, total={peakRgbaTextureBytes + peakGlyphArrayTextureBytes:N0} B (includes fallback textures)."));
 
                 Console.WriteLine(FormattableString.Invariant(

@@ -31,8 +31,8 @@ namespace osu.Framework.IO.Stores
             {
                 ObjectDisposedException.ThrowIf(systemFontRegistrationsDisposed, this);
                 var registration = new SystemFontRegistration(this, Renderer, size, fallbackFont);
-                systemFontRegistrations.Add(registration);
                 Interlocked.Increment(ref activeSystemFontRegistrationCount);
+                systemFontRegistrations.Add(registration);
                 return registration;
             }
         }

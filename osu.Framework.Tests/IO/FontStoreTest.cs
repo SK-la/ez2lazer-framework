@@ -10,7 +10,6 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
-using NUnit.Framework;
 using osu.Framework.Graphics.Imaging;
 using osu.Framework.Graphics.Rendering.Dummy;
 using osu.Framework.Graphics.Sprites;
@@ -69,6 +68,42 @@ namespace osu.Framework.Tests.IO
 
             for (int i = 0; i < coverage.Data.Length; i++)
                 Assert.That(coverage.Data[i], Is.EqualTo(rgba.Data[i].A), $"Coverage mismatch at pixel {i}.");
+        }
+
+        [Test]
+        public async Task TestSystemFontFallbackResolvesHangul()
+        {
+            using SKTypeface systemFallback = SKFontManager.Default.MatchCharacter("sans-serif", new[] { "ko" }, 0xd55c);
+
+            if (systemFallback == null)
+                Assert.Ignore("No installed system font provides the Hangul test character.");
+
+            using var primaryGlyphStore = new RawCachingGlyphStore(fontResourceStore, "Roboto-Regular");
+            primaryGlyphStore.CacheStorage = storage;
+            await primaryGlyphStore.LoadFontAsync().ConfigureAwait(false);
+            Assert.That(primaryGlyphStore.HasGlyph(0xd55c), Is.False);
+
+            using var fonts = new FontStore(new DummyRenderer(), store: null, scaleAdjust: 100, minFilterMode: TextureFilteringMode.Linear);
+            fonts.AddTextureSource(primaryGlyphStore);
+            fonts.EnableSystemFontFallback();
+
+            ITexturedCharacterGlyph glyph = null;
+            ITexturedCharacterGlyph boldGlyph = null;
+            ITexturedCharacterGlyph defaultFontGlyph = null;
+
+            for (int attempt = 0; attempt < 100 && (glyph == null || boldGlyph == null || defaultFontGlyph == null); attempt++)
+            {
+                glyph ??= fonts.GetForSpriteText("Roboto-Regular", 0xd55c, useGlyphTextureArray: false);
+                boldGlyph ??= fonts.GetForSpriteText("Roboto-Bold", 0xd55c, useGlyphTextureArray: false);
+                defaultFontGlyph ??= fonts.GetForSpriteText(null, 0xd55c, useGlyphTextureArray: false);
+
+                if (glyph == null || boldGlyph == null || defaultFontGlyph == null)
+                    await Task.Delay(10).ConfigureAwait(false);
+            }
+
+            Assert.That(glyph, Is.Not.Null);
+            Assert.That(boldGlyph, Is.Not.Null);
+            Assert.That(defaultFontGlyph, Is.Not.Null);
         }
 
         [TestCase(typeof(FontAwesome.Solid))]
