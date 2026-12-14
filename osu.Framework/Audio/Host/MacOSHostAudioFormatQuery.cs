@@ -12,7 +12,7 @@ namespace osu.Framework.Audio.Host
     /// <summary>
     /// Read-only Core Audio queries for device-reported stream formats on macOS.
     /// </summary>
-    internal static class MacOSHostAudioFormatQuery
+    internal static partial class MacOSHostAudioFormatQuery
     {
         private const uint k_audio_object_system_object = 1;
         private const uint k_audio_object_property_scope_global = 0x6C626C67; // 'glob'

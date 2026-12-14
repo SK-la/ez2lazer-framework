@@ -44,6 +44,7 @@ namespace osu.Framework.Audio.Wasapi
             if (mixer is not int mixerHandle || mixerHandle == 0)
             {
                 buffer.Clear();
+                keepEnginePeriod(buffer);
                 return buffer.Length;
             }
 
@@ -57,15 +58,18 @@ namespace osu.Framework.Audio.Wasapi
                 if (read < 0)
                 {
                     buffer.Clear();
+                    keepEnginePeriod(buffer);
                     return buffer.Length;
                 }
 
                 if (read > 0)
-                    EzLatencyManager.GLOBAL.ObserveOutputPath(rented, read, AcousticLevelMath.SampleFormat.IeeeFloat32);
+                    EzLatencyManager.GLOBAL.ObserveOutputPath(rented, read, AcousticLevelMath.SampleFormat.IeeeFloat32, WaveFormat.SampleRate, WaveFormat.Channels);
 
                 rented.AsSpan(0, Math.Min(read, buffer.Length)).CopyTo(buffer);
                 if (read < buffer.Length)
                     buffer[read..].Clear();
+
+                keepEnginePeriod(buffer);
 
                 // Always report a full buffer so WASAPI keeps the stream alive during silence.
                 return buffer.Length;
@@ -75,6 +79,23 @@ namespace osu.Framework.Audio.Wasapi
                 pinned.Free();
                 System.Buffers.ArrayPool<byte>.Shared.Return(rented);
             }
+        }
+
+        // Shared mode stretches the engine period when every sample is zero. The next note then waits out that longer period.
+        private static void keepEnginePeriod(Span<byte> buffer)
+        {
+            if (buffer.Length < sizeof(float) || (buffer.Length & 3) != 0)
+                return;
+
+            var samples = MemoryMarshal.Cast<byte, float>(buffer);
+
+            for (int i = 0; i < samples.Length; i++)
+            {
+                if (samples[i] != 0)
+                    return;
+            }
+
+            samples[0] = 1e-7f;
         }
     }
 }

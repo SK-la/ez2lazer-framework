@@ -30,7 +30,7 @@ using osu.Framework.Threading;
 
 namespace osu.Framework.Audio
 {
-    public class AudioManager : AudioCollectionManager<AudioComponent>
+    public partial class AudioManager : AudioCollectionManager<AudioComponent>
     {
         /// <summary>
         /// The number of BASS audio devices preceding the first real audio device.
@@ -95,9 +95,27 @@ namespace osu.Framework.Audio
         public readonly BindableBool AsioUseExternalPCM = new BindableBool(true);
 
         /// <summary>
-        /// WASAPI Exclusive buffer size in milliseconds. <see cref="AudioOutputDefaults.WASAPI_EXCLUSIVE_AUTO"/> means auto ladder.
+        /// WASAPI Exclusive buffer size in milliseconds. Zero uses the device default period.
+        /// A positive value is one attempt at that duration and is not climbed.
+        /// <see cref="OutputBufferFrames"/> wins when it is set.
         /// </summary>
         public readonly Bindable<int> WasapiExclusiveBufferMs = new Bindable<int>(AudioOutputDefaults.WASAPI_EXCLUSIVE_AUTO);
+
+        /// <summary>
+        /// Opens the shared engine on the selected period. Does not change <see cref="OutputBufferFrames"/>.
+        /// </summary>
+        public readonly BindableBool OutputLowLatency = new BindableBool();
+
+        /// <summary>
+        /// Selected buffer in frames. Zero leaves the platform default. A positive value is opened as written, including a value set in framework.ini that the detected list does not contain.
+        /// </summary>
+        public readonly Bindable<int> OutputBufferFrames = new Bindable<int>();
+
+        /// <summary>
+        /// Sample rate for outputs that can change it. Zero leaves the device rate unchanged.
+        /// ASIO continues to use <see cref="SampleRate"/>.
+        /// </summary>
+        public readonly Bindable<int> OutputSampleRate = new Bindable<int>();
 
         /// <summary>
         /// The names of all available audio devices.
@@ -242,6 +260,18 @@ namespace osu.Framework.Audio
         private ImmutableList<string> previousAsioDeviceNames = ImmutableList<string>.Empty;
 
         private static int asioNativeUnavailableLogged;
+        private static int? classicDevicePeriodBeforeOverride;
+
+        internal void RestoreClassicDevicePeriod()
+        {
+            if (classicDevicePeriodBeforeOverride is int originalPeriod)
+            {
+                Bass.Configure(ManagedBass.Configuration.DevicePeriod, originalPeriod);
+                classicDevicePeriodBeforeOverride = null;
+            }
+
+            Bass.DeviceBufferLength = AudioOutputDefaults.CLASSIC_DEVICE_BUFFER_MS;
+        }
 
         private const string legacy_type_bass = "BASS";
         private const string legacy_type_wasapi_shared = "WASAPI Shared";
@@ -249,6 +279,7 @@ namespace osu.Framework.Audio
         private const string type_asio = "ASIO";
 
         private bool syncingSelection;
+        private bool applyingOutputSettings;
 
         private void setUserBindableValueLeaseSafe<T>(Bindable<T> bindable, T newValue)
         {
@@ -459,7 +490,9 @@ namespace osu.Framework.Audio
             int? WasapiBufferMs = null,
             int? WasapiPeriodMs = null,
             int? WasapiRequestedBufferMs = null,
-            string? LastError = null);
+            string? LastError = null,
+            int BufferFrames = 0,
+            bool? RequestedLowLatency = null);
 #nullable disable
 
         private WindowsOutputRuntimeInfo windowsOutputRuntime;
@@ -549,7 +582,8 @@ namespace osu.Framework.Audio
                         string lowLatency = runtime.LowLatencyActive.HasValue
                             ? $"lowLatency={runtime.LowLatencyActive.Value}"
                             : "lowLatency=?";
-                        return $"Output: running · {rate} · {latency} · {lowLatency}";
+                        string frames = runtime.BufferFrames > 0 ? $" · {runtime.BufferFrames} frames" : string.Empty;
+                        return $"Output: running · {rate} · {latency} · {lowLatency}{frames}";
                     }
 
                     case AudioOutputMode.WasapiShared:
@@ -734,6 +768,9 @@ namespace osu.Framework.Audio
                 config.BindWith(FrameworkSetting.AudioDevice, AudioDevice);
                 config.BindWith(FrameworkSetting.AudioUseExperimentalWasapi, UseExperimentalWasapi);
                 config.BindWith(FrameworkSetting.AsioUseExternalPCM, AsioUseExternalPCM);
+                config.BindWith(FrameworkSetting.OutputLowLatency, OutputLowLatency);
+                config.BindWith(FrameworkSetting.OutputBufferFrames, OutputBufferFrames);
+                config.BindWith(FrameworkSetting.OutputSampleRate, OutputSampleRate);
                 config.BindWith(FrameworkSetting.VolumeUniversal, Volume);
                 config.BindWith(FrameworkSetting.VolumeEffect, VolumeSample);
                 config.BindWith(FrameworkSetting.VolumeMusic, VolumeTrack);
@@ -794,30 +831,69 @@ namespace osu.Framework.Audio
             // When using driver-panel settings, do not push game bindables onto the ASIO driver.
             SampleRate.ValueChanged += e =>
             {
+                if (applyingOutputSettings)
+                    return;
+
                 if (shouldApplyAsioOverrideSettings())
                     requestAsioReinitialisation($"Sample rate changed to {e.NewValue}Hz");
             };
 
             AsioBufferSize.ValueChanged += e =>
             {
+                if (applyingOutputSettings)
+                    return;
+
                 if (shouldApplyAsioOverrideSettings())
                     requestAsioReinitialisation($"ASIO buffer size changed to {e.NewValue}");
             };
 
             AsioBitDepth.ValueChanged += e =>
             {
+                if (applyingOutputSettings)
+                    return;
+
                 if (shouldApplyAsioOverrideSettings())
                     requestAsioReinitialisation($"ASIO bit depth changed to {e.NewValue}");
             };
 
             AsioUseExternalPCM.ValueChanged += e =>
             {
+                if (applyingOutputSettings)
+                    return;
+
                 requestAsioReinitialisation($"ASIO PCM mode changed to {(e.NewValue ? "external" : "internal")}");
             };
 
             WasapiExclusiveBufferMs.ValueChanged += e =>
             {
+                if (applyingOutputSettings)
+                    return;
+
                 requestWasapiExclusiveReinitialisation($"WASAPI Exclusive buffer changed to {(e.NewValue <= 0 ? "auto" : $"{e.NewValue}ms")}");
+            };
+
+            OutputLowLatency.ValueChanged += e =>
+            {
+                if (syncingSelection || applyingOutputSettings)
+                    return;
+
+                applyOutputBindableChange(e.NewValue ? "Low latency mode on" : "Low latency mode off");
+            };
+
+            OutputBufferFrames.ValueChanged += e =>
+            {
+                if (syncingSelection || applyingOutputSettings)
+                    return;
+
+                applyOutputBindableChange($"Output buffer changed to {e.NewValue} frames");
+            };
+
+            OutputSampleRate.ValueChanged += e =>
+            {
+                if (syncingSelection || applyingOutputSettings)
+                    return;
+
+                applyOutputBindableChange($"Output sample rate changed to {e.NewValue}Hz");
             };
 
             AddItem(TrackMixer = createAudioMixer(null, nameof(TrackMixer)));
@@ -1190,10 +1266,25 @@ namespace osu.Framework.Audio
                 // See https://www.un4seen.com/doc/#bass/BASS_CONFIG_DEV_BUFFER.html
                 Bass.DeviceBufferLength = 1;
             }
+            else if (outputMode == AudioOutputMode.Default
+                     && RuntimeInfo.OS != RuntimeInfo.Platform.Windows
+                     && OutputBufferFrames.Value > 0)
+            {
+                classicDevicePeriodBeforeOverride ??= Bass.GetConfig(ManagedBass.Configuration.DevicePeriod);
+                Bass.Configure(ManagedBass.Configuration.DevicePeriod, -OutputBufferFrames.Value);
+                Bass.DeviceBufferLength = 1;
+            }
             else
             {
-                // reduce latency to a known sane minimum.
-                Bass.DeviceBufferLength = 10;
+                // Setting the period on every init changes macOS completion after a device switch.
+                // Put back the value BASS had before the first custom frame count.
+                if (classicDevicePeriodBeforeOverride is int originalPeriod)
+                {
+                    Bass.Configure(ManagedBass.Configuration.DevicePeriod, originalPeriod);
+                    classicDevicePeriodBeforeOverride = null;
+                }
+
+                Bass.DeviceBufferLength = AudioOutputDefaults.CLASSIC_DEVICE_BUFFER_MS;
             }
 
             // These two likely don't have any effect because we set StreamSystem.NoBuffer on audio streams.

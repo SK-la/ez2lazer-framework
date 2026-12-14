@@ -147,6 +147,103 @@ namespace osu.Framework.Audio.EzLatency
                 return ComputeRms((IntPtr)ptr, Math.Min(bytesRecorded, buffer.Length), format);
         }
 
+        /// <summary>
+        /// First frame whose loudest sample reaches <paramref name="threshold"/>. -1 when none do.
+        /// </summary>
+        public static unsafe int FindFirstFrameAbove(ReadOnlySpan<byte> buffer, SampleFormat format, int channels, float threshold)
+        {
+            if (buffer.IsEmpty || channels <= 0 || format == SampleFormat.Unsupported)
+                return -1;
+
+            fixed (byte* pinned = buffer)
+                return FindFirstFrameAbove((IntPtr)pinned, buffer.Length, format, channels, threshold);
+        }
+
+        /// <summary>
+        /// First frame whose loudest sample reaches <paramref name="threshold"/>. -1 when none do.
+        /// </summary>
+        public static unsafe int FindFirstFrameAbove(IntPtr buffer, int bytes, SampleFormat format, int channels, float threshold)
+        {
+            if (buffer == IntPtr.Zero || bytes <= 0 || channels <= 0 || format == SampleFormat.Unsupported)
+                return -1;
+
+            int bytesPerSample = BytesPerSample(format);
+
+            if (bytesPerSample == 0)
+                return -1;
+
+            int frameBytes = bytesPerSample * channels;
+            int frames = bytes / frameBytes;
+            byte* start = (byte*)buffer;
+
+            for (int frame = 0; frame < frames; frame++)
+            {
+                if (frameReaches(start + frame * frameBytes, channels, format, threshold))
+                    return frame;
+            }
+
+            return -1;
+        }
+
+        /// <summary>
+        /// Milliseconds from the trigger to a frame inside a packet. A frame that still sits before the trigger is not the onset.
+        /// </summary>
+        public static bool TryOnsetRoundtrip(double triggerMs, double packetStartMs, int frameIndex, int sampleRate, out double roundtripMs)
+        {
+            roundtripMs = 0;
+
+            if (frameIndex < 0 || sampleRate <= 0)
+                return false;
+
+            double onsetMs = packetStartMs + frameIndex * 1000.0 / sampleRate;
+
+            if (onsetMs < triggerMs)
+                return false;
+
+            roundtripMs = onsetMs - triggerMs;
+            return true;
+        }
+
+        /// <summary>Bytes of one sample in <paramref name="format"/>, or 0 when the format is not PCM.</summary>
+        public static int BytesPerSample(SampleFormat format) => format switch
+        {
+            SampleFormat.IeeeFloat32 => 4,
+            SampleFormat.Pcm32 => 4,
+            SampleFormat.Pcm24 => 3,
+            SampleFormat.Pcm16 => 2,
+            _ => 0
+        };
+
+        private static unsafe bool frameReaches(byte* frame, int channels, SampleFormat format, float threshold)
+        {
+            for (int channel = 0; channel < channels; channel++)
+            {
+                float sample = format switch
+                {
+                    SampleFormat.IeeeFloat32 => ((float*)frame)[channel],
+                    SampleFormat.Pcm32 => ((int*)frame)[channel] / 2147483648f,
+                    SampleFormat.Pcm16 => ((short*)frame)[channel] / 32768f,
+                    SampleFormat.Pcm24 => readPcm24(frame + channel * 3) / 8388608f,
+                    _ => 0
+                };
+
+                if (Math.Abs(sample) >= threshold)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static unsafe int readPcm24(byte* sample)
+        {
+            int raw = sample[0] | (sample[1] << 8) | (sample[2] << 16);
+
+            if ((raw & 0x800000) != 0)
+                raw |= ~0xFFFFFF;
+
+            return raw;
+        }
+
         /// <summary>RMS of interleaved PCM in <paramref name="buffer"/>.</summary>
         public static unsafe float ComputeRms(ReadOnlySpan<byte> buffer, SampleFormat format)
         {

@@ -260,5 +260,38 @@ namespace osu.Framework.Tests.Ez
             Assert.That(hardware[0], Is.EqualTo(4).Within(0.01));
             Assert.That(probe.IsArmed, Is.False);
         }
+
+        [Test]
+        public void OnsetKeepsACrossingInsideTheOldBlindWindow()
+        {
+            const double trigger = 1000;
+            const double packet_start = 1000;
+            const int sample_rate = 48000;
+            const int frame = 96;
+
+            bool found = AcousticLevelMath.TryOnsetRoundtrip(trigger, packet_start, frame, sample_rate, out double roundtrip);
+
+            Assert.That(found, Is.True);
+            Assert.That(roundtrip, Is.EqualTo(2).Within(0.05));
+        }
+
+        [Test]
+        public void OnsetIgnoresSamplesFromBeforeTheTrigger()
+        {
+            bool found = AcousticLevelMath.TryOnsetRoundtrip(1000, 980, 10, 48000, out _);
+
+            Assert.That(found, Is.False);
+        }
+
+        [Test]
+        public void FindFirstFrameAboveSkipsLeadingSilence()
+        {
+            byte[] buffer = new byte[4 * 6];
+            BitConverter.GetBytes(0.5f).CopyTo(buffer, 4 * 4);
+
+            int frame = AcousticLevelMath.FindFirstFrameAbove(buffer, AcousticLevelMath.SampleFormat.IeeeFloat32, 1, 0.02f);
+
+            Assert.That(frame, Is.EqualTo(4));
+        }
     }
 }

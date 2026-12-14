@@ -17,6 +17,7 @@ using ManagedBass.Wasapi;
 using osu.Framework.Audio;
 using osu.Framework.Audio.Asio;
 using osu.Framework.Audio.EzLatency;
+using osu.Framework.Audio.Host;
 using osu.Framework.Audio.Wasapi;
 using osu.Framework.Audio.Windows;
 using osu.Framework.Bindables;
@@ -199,7 +200,7 @@ namespace osu.Framework.Threading
             if (read > 0)
             {
                 applyExclusivePullGain(buffer, read, thread!.exclusivePullGain);
-                EzLatencyManager.GLOBAL.ObserveOutputPath(buffer, read, thread.wasapiPullSampleFormat);
+                EzLatencyManager.GLOBAL.ObserveOutputPath(buffer, read, thread.wasapiPullSampleFormat, thread.wasapiPullSampleRate, thread.wasapiPullChannels);
             }
 
             return read;
@@ -255,7 +256,7 @@ namespace osu.Framework.Threading
                 thread.freeWasapi();
 
                 bool ok = exclusive
-                    ? thread.tryInitWasapiExclusiveWithBufferLadder(device)
+                    ? thread.tryInitWasapiExclusive(device)
                     : thread.initWasapi(device, exclusive: false, bufferMs: 0);
 
                 if (ok)
@@ -284,11 +285,14 @@ namespace osu.Framework.Threading
         private bool wasapiExclusiveActive;
         private int wasapiExclusiveRequestedBufferMs;
         private int wasapiExclusiveAppliedBufferMs;
+        private int wasapiExclusiveAppliedFrames;
         private int wasapiExclusivePeriodMs;
         private Errors lastWasapiInitError;
         private WasapiExclusiveEndpointGain? exclusiveEndpointGain;
         private volatile float exclusivePullGain = 1f;
         private AcousticLevelMath.SampleFormat wasapiPullSampleFormat = AcousticLevelMath.SampleFormat.IeeeFloat32;
+        private int wasapiPullSampleRate;
+        private int wasapiPullChannels;
         private NAudioWasapiOutput? naudioDefaultOutput;
         private int? naudioBoundBassDeviceId;
         private string? naudioBoundEndpointId;
@@ -426,8 +430,27 @@ namespace osu.Framework.Threading
             // already-initialised early return in tryInitBassDevice() never resets Bass.LastError, so it must
             // not be read as a success signal (see AudioManager.InitBass).
             string? latencyDriver = Bass.GetDeviceInfo(deviceId, out var latencyDeviceInfo) ? latencyDeviceInfo.Driver : null;
+            string? latencyDeviceName = latencyDeviceInfo.Name;
 
-            if (!tryInitBassDevice(bassHostDeviceId))
+            int classicSampleRate = 0;
+
+            if (outputMode == AudioOutputMode.Default && !useNAudioDefault)
+            {
+                classicSampleRate = Manager?.OutputSampleRate.Value ?? 0;
+                int classicFrames = Manager?.OutputBufferFrames.Value ?? 0;
+
+                if (!tryApplyClassicHostFormat(latencyDeviceName, classicSampleRate, classicFrames))
+                {
+                    Logger.Log(
+                        $"Output format {classicSampleRate} Hz / {classicFrames} frames was not applied on this device. Keeping the device default.",
+                        name: "audio",
+                        level: LogLevel.Important);
+                    classicSampleRate = 0;
+                    Manager?.RestoreClassicDevicePeriod();
+                }
+            }
+
+            if (!tryInitBassDevice(bassHostDeviceId, classicSampleRate))
             {
                 if (outputMode == AudioOutputMode.WasapiExclusive)
                     return false;
@@ -554,10 +577,28 @@ namespace osu.Framework.Threading
             return true;
         }
 
+        private static bool tryApplyClassicHostFormat(string? deviceName, int sampleRate, int bufferFrames)
+        {
+            if (sampleRate <= 0 && bufferFrames <= 0)
+                return true;
+
+            switch (RuntimeInfo.OS)
+            {
+                case RuntimeInfo.Platform.macOS:
+                    return MacOSHostAudioFormatQuery.TryApplyOutput(deviceName, sampleRate, bufferFrames);
+
+                case RuntimeInfo.Platform.iOS:
+                    return HostAudioSessionControl.Apply?.Invoke(sampleRate, bufferFrames) ?? true;
+
+                default:
+                    return true;
+            }
+        }
+
         /// <summary>
         /// Initialise a BASS playback device with short retries for transient Unknown/Busy after Free.
         /// </summary>
-        private bool tryInitBassDevice(int deviceId)
+        private bool tryInitBassDevice(int deviceId, int frequency = 0)
         {
             if (isBassDeviceInitialized(deviceId))
             {
@@ -574,7 +615,11 @@ namespace osu.Framework.Threading
 
                 var initFlags = initialised_devices.Contains(deviceId) ? (DeviceInitFlags)16 : 0;
 
-                if (Bass.Init(deviceId, Flags: initFlags))
+                bool initialised = frequency > 0
+                    ? Bass.Init(deviceId, frequency, initFlags)
+                    : Bass.Init(deviceId, Flags: initFlags);
+
+                if (initialised)
                 {
                     initialised_devices.Add(deviceId);
                     return true;
@@ -636,7 +681,8 @@ namespace osu.Framework.Threading
                         Active: wasapiExclusiveActive && isValidBassHandle(globalMixerHandle.Value),
                         WasapiBufferMs: wasapiExclusiveAppliedBufferMs > 0 ? wasapiExclusiveAppliedBufferMs : null,
                         WasapiPeriodMs: wasapiExclusivePeriodMs > 0 ? wasapiExclusivePeriodMs : null,
-                        WasapiRequestedBufferMs: wasapiExclusiveRequestedBufferMs));
+                        WasapiRequestedBufferMs: wasapiExclusiveRequestedBufferMs,
+                        BufferFrames: wasapiExclusiveAppliedFrames));
                     break;
 
                 case AudioOutputMode.Asio:
@@ -661,7 +707,9 @@ namespace osu.Framework.Threading
                 SampleRateHz: naudioDefaultOutput.SampleRateHz,
                 ActualLatencyMs: naudioDefaultOutput.ActualLatencyMs,
                 RequestedLatencyMs: naudioDefaultOutput.RequestedLatencyMs,
-                LowLatencyActive: naudioDefaultOutput.LowLatencyActive));
+                LowLatencyActive: naudioDefaultOutput.LowLatencyActive,
+                BufferFrames: naudioDefaultOutput.BufferFrames,
+                RequestedLowLatency: naudioDefaultOutput.LowLatencyRequested));
             return true;
         }
 
@@ -838,6 +886,19 @@ namespace osu.Framework.Threading
 
                     if (candidates.Count > 0)
                     {
+                        int requestedRate = exclusive ? Manager?.OutputSampleRate.Value ?? 0 : 0;
+
+                        if (requestedRate > 0)
+                            candidates.RemoveAll(c => c.freq != requestedRate);
+
+                        if (candidates.Count == 0)
+                        {
+                            Logger.Log($"No WASAPI exclusive format at {requestedRate} Hz for BASS device {bassDeviceId}.", name: "audio", level: LogLevel.Verbose);
+                            lastWasapiInitError = Errors.SampleRate;
+                            publishExclusiveWasapiInactive();
+                            return false;
+                        }
+
                         // Prefer common stereo formats.
                         var best = orderWasapiCandidates(candidates).First();
 
@@ -845,14 +906,13 @@ namespace osu.Framework.Threading
                         Logger.Log($"Mapped BASS device {bassDeviceId} (driver '{driver}') to WASAPI device {wasapiDevice} (mix: {best.freq}Hz/{best.chans}ch).", name: "audio",
                             level: LogLevel.Verbose);
 
-                        // In exclusive mode, the chosen (freq/chans) pair matters. If the preferred candidate fails,
-                        // we will retry other candidates below. Buffer ladder stays inside each format attempt
-                        // so device reopen cost stays format-count × ladder-count, not the reverse nesting.
+                        // Exclusive opens one device period. Other channel counts at the same rate are still tried.
+                        // A requested sample rate is never replaced with a different rate.
                         if (exclusive)
                         {
                             foreach (var candidate in orderWasapiCandidates(candidates))
                             {
-                                if (tryInitWasapiExclusiveWithBufferLadder(candidate.index))
+                                if (tryInitWasapiExclusive(candidate.index))
                                     return true;
                             }
 
@@ -887,77 +947,10 @@ namespace osu.Framework.Threading
 
             // To keep things in a sane state let's only keep one device initialised via wasapi.
             if (exclusive)
-                return tryInitWasapiExclusiveWithBufferLadder(wasapiDevice);
+                return tryInitWasapiExclusive(wasapiDevice);
 
             freeWasapi();
             return initWasapi(wasapiDevice, exclusive: false, bufferMs: sharedBufferMs);
-        }
-
-        private static IEnumerable<int> wasapiExclusiveBufferLadder(int requestedMs)
-        {
-            if (requestedMs > 0)
-            {
-                yield return requestedMs;
-
-                for (int v = requestedMs * 2; v <= AudioOutputDefaults.WASAPI_EXCLUSIVE_MAX_BUFFER_MS; v *= 2)
-                    yield return v;
-            }
-            else
-            {
-                for (int v = AudioOutputDefaults.WASAPI_EXCLUSIVE_MIN_BUFFER_MS; v <= AudioOutputDefaults.WASAPI_EXCLUSIVE_MAX_BUFFER_MS; v += 10)
-                    yield return v;
-            }
-        }
-
-        private bool tryInitWasapiExclusiveWithBufferLadder(int wasapiDevice)
-        {
-            int requestedMs = Manager?.WasapiExclusiveBufferMs.Value ?? AudioOutputDefaults.WASAPI_EXCLUSIVE_AUTO;
-            int? firstAttemptMs = null;
-
-            foreach (int bufferMs in wasapiExclusiveBufferLadder(requestedMs))
-            {
-                firstAttemptMs ??= bufferMs;
-                freeWasapi();
-
-                if (initWasapi(wasapiDevice, exclusive: true, bufferMs))
-                {
-                    if (bufferMs != firstAttemptMs.Value)
-                    {
-                        Logger.Log(
-                            $"WASAPI Exclusive buffer ladder stepped up from {firstAttemptMs}ms to {bufferMs}ms (requested={(requestedMs <= 0 ? "auto" : $"{requestedMs}ms")}).",
-                            name: "audio", level: LogLevel.Important);
-                    }
-
-                    return true;
-                }
-
-                Errors error = lastWasapiInitError;
-
-                if (WasapiExclusiveBufferLadder.ShouldAbortLadder(error))
-                {
-                    // The shared client on this endpoint may still be releasing. One delayed retry, then stop.
-                    Logger.Log(
-                        $"WASAPI Exclusive init busy at {bufferMs}ms; waiting for the endpoint to release.",
-                        name: "audio",
-                        level: LogLevel.Important);
-                    Thread.Sleep(500);
-                    freeWasapi();
-
-                    if (initWasapi(wasapiDevice, exclusive: true, bufferMs))
-                        return true;
-
-                    publishExclusiveWasapiInactive();
-                    return false;
-                }
-
-                Logger.Log(
-                    $"WASAPI Exclusive init {error} at {bufferMs}ms; stepping the buffer ladder.",
-                    name: "audio",
-                    level: LogLevel.Important);
-            }
-
-            publishExclusiveWasapiInactive();
-            return false;
         }
 
         private void publishExclusiveWasapiInactive()
@@ -968,7 +961,118 @@ namespace osu.Framework.Threading
                 LastError: lastWasapiInitError == Errors.OK ? null : lastWasapiInitError.ToString()));
         }
 
-        private bool initWasapi(int wasapiDevice, bool exclusive, int bufferMs)
+        private bool tryInitWasapiExclusive(int wasapiDevice)
+        {
+            int sampleRate = 0;
+            string? endpointId = null;
+
+            if (wasapiDevice >= 0 && BassWasapi.GetDeviceInfo(wasapiDevice, out WasapiDeviceInfo info))
+            {
+                sampleRate = info.MixFrequency;
+                endpointId = info.ID;
+            }
+
+            if (!tryResolveExclusivePeriod(endpointId, sampleRate, out long periodHns))
+            {
+                lastWasapiInitError = Errors.SampleFormat;
+                publishExclusiveWasapiInactive();
+                return false;
+            }
+
+            freeWasapi();
+
+            if (initWasapi(wasapiDevice, exclusive: true, bufferMs: 0, exclusivePeriodHns: periodHns))
+                return true;
+
+            if (!WasapiExclusiveBufferLadder.ShouldAbortLadder(lastWasapiInitError))
+            {
+                Logger.Log(
+                    $"WASAPI Exclusive init {lastWasapiInitError} at period {periodHns / 10_000.0:0.###}ms.",
+                    name: "audio",
+                    level: LogLevel.Important);
+                publishExclusiveWasapiInactive();
+                return false;
+            }
+
+            Logger.Log(
+                $"WASAPI Exclusive init busy at period {periodHns / 10_000.0:0.###}ms; waiting for the endpoint to release.",
+                name: "audio",
+                level: LogLevel.Important);
+            Thread.Sleep(500);
+            freeWasapi();
+
+            if (initWasapi(wasapiDevice, exclusive: true, bufferMs: 0, exclusivePeriodHns: periodHns))
+                return true;
+
+            publishExclusiveWasapiInactive();
+            return false;
+        }
+
+        private bool tryResolveExclusivePeriod(string? endpointId, int sampleRate, out long periodHns)
+        {
+            periodHns = 0;
+            int frames = Manager?.OutputBufferFrames.Value ?? 0;
+            int legacyMs = Manager?.WasapiExclusiveBufferMs.Value ?? 0;
+
+            if (!string.IsNullOrEmpty(endpointId) && OperatingSystem.IsWindows())
+            {
+                var device = WindowsAudioFormatQuery.TryOpenPlaybackDevice(endpointId);
+
+                if (device != null)
+                {
+                    try
+                    {
+                        var periods = WindowsOutputPeriodQuery.TryGetExclusive(device);
+
+                        if (periods != null && sampleRate > 0)
+                        {
+                            var capabilities = AudioOutputCapabilityBuilder.FromExclusivePeriods(
+                                sampleRate,
+                                periods.Value.defaultHns,
+                                periods.Value.minimumHns,
+                                Array.Empty<int>());
+
+                            if (frames > 0)
+                            {
+                                if (capabilities.TrySelectBuffer(frames, out var selected) && selected.PeriodHns > 0)
+                                    periodHns = selected.PeriodHns;
+                                else
+                                    periodHns = frames * 10_000_000L / sampleRate;
+
+                                return periodHns > 0;
+                            }
+
+                            if (legacyMs > 0)
+                            {
+                                periodHns = legacyMs * 10_000L;
+                                return true;
+                            }
+
+                            if (capabilities.DefaultBuffer.PeriodHns > 0)
+                            {
+                                periodHns = capabilities.DefaultBuffer.PeriodHns;
+                                return true;
+                            }
+
+                            return false;
+                        }
+                    }
+                    finally
+                    {
+                        device.Dispose();
+                    }
+                }
+            }
+
+            if (frames > 0)
+                return false;
+
+            int fallbackMs = legacyMs > 0 ? legacyMs : AudioOutputDefaults.WASAPI_EXCLUSIVE_MIN_BUFFER_MS;
+            periodHns = fallbackMs * 10_000L;
+            return periodHns > 0;
+        }
+
+        private bool initWasapi(int wasapiDevice, bool exclusive, int bufferMs, long exclusivePeriodHns = 0)
         {
             try
             {
@@ -1006,9 +1110,23 @@ namespace osu.Framework.Threading
                 // and can fall back to polling. Using a near-zero period (float.Epsilon) can then cause a busy-loop,
                 // leading to time running far too fast (and eventual instability elsewhere).
                 // Shared mode keeps buffer=0 (OS minimum) and period=float.Epsilon.
-                int periodMs = exclusive ? AudioOutputDefaults.WasapiExclusivePeriodMs(bufferMs) : 0;
-                float bufferSeconds = exclusive ? bufferMs / 1000f : 0f;
-                float periodSeconds = exclusive ? periodMs / 1000f : float.Epsilon;
+                int periodMs;
+                float bufferSeconds;
+                float periodSeconds;
+
+                if (exclusive && exclusivePeriodHns > 0)
+                {
+                    bufferSeconds = (float)(exclusivePeriodHns / 10_000_000.0);
+                    periodSeconds = bufferSeconds;
+                    periodMs = Math.Max(1, (int)Math.Round(exclusivePeriodHns / 10_000.0));
+                    bufferMs = periodMs;
+                }
+                else
+                {
+                    periodMs = exclusive ? AudioOutputDefaults.WasapiExclusivePeriodMs(bufferMs) : 0;
+                    bufferSeconds = exclusive ? bufferMs / 1000f : 0f;
+                    periodSeconds = exclusive ? periodMs / 1000f : float.Epsilon;
+                }
 
                 bool initialised = BassWasapi.Init(wasapiDevice, Frequency: requestedFrequency, Channels: requestedChannels, Procedure: wasapi_procedure_static, Flags: flags, Buffer: bufferSeconds,
                     Period: periodSeconds, User: wasapiUserPtr);
@@ -1031,6 +1149,8 @@ namespace osu.Framework.Threading
                 BassWasapi.GetInfo(out var wasapiInfo);
                 // WASAPIPROC 缓冲始终是 32-bit float。wasapiInfo.Format 是设备格式，BASSWASAPI 自己再转换。
                 wasapiPullSampleFormat = AcousticLevelMath.SampleFormat.IeeeFloat32;
+                wasapiPullSampleRate = wasapiInfo.Frequency;
+                wasapiPullChannels = wasapiInfo.Channels;
 
                 int bytesPerSample = wasapiInfo.Format switch
                 {
@@ -1049,6 +1169,10 @@ namespace osu.Framework.Threading
                     wasapiExclusiveRequestedBufferMs = bufferMs;
                     wasapiExclusiveAppliedBufferMs = actualBufferMs;
                     wasapiExclusivePeriodMs = periodMs;
+                    int rate = wasapiInfo.Frequency > 0 ? wasapiInfo.Frequency : requestedFrequency;
+                    wasapiExclusiveAppliedFrames = rate > 0
+                        ? AudioOutputCapabilityBuilder.FramesFromHns(exclusivePeriodHns > 0 ? exclusivePeriodHns : periodMs * 10_000L, rate)
+                        : 0;
 
                     var level = actualBufferMs != bufferMs ? LogLevel.Important : LogLevel.Verbose;
                     Logger.Log(
@@ -1090,7 +1214,8 @@ namespace osu.Framework.Threading
                         Active: true,
                         WasapiBufferMs: wasapiExclusiveAppliedBufferMs > 0 ? wasapiExclusiveAppliedBufferMs : null,
                         WasapiPeriodMs: wasapiExclusivePeriodMs > 0 ? wasapiExclusivePeriodMs : null,
-                        WasapiRequestedBufferMs: wasapiExclusiveRequestedBufferMs));
+                        WasapiRequestedBufferMs: wasapiExclusiveRequestedBufferMs,
+                        BufferFrames: wasapiExclusiveAppliedFrames));
                 }
 
                 return true;
@@ -1206,7 +1331,11 @@ namespace osu.Framework.Threading
                 naudioDefaultOutput = new NAudioWasapiOutput();
 
                 // BASS HSTREAM is a DWORD; ManagedBass exposes it as signed int — negative values are valid.
-                int? mixer = naudioDefaultOutput.Start(bassDeviceId);
+                int? mixer = naudioDefaultOutput.Start(
+                    bassDeviceId,
+                    Manager?.OutputLowLatency.Value ?? false,
+                    Manager?.OutputBufferFrames.Value ?? 0,
+                    Manager?.OutputSampleRate.Value ?? 0);
 
                 if (!isValidBassHandle(mixer))
                 {
@@ -1394,13 +1523,53 @@ namespace osu.Framework.Threading
                 return false;
             }
 
-            double sampleRate = BassAsio.Rate;
+            double sampleRate = EzAsioDeviceManager.MixerSampleRate;
 
             if (sampleRate <= 0 || sampleRate > 1000000 || double.IsNaN(sampleRate) || double.IsInfinity(sampleRate))
             {
                 Logger.Log($"Invalid ASIO sample rate ({sampleRate}Hz); cannot start output.", name: "audio", level: LogLevel.Error);
                 freeAsio();
                 return false;
+            }
+
+            if (!openAsioMixer(sampleRate, bufferSize))
+                return false;
+
+            double runningRate = EzAsioDeviceManager.GetCurrentSampleRate();
+
+            if (runningRate > 0 && Math.Abs(runningRate - sampleRate) >= 1)
+            {
+                Logger.Log($"ASIO kept {runningRate}Hz after playback was opened at {sampleRate}Hz.", name: "audio", level: LogLevel.Important);
+                EzAsioDeviceManager.AcceptRunningRate();
+
+                if (!openAsioMixer(runningRate, bufferSize))
+                    return false;
+
+                sampleRate = runningRate;
+            }
+
+            int activeBufferSize = EzAsioDeviceManager.ActiveBufferSize > 0 ? EzAsioDeviceManager.ActiveBufferSize : bufferSize ?? 0;
+            int activeBitDepth = EzAsioDeviceManager.TargetBitDepth;
+
+            Manager.OnAsioDeviceConfigurationChanged?.Invoke(sampleRate, activeBufferSize, activeBitDepth);
+            Manager.OnAsioDeviceInitialized?.Invoke(sampleRate);
+            return true;
+        }
+
+        private bool openAsioMixer(double sampleRate, int? bufferSize)
+        {
+            if (globalMixerHandle.Value != null)
+            {
+                try
+                {
+                    Bass.StreamFree(globalMixerHandle.Value.Value);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log($"Exception freeing ASIO mixer: {ex.Message}", name: "audio", level: LogLevel.Error);
+                }
+
+                globalMixerHandle.Value = null;
             }
 
             const int mixer_channels = 2;
@@ -1424,11 +1593,6 @@ namespace osu.Framework.Threading
                 return false;
             }
 
-            int activeBufferSize = EzAsioDeviceManager.ActiveBufferSize > 0 ? EzAsioDeviceManager.ActiveBufferSize : bufferSize ?? 0;
-            int activeBitDepth = EzAsioDeviceManager.TargetBitDepth;
-
-            Manager.OnAsioDeviceConfigurationChanged?.Invoke(sampleRate, activeBufferSize, activeBitDepth);
-            Manager.OnAsioDeviceInitialized?.Invoke(sampleRate);
             return true;
         }
 
