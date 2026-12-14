@@ -445,6 +445,8 @@ namespace osu.Framework.Threading
                         $"Output format {classicSampleRate} Hz / {classicFrames} frames was not applied on this device. Keeping the device default.",
                         name: "audio",
                         level: LogLevel.Important);
+                    classicSampleRate = 0;
+                    Manager?.RestoreClassicDevicePeriod();
                 }
             }
 

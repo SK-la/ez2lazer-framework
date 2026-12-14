@@ -262,6 +262,17 @@ namespace osu.Framework.Audio
         private static int asioNativeUnavailableLogged;
         private static int? classicDevicePeriodBeforeOverride;
 
+        internal void RestoreClassicDevicePeriod()
+        {
+            if (classicDevicePeriodBeforeOverride is int originalPeriod)
+            {
+                Bass.Configure(ManagedBass.Configuration.DevicePeriod, originalPeriod);
+                classicDevicePeriodBeforeOverride = null;
+            }
+
+            Bass.DeviceBufferLength = AudioOutputDefaults.CLASSIC_DEVICE_BUFFER_MS;
+        }
+
         private const string legacy_type_bass = "BASS";
         private const string legacy_type_wasapi_shared = "WASAPI Shared";
         private const string type_wasapi_exclusive = "WASAPI Exclusive";
