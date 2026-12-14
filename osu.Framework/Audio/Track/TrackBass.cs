@@ -250,6 +250,13 @@ namespace osu.Framework.Audio.Track
 
             bool running = isRunningState(bassMixer.ChannelIsActive(this));
 
+            // macOS leaves a decoding channel Playing after the end sync has already fired.
+            if (hasCompleted && running && !Looping)
+            {
+                bassMixer.ChannelPause(this, false);
+                running = false;
+            }
+
             // because device validity check isn't done frequently, when switching to "No sound" device,
             // there will be a brief time where this track will be stopped, before we resume it manually (see comments in UpdateDevice(int).)
             // this makes us appear to be playing, even if we may not be.
