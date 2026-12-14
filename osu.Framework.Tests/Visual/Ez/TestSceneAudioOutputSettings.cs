@@ -1,0 +1,687 @@
+// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+// See the LICENCE file in the repository root for full licence text.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.Versioning;
+using ManagedBass;
+using NUnit.Framework;
+using osu.Framework.Allocation;
+using osu.Framework.Audio;
+using osu.Framework.Audio.EzLatency;
+using osu.Framework.Audio.Sample;
+using osu.Framework.Bindables;
+using osu.Framework.Graphics;
+using osu.Framework.Graphics.Containers;
+using osu.Framework.Graphics.Shapes;
+using osu.Framework.Graphics.Sprites;
+using osu.Framework.Graphics.UserInterface;
+using osu.Framework.Localisation;
+using osu.Framework.Threading;
+using osuTK;
+using osuTK.Graphics;
+
+namespace osu.Framework.Tests.Visual.Ez
+{
+    [System.ComponentModel.Description("Change buffer, low latency and sample rate, then measure loopback")]
+    public partial class TestSceneAudioOutputSettings : FrameworkTestScene
+    {
+        private const string default_item = "Default";
+        private const string exclusive_suffix = " (WASAPI Exclusive)";
+        private const string asio_suffix = " (ASIO)";
+        private const int burst_count = 5;
+        private const double first_hit_delay_ms = 400;
+        private const double hit_gap_ms = 1600;
+        private const double hit_timeout_ms = 1400;
+        private const float heard_rms = 0.002f;
+
+        public override bool AutomaticallyRunFirstStep => false;
+
+        [Resolved]
+        private AudioManager audioManager { get; set; } = null!;
+
+        [Resolved]
+        private ISampleStore sampleStore { get; set; } = null!;
+
+        private Sample? sample;
+        private BasicDropdown<string> deviceDropdown = null!;
+        private BasicCheckbox lowLatencyCheckbox = null!;
+        private LabeledDropdown bufferDropdown = null!;
+        private LabeledDropdown rateDropdown = null!;
+        private SpriteText capabilityText = null!;
+        private SpriteText statusText = null!;
+        private SpriteText loopbackText = null!;
+        private SpriteText statsText = null!;
+        private SpriteText resultsText = null!;
+        private Box meterFill = null!;
+        private AcousticClosedLoopProbe? loopback;
+        private readonly List<ScheduledDelegate> pendingHits = new List<ScheduledDelegate>();
+        private readonly List<double> hitMs = new List<double>();
+        private readonly List<string> resultLines = new List<string>();
+        private readonly Dictionary<int, bool> hitHeard = new Dictionary<int, bool>();
+        private readonly Dictionary<int, string> bufferLabels = new Dictionary<int, string>();
+        private readonly Dictionary<int, string> rateLabels = new Dictionary<int, string>();
+        private AudioOutputCapabilities capabilities = AudioOutputCapabilities.None;
+        private int fireSeq;
+        private int armedId;
+        private bool filling;
+        private bool applyingDevice;
+        private bool allowRealWasSaved;
+        private bool savedAllowReal;
+        private bool haveSavedOutput;
+        private string savedDevice = string.Empty;
+        private bool savedLowLatency;
+        private int savedFrames;
+        private int savedRate;
+        private int savedExclusiveMs;
+        private int savedAsioBuffer;
+        private int savedAsioRate;
+
+        [BackgroundDependencyLoader]
+        private void load()
+        {
+            sample = sampleStore.Get("long.mp3") ?? sampleStore.Get("sample-track.mp3");
+            savedAllowReal = AudioThread.AllowRealWindowsAudioOutput;
+            allowRealWasSaved = true;
+            AudioThread.AllowRealWindowsAudioOutput = true;
+
+            Children = new Drawable[]
+            {
+                new Box
+                {
+                    RelativeSizeAxes = Axes.Both,
+                    Colour = new Color4(0.08f, 0.09f, 0.11f, 1f),
+                },
+                new FillFlowContainer
+                {
+                    RelativeSizeAxes = Axes.Both,
+                    Direction = FillDirection.Vertical,
+                    Padding = new MarginPadding(20),
+                    Spacing = new Vector2(0, 10),
+                        Children = new Drawable[]
+                        {
+                            new SpriteText
+                            {
+                                Text = "Audio output settings",
+                                Font = FrameworkFont.Condensed.With(size: 24),
+                            },
+                            new SpriteText
+                            {
+                                Text = "Pick a listed buffer and sample rate, apply, then measure.\nFive hits are played. Shared mode shows loopback time. Exclusive and ASIO show the output-path probe.",
+                                Font = FrameworkFont.Condensed.With(size: 14),
+                                Colour = Color4.LightGray,
+                            },
+                            deviceDropdown = new BasicDropdown<string>
+                            {
+                                Width = 720,
+                                Depth = -1,
+                            },
+                            lowLatencyCheckbox = new BasicCheckbox
+                            {
+                                LabelText = "Low latency",
+                            },
+                            bufferDropdown = new LabeledDropdown(bufferLabels),
+                            rateDropdown = new LabeledDropdown(rateLabels),
+                            new FillFlowContainer
+                            {
+                                AutoSizeAxes = Axes.Both,
+                                Direction = FillDirection.Horizontal,
+                                Spacing = new Vector2(8),
+                                Children = new Drawable[]
+                                {
+                                    createActionButton("Refresh", refreshAll, 140),
+                                    createActionButton("Apply", () => applyDraft(false), 140),
+                                    createActionButton("Measure", measure, 140),
+                                    createActionButton("Apply and measure", () => applyDraft(true), 220),
+                                }
+                            },
+                            capabilityText = new SpriteText
+                            {
+                                Font = FrameworkFont.Condensed.With(size: 14),
+                                Colour = Color4.LightGray,
+                            },
+                            statusText = new SpriteText
+                            {
+                                Font = FrameworkFont.Condensed.With(size: 14),
+                            },
+                            loopbackText = new SpriteText
+                            {
+                                Font = FrameworkFont.Condensed.With(size: 14),
+                            },
+                            new Container
+                            {
+                                RelativeSizeAxes = Axes.X,
+                                Height = 18,
+                                Children = new Drawable[]
+                                {
+                                    new Box
+                                    {
+                                        RelativeSizeAxes = Axes.Both,
+                                        Colour = new Color4(0.16f, 0.17f, 0.2f, 1f),
+                                    },
+                                    meterFill = new Box
+                                    {
+                                        RelativeSizeAxes = Axes.Both,
+                                        Width = 0,
+                                        Colour = new Color4(0.25f, 0.75f, 0.4f, 1f),
+                                    },
+                                }
+                            },
+                            statsText = new SpriteText
+                            {
+                                Font = FrameworkFont.Condensed.With(size: 16),
+                                Text = "hits: 0",
+                            },
+                            resultsText = new SpriteText
+                            {
+                                Font = FrameworkFont.Condensed.With(size: 14),
+                            },
+                        }
+                }
+            };
+        }
+
+        protected override void LoadComplete()
+        {
+            base.LoadComplete();
+
+            rememberOutput();
+            audioManager.OnWindowsOutputRuntimeChanged += onRuntimeChanged;
+            audioManager.AudioDevice.ValueChanged += onAudioDeviceBindableChanged;
+            deviceDropdown.Current.ValueChanged += onDeviceDropdownChanged;
+            lowLatencyCheckbox.Current.ValueChanged += onLowLatencyChanged;
+            refreshDeviceList();
+            refreshAll();
+        }
+
+        protected override void Update()
+        {
+            base.Update();
+
+            if (!OperatingSystem.IsWindows() || loopback == null)
+            {
+                meterFill.Width = 0;
+                return;
+            }
+
+            float rms = loopback.CurrentRms;
+            meterFill.Width = Math.Clamp((float)Math.Sqrt(Math.Clamp(rms, 0f, 1f)), 0f, 1f);
+            loopbackText.Text = loopback.IsRunning
+                ? $"loopback: curr={rms:0.0000} peak={loopback.PeakRms:0.0000}"
+                : "loopback: off";
+        }
+
+        protected override void Dispose(bool isDisposing)
+        {
+            audioManager.OnWindowsOutputRuntimeChanged -= onRuntimeChanged;
+            audioManager.AudioDevice.ValueChanged -= onAudioDeviceBindableChanged;
+            deviceDropdown.Current.ValueChanged -= onDeviceDropdownChanged;
+            lowLatencyCheckbox.Current.ValueChanged -= onLowLatencyChanged;
+            cancelPendingHits();
+            stopLoopback();
+            EzLatencyManager.GLOBAL.Enabled.Value = false;
+            restoreOutput();
+
+            if (allowRealWasSaved)
+                AudioThread.AllowRealWindowsAudioOutput = savedAllowReal;
+
+            base.Dispose(isDisposing);
+        }
+
+        [Test]
+        public void TestControlsShowCurrentOptions()
+        {
+            AddStep("refresh", refreshAll);
+            AddUntilStep("buffer listed", () => bufferDropdown.Items.Any());
+            AddUntilStep("sample rate listed", () => rateDropdown.Items.Any());
+            AddAssert("capability note is visible", () => !string.IsNullOrEmpty(capabilityText.Text.ToString()));
+        }
+
+        private void onRuntimeChanged() => Scheduler.AddOnce(refreshStatus);
+
+        private void onAudioDeviceBindableChanged(ValueChangedEvent<string> _)
+        {
+            if (applyingDevice)
+                return;
+
+            Scheduler.AddOnce(() =>
+            {
+                applyingDevice = true;
+                deviceDropdown.Current.Value = toDropdownItem(audioManager.AudioDevice.Value);
+                applyingDevice = false;
+                refreshAll();
+            });
+        }
+
+        private void onDeviceDropdownChanged(ValueChangedEvent<string> change)
+        {
+            if (filling || applyingDevice || change.NewValue == null)
+                return;
+
+            applyingDevice = true;
+            audioManager.AudioDevice.Value = fromDropdownItem(change.NewValue);
+            applyingDevice = false;
+            refreshAll();
+        }
+
+        private void onLowLatencyChanged(ValueChangedEvent<bool> _)
+        {
+            if (filling)
+                return;
+
+            fillDraftLists();
+        }
+
+        private void refreshDeviceList()
+        {
+            var items = new List<string> { default_item };
+            items.AddRange(audioManager.AudioDeviceNames.Distinct());
+
+            applyingDevice = true;
+            deviceDropdown.Items = items;
+            string selected = toDropdownItem(audioManager.AudioDevice.Value);
+
+            if (!items.Contains(selected))
+                selected = default_item;
+
+            deviceDropdown.Current.Value = selected;
+            applyingDevice = false;
+        }
+
+        private void refreshAll()
+        {
+            audioManager.RefreshOutputCapabilities(audioManager.AudioDevice.Value, () => Scheduler.AddOnce(fillFromCapabilities));
+        }
+
+        private void fillFromCapabilities()
+        {
+            capabilities = audioManager.GetOutputCapabilities();
+            string setBuffer = capabilities.CanSetBuffer ? "buffer can be set" : "buffer is fixed";
+            string setRate = capabilities.CanSetSampleRate ? "sample rate can be set" : "sample rate follows the device";
+            string low = capabilities.LowLatencyAvailable ? $"{capabilities.LowLatencyBuffers.Count} shorter buffers" : "no shorter buffer";
+            capabilityText.Text = $"{setBuffer} · {setRate} · {low}";
+
+            filling = true;
+            lowLatencyCheckbox.Current.Value = capabilities.LowLatencyAvailable && lowLatencyCheckbox.Current.Value;
+            filling = false;
+            fillDraftLists();
+            refreshStatus();
+            bindLoopbackToCurrentDevice();
+        }
+
+        private void fillDraftLists()
+        {
+            bool lowLatency = lowLatencyCheckbox.Current.Value && capabilities.LowLatencyAvailable;
+            var buffers = new List<AudioBufferOption>();
+
+            if (!lowLatency && capabilities.DefaultBuffer.Frames > 0)
+                buffers.Add(capabilities.DefaultBuffer);
+            else if (lowLatency)
+                buffers.AddRange(capabilities.LowLatencyBuffers);
+
+            bufferLabels.Clear();
+
+            foreach (var option in buffers)
+                bufferLabels[option.Frames] = $"{option.Frames} frames · {option.Milliseconds:0.0} ms";
+
+            if (bufferLabels.Count == 0)
+                bufferLabels[0] = "no listed buffer";
+
+            var rates = capabilities.SampleRates.Where(rate => rate > 0).Distinct().ToList();
+            rateLabels.Clear();
+
+            foreach (int rate in rates)
+                rateLabels[rate] = capabilities.CanSetSampleRate ? $"{rate} Hz" : $"{rate} Hz (device)";
+
+            if (rateLabels.Count == 0)
+                rateLabels[0] = "no listed rate";
+
+            filling = true;
+            bufferDropdown.Items = bufferLabels.Keys.ToList();
+            rateDropdown.Items = rateLabels.Keys.ToList();
+
+            if (bufferDropdown.Items.Any())
+                bufferDropdown.Current.Value = bufferDropdown.Items.First();
+
+            if (rateDropdown.Items.Contains(capabilities.ActiveSampleRate))
+                rateDropdown.Current.Value = capabilities.ActiveSampleRate;
+            else if (rateDropdown.Items.Any())
+                rateDropdown.Current.Value = rateDropdown.Items.First();
+
+            filling = false;
+        }
+
+        private void applyDraft(bool measureAfter)
+        {
+            int frames = bufferDropdown.Items.Any() ? bufferDropdown.Current.Value : 0;
+            int rate = capabilities.CanSetSampleRate && rateDropdown.Items.Any() ? rateDropdown.Current.Value : 0;
+            bool lowLatency = lowLatencyCheckbox.Current.Value && capabilities.LowLatencyAvailable;
+
+            if ((lowLatency || frames > 0) && !capabilities.CanSetBuffer)
+            {
+                appendResult("buffer cannot be changed on this output");
+
+                if (measureAfter)
+                    measure();
+
+                return;
+            }
+
+            bool applied = audioManager.ApplyOutputSettings(lowLatency, frames, rate);
+            appendResult(applied
+                ? $"applied  lowLatency={lowLatency}  frames={frames}  rate={(rate > 0 ? rate.ToString() : "unchanged")}"
+                : "rejected");
+
+            if (measureAfter && applied)
+                Scheduler.AddDelayed(measure, 400);
+            else
+                refreshStatus();
+        }
+
+        private void measure()
+        {
+            cancelPendingHits();
+            reloadSample();
+            bindLoopbackToCurrentDevice();
+            refreshStatus();
+
+            if (sample == null)
+            {
+                appendResult("sample missing");
+                return;
+            }
+
+            bool loopbackCheck = usesLoopback(audioManager.AudioDevice.Value);
+
+            if (loopbackCheck && !loopbackIsRunning())
+                appendResult(OperatingSystem.IsWindows() ? "loopback unavailable" : "loopback: Windows only");
+
+            EzLatencyManager.GLOBAL.ClearStatistics();
+            EzLatencyManager.GLOBAL.SetAcousticThreshold(heard_rms);
+            EzLatencyManager.GLOBAL.Enabled.Value = true;
+
+            int startId = fireSeq;
+
+            for (int i = 0; i < burst_count; i++)
+                pendingHits.Add(Scheduler.AddDelayed(fireOnce, first_hit_delay_ms + i * hit_gap_ms));
+
+            const double done_ms = first_hit_delay_ms + (burst_count - 1) * hit_gap_ms + hit_timeout_ms + 200;
+            pendingHits.Add(Scheduler.AddDelayed(() => finishMeasure(startId, loopbackCheck), done_ms));
+        }
+
+        private void finishMeasure(int startId, bool loopbackCheck)
+        {
+            int loopbackHeard = 0;
+
+            for (int id = startId + 1; id <= startId + burst_count; id++)
+            {
+                if (hitHeard.TryGetValue(id, out bool ok) && ok)
+                    loopbackHeard++;
+            }
+
+            var stats = EzLatencyManager.GLOBAL.GetStatistics();
+
+            if (loopbackCheck)
+            {
+                appendResult(loopbackHeard > 0
+                    ? $"loopback heard {loopbackHeard}/{burst_count}"
+                    : $"loopback silent {loopbackHeard}/{burst_count}");
+            }
+
+            appendResult(stats.AcousticRecordCount > 0
+                ? $"output probe n={stats.AcousticRecordCount}  avg={stats.AvgAcousticRoundtrip:F1} ms"
+                : "output probe silent");
+            refreshStats();
+        }
+
+        private void fireOnce()
+        {
+            if (sample == null)
+                return;
+
+            int id = ++fireSeq;
+            armedId = id;
+
+            if (OperatingSystem.IsWindows())
+                armLoopback();
+
+            EzLatencyManager.GLOBAL.SetAcousticThreshold(heard_rms);
+            EzLatencyManager.GLOBAL.Enabled.Value = true;
+            EzLatencyManager.GLOBAL.RecordInputEvent(id);
+            sample.Play();
+
+            pendingHits.Add(Scheduler.AddDelayed(() => completeHit(id, null), hit_timeout_ms));
+        }
+
+        private void onLoopbackDetected(double roundtripMs) => Scheduler.Add(() => completeHit(armedId, roundtripMs));
+
+        private void completeHit(int id, double? roundtripMs)
+        {
+            if (id <= 0)
+                return;
+
+            if (roundtripMs is double ms)
+            {
+                if (hitHeard.TryGetValue(id, out bool heard) && heard)
+                    return;
+
+                bool wasTimeout = hitHeard.ContainsKey(id);
+                hitHeard[id] = true;
+                hitMs.Add(ms);
+                string line = $"#{id}  {ms:F1} ms";
+
+                if (wasTimeout)
+                    replaceResult($"#{id}  timeout", line);
+                else
+                    appendResult(line);
+
+                refreshStats();
+                return;
+            }
+
+            if (hitHeard.ContainsKey(id))
+                return;
+
+            hitHeard[id] = false;
+            appendResult($"#{id}  timeout");
+            refreshStats();
+        }
+
+        private void reloadSample()
+        {
+            sampleStore.Invalidate("long.mp3");
+            sampleStore.Invalidate("sample-track.mp3");
+            sample = sampleStore.Get("long.mp3") ?? sampleStore.Get("sample-track.mp3");
+        }
+
+        private void bindLoopbackToCurrentDevice()
+        {
+            stopLoopback();
+
+            if (!OperatingSystem.IsWindows())
+            {
+                loopbackText.Text = "loopback: Windows only";
+                return;
+            }
+
+            startLoopback();
+        }
+
+        [SupportedOSPlatform("windows")]
+        private void startLoopback()
+        {
+            loopback = new AcousticClosedLoopProbe(nowMs, () => { }, (_, outputHardwareTime, _, _) => onLoopbackDetected(outputHardwareTime))
+            {
+                Threshold = heard_rms
+            };
+
+            string selection = audioManager.AudioDevice.Value ?? string.Empty;
+
+            if (!usesLoopback(selection))
+            {
+                loopback.Dispose();
+                loopback = null;
+                loopbackText.Text = "loopback: not used for this mode";
+                return;
+            }
+
+            bool started = loopback.TryStart(tryResolveDriverId(selection));
+            loopbackText.Text = started ? "loopback: on" : "loopback: unavailable";
+
+            if (!started)
+            {
+                loopback.Dispose();
+                loopback = null;
+            }
+        }
+
+        [SupportedOSPlatform("windows")]
+        private void armLoopback() => loopback?.Arm(nowMs());
+
+        private bool loopbackIsRunning() => OperatingSystem.IsWindows() && loopbackRunningWindows();
+
+        [SupportedOSPlatform("windows")]
+        private bool loopbackRunningWindows() => loopback?.IsRunning == true;
+
+        private void stopLoopback()
+        {
+            if (OperatingSystem.IsWindows())
+                disposeLoopbackWindows();
+
+            loopback = null;
+        }
+
+        [SupportedOSPlatform("windows")]
+        private void disposeLoopbackWindows() => loopback?.Dispose();
+
+        private void rememberOutput()
+        {
+            savedDevice = audioManager.AudioDevice.Value ?? string.Empty;
+            savedLowLatency = audioManager.OutputLowLatency.Value;
+            savedFrames = audioManager.OutputBufferFrames.Value;
+            savedRate = audioManager.OutputSampleRate.Value;
+            savedExclusiveMs = audioManager.WasapiExclusiveBufferMs.Value;
+            savedAsioBuffer = audioManager.AsioBufferSize.Value;
+            savedAsioRate = audioManager.SampleRate.Value;
+            haveSavedOutput = true;
+        }
+
+        private void restoreOutput()
+        {
+            if (!haveSavedOutput)
+                return;
+
+            haveSavedOutput = false;
+            applyingDevice = true;
+            audioManager.AudioDevice.Value = savedDevice;
+            audioManager.OutputLowLatency.Value = savedLowLatency;
+            audioManager.OutputBufferFrames.Value = savedFrames;
+            audioManager.OutputSampleRate.Value = savedRate;
+            audioManager.WasapiExclusiveBufferMs.Value = savedExclusiveMs;
+            audioManager.AsioBufferSize.Value = savedAsioBuffer;
+            audioManager.SampleRate.Value = savedAsioRate;
+            applyingDevice = false;
+        }
+
+        private void refreshStatus() => statusText.Text = audioManager.GetOutputDeviceStatusNote();
+
+        private void cancelPendingHits()
+        {
+            foreach (var hit in pendingHits)
+                hit.Cancel();
+
+            pendingHits.Clear();
+        }
+
+        private void appendResult(string line)
+        {
+            resultLines.Add(line);
+            resultsText.Text = string.Join('\n', resultLines);
+        }
+
+        private void replaceResult(string from, string to)
+        {
+            int index = resultLines.LastIndexOf(from);
+
+            if (index >= 0)
+                resultLines[index] = to;
+            else
+                resultLines.Add(to);
+
+            resultsText.Text = string.Join('\n', resultLines);
+        }
+
+        private void refreshStats()
+        {
+            if (hitMs.Count == 0)
+            {
+                statsText.Text = $"loopback hits: 0 / {fireSeq}";
+                return;
+            }
+
+            statsText.Text = $"loopback hits: {hitMs.Count}/{fireSeq}  avg={hitMs.Average():F1} ms  min={hitMs.Min():F1}  max={hitMs.Max():F1}";
+        }
+
+        private static double nowMs() => System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
+        private static bool usesLoopback(string? selection) =>
+            string.IsNullOrEmpty(selection)
+            || (!selection.EndsWith(exclusive_suffix, StringComparison.Ordinal)
+                && !selection.EndsWith(asio_suffix, StringComparison.Ordinal));
+
+        private static string toDropdownItem(string? selection) =>
+            string.IsNullOrEmpty(selection) ? default_item : selection;
+
+        private static string fromDropdownItem(string item) =>
+            item == default_item ? string.Empty : item;
+
+        private static string? tryResolveDriverId(string selection)
+        {
+            string name = selection;
+
+            if (name.EndsWith(exclusive_suffix, StringComparison.Ordinal))
+                name = name[..^exclusive_suffix.Length];
+            else if (name.EndsWith(asio_suffix, StringComparison.Ordinal))
+                name = name[..^asio_suffix.Length];
+
+            if (string.IsNullOrEmpty(name) || name == default_item)
+                return null;
+
+            for (int i = 1; i < Bass.DeviceCount; i++)
+            {
+                if (!Bass.GetDeviceInfo(i, out var info) || !info.IsEnabled)
+                    continue;
+
+                if (!string.Equals(info.Name, name, StringComparison.Ordinal))
+                    continue;
+
+                return string.IsNullOrEmpty(info.Driver) ? null : info.Driver;
+            }
+
+            return null;
+        }
+
+        private static BasicButton createActionButton(string text, Action action, float width) => new BasicButton
+        {
+            Size = new Vector2(width, 36),
+            Text = text,
+            BackgroundColour = new Color4(0.2f, 0.45f, 0.75f, 1f),
+            Action = action,
+        };
+
+        private sealed partial class LabeledDropdown : BasicDropdown<int>
+        {
+            private readonly Dictionary<int, string> labels;
+
+            public LabeledDropdown(Dictionary<int, string> labels)
+            {
+                this.labels = labels;
+                Width = 720;
+            }
+
+            protected override LocalisableString GenerateItemText(int item) =>
+                labels.TryGetValue(item, out string? label) ? label : item.ToString();
+        }
+    }
+}
