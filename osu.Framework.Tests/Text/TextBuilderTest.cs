@@ -682,6 +682,55 @@ namespace osu.Framework.Tests.Text
             Assert.That(builder.Characters, Is.Empty);
         }
 
+        [TestCase(" ")]
+        [TestCase("\t")]
+        public async Task TestShapedTruncationRemovesTrailingWhitespaceBeforeEllipsis(string whitespace)
+        {
+            using var outlineFont = new OutlineFont(
+                new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), "Resources"),
+                "Fonts/Roboto/Roboto")
+            {
+                Resolution = 100,
+            };
+            await outlineFont.LoadAsync().ConfigureAwait(false);
+
+            using var outlineStore = new OutlineGlyphStore(outlineFont, "Roboto-Regular", "Roboto-Regular");
+            await outlineStore.LoadFontAsync().ConfigureAwait(false);
+
+            using var shapingStore = new FontStore(new DummyRenderer(), useAtlas: false);
+            shapingStore.AddTextureSource(outlineStore);
+
+            var measuringBuilder = new TruncatingTextBuilder(shapingStore, normal_font, float.MaxValue, "\u2026");
+            Assert.That(measuringBuilder.TryShapeText($"abc{whitespace}\u2026", out ShapedText withWhitespaceEllipsis), Is.True);
+            Assert.That(measuringBuilder.TryShapeText($"abc{whitespace}x\u2026", out ShapedText overflowingCandidate), Is.True);
+            Assert.That(withWhitespaceEllipsis.Glyphs.Any(glyph => glyph.Source != null), Is.True);
+
+            float maxWidth = measuringBuilder.MeasureShapedTextWidth(withWhitespaceEllipsis);
+            Assert.That(measuringBuilder.MeasureShapedTextWidth(overflowingCandidate), Is.GreaterThan(maxWidth));
+
+            var builder = new TruncatingTextBuilder(shapingStore, normal_font, maxWidth, "\u2026");
+            Assert.That(builder.TryShapeText($"abc{whitespace}x", out ShapedText source), Is.True);
+
+            ShapedText result = builder.PrepareShapedTextForLayout(source);
+
+            Assert.That(result.IsTruncated, Is.True);
+            Assert.That(result.Text, Is.EqualTo("abc\u2026"));
+
+            Assert.That(measuringBuilder.TryShapeText($"abc{whitespace}", out ShapedText noEllipsisCandidate), Is.True);
+            float noEllipsisWidth = measuringBuilder.MeasureShapedTextWidth(noEllipsisCandidate);
+
+            foreach (string? ellipsis in new[] { null, string.Empty })
+            {
+                var noEllipsisBuilder = new TruncatingTextBuilder(shapingStore, normal_font, noEllipsisWidth, ellipsis);
+                Assert.That(noEllipsisBuilder.TryShapeText($"abc{whitespace}x", out source), Is.True);
+
+                ShapedText noEllipsisResult = noEllipsisBuilder.PrepareShapedTextForLayout(source);
+
+                Assert.That(noEllipsisResult.IsTruncated, Is.True);
+                Assert.That(noEllipsisResult.Text, Is.EqualTo($"abc{whitespace}"));
+            }
+        }
+
         [TearDown]
         public void TearDown()
         {
@@ -751,7 +800,15 @@ namespace osu.Framework.Tests.Text
 
             private readonly float glyphKerning;
 
-            public TestGlyph(char character, float xOffset = 0, float yOffset = 0, float xAdvance = 0, float width = 0, float baseline = 0, float height = 0, float kerning = 0, string? fontName = null)
+            public TestGlyph(char character,
+                             float xOffset = 0,
+                             float yOffset = 0,
+                             float xAdvance = 0,
+                             float width = 0,
+                             float baseline = 0,
+                             float height = 0,
+                             float kerning = 0,
+                             string? fontName = null)
             {
                 glyphKerning = kerning;
                 Character = character;

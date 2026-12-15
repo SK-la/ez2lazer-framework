@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text;
 using Meziantou.Framework;
 using osu.Framework.Graphics.Sprites;
 using osuTK;
@@ -93,7 +94,7 @@ namespace osu.Framework.Text
             {
                 int candidateIndex = minimum + (maximum - minimum) / 2;
 
-                if (!tryShapeCandidate(shapedText, clusterEnds[candidateIndex], out ShapedText candidate))
+                if (!tryShapeCandidate(shapedText, clusterEnds, candidateIndex, out ShapedText candidate))
                     return shapedText;
 
                 if (MeasureShapedTextWidth(candidate) <= ShapedTextMaxWidth)
@@ -114,7 +115,7 @@ namespace osu.Framework.Text
 
                 for (int i = bestIndex + 1; i <= correctionEnd; i++)
                 {
-                    if (!tryShapeCandidate(shapedText, clusterEnds[i], out ShapedText candidate))
+                    if (!tryShapeCandidate(shapedText, clusterEnds, i, out ShapedText candidate))
                         break;
 
                     if (MeasureShapedTextWidth(candidate) <= ShapedTextMaxWidth)
@@ -129,9 +130,14 @@ namespace osu.Framework.Text
             return new ShapedText(new List<ShapedTextGlyph>(), string.Empty, shapedText.ParagraphLevel, isTruncated: true);
         }
 
-        private bool tryShapeCandidate(ShapedText source, int prefixEnd, out ShapedText candidate)
+        private bool tryShapeCandidate(ShapedText source, List<int> clusterEnds, int clusterEndIndex, out ShapedText candidate)
         {
-            string candidateText = source.Text[..prefixEnd] + EllipsisString;
+            int contentEnd = clusterEnds[clusterEndIndex];
+
+            if (!string.IsNullOrEmpty(EllipsisString))
+                contentEnd = trimTrailingWhitespace(source.Text, clusterEnds, clusterEndIndex);
+
+            string candidateText = source.Text[..contentEnd] + EllipsisString;
 
             if (candidateText.Length == 0)
             {
@@ -142,6 +148,34 @@ namespace osu.Framework.Text
             return candidateText.IndexOfAny(['\r', '\n']) >= 0
                 ? TryShapeText(candidateText, out candidate)
                 : TryShapeText(candidateText, source.ParagraphLevel, out candidate);
+        }
+
+        private static int trimTrailingWhitespace(string text, List<int> clusterEnds, int clusterEndIndex)
+        {
+            int end = clusterEnds[clusterEndIndex];
+
+            while (clusterEndIndex > 0)
+            {
+                int clusterStart = clusterEnds[clusterEndIndex - 1];
+                bool isWhitespace = true;
+
+                foreach (Rune rune in text.AsSpan(clusterStart, end - clusterStart).EnumerateRunes())
+                {
+                    if (Rune.IsWhiteSpace(rune))
+                        continue;
+
+                    isWhitespace = false;
+                    break;
+                }
+
+                if (!isWhitespace)
+                    break;
+
+                end = clusterStart;
+                clusterEndIndex--;
+            }
+
+            return end;
         }
 
         internal void MarkTruncated() => IsTruncated = true;
