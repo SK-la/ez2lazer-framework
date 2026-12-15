@@ -222,7 +222,7 @@ namespace osu.Framework.Graphics.Sprites
         private bool allowMultiline = true;
 
         /// <summary>
-        /// True if the text should be wrapped if it gets too wide. Note that \n does NOT cause a line break. If you need explicit line breaks, use <see cref="TextFlowContainer"/> instead.
+        /// True if the text should be wrapped if it gets too wide. Explicit line breaks are preserved when text shaping is available.
         /// </summary>
         /// <remarks>
         /// If enabled, <see cref="Truncate"/> will be disabled.
