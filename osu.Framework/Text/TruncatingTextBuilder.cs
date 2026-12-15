@@ -161,7 +161,7 @@ namespace osu.Framework.Text
 
                 foreach (Rune rune in text.AsSpan(clusterStart, end - clusterStart).EnumerateRunes())
                 {
-                    if (Rune.IsWhiteSpace(rune))
+                    if (Rune.IsWhiteSpace(rune) && rune.Value is not ('\r' or '\n'))
                         continue;
 
                     isWhitespace = false;

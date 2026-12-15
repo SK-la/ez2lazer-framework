@@ -731,6 +731,44 @@ namespace osu.Framework.Tests.Text
             }
         }
 
+        [TestCase("\n")]
+        [TestCase("\r")]
+        [TestCase("\r\n")]
+        public async Task TestShapedTruncationPreservesLineBreakBeforeEllipsis(string lineBreak)
+        {
+            using var outlineFont = new OutlineFont(
+                new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), "Resources"),
+                "Fonts/Roboto/Roboto")
+            {
+                Resolution = 100,
+            };
+            await outlineFont.LoadAsync().ConfigureAwait(false);
+
+            using var outlineStore = new OutlineGlyphStore(outlineFont, "Roboto-Regular", "Roboto-Regular");
+            await outlineStore.LoadFontAsync().ConfigureAwait(false);
+
+            using var shapingStore = new FontStore(new DummyRenderer(), useAtlas: false);
+            shapingStore.AddTextureSource(outlineStore);
+
+            var measuringBuilder = new TruncatingTextBuilder(shapingStore, normal_font, float.MaxValue, "\u2026");
+            Assert.That(measuringBuilder.TryShapeText($"{lineBreak}\u2026", out ShapedText withLineBreakEllipsis), Is.True);
+            Assert.That(measuringBuilder.TryShapeText($"{lineBreak}x\u2026", out ShapedText overflowingCandidate), Is.True);
+            Assert.That(measuringBuilder.TryShapeText($"{lineBreak}xxxxxxxx\u2026", out ShapedText overflowingText), Is.True);
+            Assert.That(withLineBreakEllipsis.Glyphs.Any(glyph => glyph.Source != null), Is.True);
+
+            float maxWidth = measuringBuilder.MeasureShapedTextWidth(withLineBreakEllipsis);
+            Assert.That(measuringBuilder.MeasureShapedTextWidth(overflowingCandidate), Is.GreaterThan(maxWidth));
+            Assert.That(measuringBuilder.MeasureShapedTextWidth(overflowingText), Is.GreaterThan(maxWidth));
+
+            var builder = new TruncatingTextBuilder(shapingStore, normal_font, maxWidth, "\u2026");
+            Assert.That(builder.TryShapeText($"{lineBreak}xxxxxxxx", out ShapedText source), Is.True);
+
+            ShapedText result = builder.PrepareShapedTextForLayout(source);
+
+            Assert.That(result.IsTruncated, Is.True);
+            Assert.That(result.Text, Is.EqualTo($"{lineBreak}\u2026"));
+        }
+
         [TearDown]
         public void TearDown()
         {
