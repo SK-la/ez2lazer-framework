@@ -16,12 +16,9 @@ namespace osu.Framework.Audio.Host
     {
         private const int pa_sample_s16_le = 3;
         private const int pa_sample_s24_le = 9;
-        private const int pa_sample_s24_32_le = 12;
-        private const int pa_sample_s32_le = 4;
+        private const int pa_sample_s24_32_le = 11;
+        private const int pa_sample_s32_le = 7;
         private const int pa_sample_float32_le = 5;
-
-        // offsetof(pa_sink_info, sample_spec) on common x86_64 libpulse builds.
-        private const int sample_spec_offset = 96;
 
         public static IReadOnlyList<EzAsioFormatOption> GetReportedPlaybackFormats(string? bassDeviceName)
         {
@@ -91,9 +88,41 @@ namespace osu.Framework.Audio.Host
             }
         }
 
+        internal static bool TryReadSampleSpec(IntPtr info, out int sampleRate, out int bitDepth)
+        {
+            sampleRate = 0;
+            bitDepth = 0;
+
+            if (info == IntPtr.Zero)
+                return false;
+
+            var sinkInfo = Marshal.PtrToStructure<PulseSinkInfo>(info);
+            sampleRate = (int)sinkInfo.SampleSpec.Rate;
+            bitDepth = bitsFromPulseFormat(sinkInfo.SampleSpec.Format);
+            return sampleRate > 0 && bitDepth > 0;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PulseSinkInfo
+        {
+            public IntPtr Name;
+            public uint Index;
+            public IntPtr Description;
+            public PulseSampleSpec SampleSpec;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PulseSampleSpec
+        {
+            public int Format;
+            public uint Rate;
+            public byte Channels;
+        }
+
         private sealed class PulseQueryState
         {
-            public string? TargetName { get; init; }
+            public string? TargetName { get; set; }
+            public IntPtr Mainloop { get; set; }
             public int SampleRate { get; set; }
             public int BitDepth { get; set; }
             public bool Found { get; set; }
@@ -102,6 +131,8 @@ namespace osu.Framework.Audio.Host
         private static class PulseAudioNative
         {
             private const string library = "libpulse.so.0";
+            private static readonly ContextStateCallback context_callback = context_state_callback;
+            private static readonly SinkInfoCallback sink_callback = sink_info_callback;
             private static IntPtr libraryHandle;
 
             public static bool TryLoad() => libraryHandle != IntPtr.Zero || NativeLibrary.TryLoad(library, out libraryHandle);
@@ -115,61 +146,73 @@ namespace osu.Framework.Audio.Host
                     return false;
 
                 IntPtr mainloop = pa_threaded_mainloop_new();
-                IntPtr context = IntPtr.Zero;
+
+                if (mainloop == IntPtr.Zero)
+                    return false;
+
+                state.Mainloop = mainloop;
                 var stateHandle = GCHandle.Alloc(state);
+                IntPtr stateHandlePtr = GCHandle.ToIntPtr(stateHandle);
+                bool started = false;
 
                 try
                 {
-                    pa_threaded_mainloop_start(mainloop);
-                    context = pa_context_new(pa_threaded_mainloop_get_api(mainloop), "osu-framework-format-query");
-
-                    pa_context_set_state_callback(context, context_state_callback, IntPtr.Zero);
-                    pa_context_connect(context, null, 0, IntPtr.Zero);
-
-                    if (!waitUntilReady(mainloop, context))
+                    if (pa_threaded_mainloop_start(mainloop) < 0)
                         return false;
 
-                    var cb = new SinkInfoCallback(sink_info_callback);
-                    IntPtr cbPtr = Marshal.GetFunctionPointerForDelegate(cb);
+                    started = true;
+                    pa_threaded_mainloop_lock(mainloop);
+                    IntPtr context = IntPtr.Zero;
 
-                    if (string.IsNullOrWhiteSpace(state.TargetName))
-                        pa_context_get_sink_info_by_name(context, "@DEFAULT_SINK@", cbPtr, GCHandle.ToIntPtr(stateHandle));
-                    else
-                        pa_context_get_sink_info_list(context, cbPtr, GCHandle.ToIntPtr(stateHandle));
-
-                    waitForCompletion(mainloop);
-                    GC.KeepAlive(cb);
-
-                    if (!state.Found)
+                    try
                     {
-                        // Named lookup failed — fall back to the default sink format.
-                        state.Found = false;
-                        pa_context_get_sink_info_by_name(context, "@DEFAULT_SINK@", cbPtr, GCHandle.ToIntPtr(stateHandle));
-                        waitForCompletion(mainloop);
-                    }
+                        context = pa_context_new(pa_threaded_mainloop_get_api(mainloop), "osu-framework-format-query");
 
-                    sampleRate = state.SampleRate;
-                    bitDepth = state.BitDepth;
-                    return state.Found && bitDepth > 0;
+                        if (context == IntPtr.Zero)
+                            return false;
+
+                        pa_context_set_state_callback(context, context_callback, stateHandlePtr);
+
+                        if (pa_context_connect(context, null, 0, IntPtr.Zero) < 0 || !waitUntilReady(mainloop, context))
+                            return false;
+
+                        querySink(context, state, stateHandlePtr);
+
+                        if (!state.Found && !string.IsNullOrWhiteSpace(state.TargetName) && pa_context_get_state(context) == ContextState.Ready)
+                        {
+                            state.TargetName = null;
+                            querySink(context, state, stateHandlePtr);
+                        }
+
+                        sampleRate = state.SampleRate;
+                        bitDepth = state.BitDepth;
+                        return state.Found && bitDepth > 0;
+                    }
+                    finally
+                    {
+                        if (context != IntPtr.Zero)
+                        {
+                            pa_context_set_state_callback(context, null, IntPtr.Zero);
+                            pa_context_disconnect(context);
+                            pa_context_unref(context);
+                        }
+
+                        pa_threaded_mainloop_unlock(mainloop);
+                    }
                 }
                 finally
                 {
-                    stateHandle.Free();
+                    if (started)
+                        pa_threaded_mainloop_stop(mainloop);
 
-                    if (context != IntPtr.Zero)
-                    {
-                        pa_context_disconnect(context);
-                        pa_context_unref(context);
-                    }
-
-                    pa_threaded_mainloop_stop(mainloop);
                     pa_threaded_mainloop_free(mainloop);
+                    stateHandle.Free();
                 }
             }
 
             private static bool waitUntilReady(IntPtr mainloop, IntPtr context)
             {
-                for (int i = 0; i < 200; i++)
+                while (true)
                 {
                     var ctxState = pa_context_get_state(context);
 
@@ -181,30 +224,41 @@ namespace osu.Framework.Audio.Host
 
                     pa_threaded_mainloop_wait(mainloop);
                 }
-
-                return false;
             }
 
-            private static void waitForCompletion(IntPtr mainloop)
+            private static void querySink(IntPtr context, PulseQueryState state, IntPtr userdata)
             {
-                for (int i = 0; i < 200; i++)
-                    pa_threaded_mainloop_wait(mainloop);
+                IntPtr operation = string.IsNullOrWhiteSpace(state.TargetName)
+                    ? pa_context_get_sink_info_by_name(context, "@DEFAULT_SINK@", sink_callback, userdata)
+                    : pa_context_get_sink_info_list(context, sink_callback, userdata);
+
+                if (operation == IntPtr.Zero)
+                    return;
+
+                try
+                {
+                    while (pa_operation_get_state(operation) == OperationState.Running && pa_context_get_state(context) == ContextState.Ready)
+                        pa_threaded_mainloop_wait(state.Mainloop);
+                }
+                finally
+                {
+                    pa_operation_unref(operation);
+                }
             }
 
             private static void context_state_callback(IntPtr context, IntPtr userdata)
             {
-                IntPtr mainloop = pa_context_get_threaded_mainloop(context);
-                pa_threaded_mainloop_signal(mainloop, 0);
+                var state = (PulseQueryState)GCHandle.FromIntPtr(userdata).Target!;
+                pa_threaded_mainloop_signal(state.Mainloop, 0);
             }
 
             private static void sink_info_callback(IntPtr context, IntPtr info, int eol, IntPtr userdata)
             {
                 var state = (PulseQueryState)GCHandle.FromIntPtr(userdata).Target!;
-                IntPtr mainloop = pa_context_get_threaded_mainloop(context);
 
                 if (eol != 0)
                 {
-                    pa_threaded_mainloop_signal(mainloop, 0);
+                    pa_threaded_mainloop_signal(state.Mainloop, 0);
                     return;
                 }
 
@@ -217,7 +271,7 @@ namespace osu.Framework.Audio.Host
                                                         && (sinkName.Contains(state.TargetName, StringComparison.OrdinalIgnoreCase)
                                                             || state.TargetName.Contains(sinkName, StringComparison.OrdinalIgnoreCase)));
 
-                    if (matches && tryReadSampleSpec(info, out int rate, out int bits))
+                    if (matches && TryReadSampleSpec(info, out int rate, out int bits))
                     {
                         state.SampleRate = rate;
                         state.BitDepth = bits;
@@ -225,25 +279,7 @@ namespace osu.Framework.Audio.Host
                     }
                 }
 
-                pa_threaded_mainloop_signal(mainloop, 0);
-            }
-
-            private static bool tryReadSampleSpec(IntPtr info, out int sampleRate, out int bitDepth)
-            {
-                sampleRate = 0;
-                bitDepth = 0;
-
-                try
-                {
-                    int format = Marshal.ReadInt32(info, sample_spec_offset);
-                    sampleRate = Marshal.ReadInt32(info, sample_spec_offset + 4);
-                    bitDepth = bitsFromPulseFormat(format);
-                    return sampleRate > 0 && bitDepth > 0;
-                }
-                catch
-                {
-                    return false;
-                }
+                pa_threaded_mainloop_signal(state.Mainloop, 0);
             }
 
             private enum ContextState
@@ -253,8 +289,15 @@ namespace osu.Framework.Audio.Host
                 Authorizing = 2,
                 SettingName = 3,
                 Ready = 4,
-                Terminated = 5,
-                Failed = 6,
+                Failed = 5,
+                Terminated = 6,
+            }
+
+            private enum OperationState
+            {
+                Running = 0,
+                Done = 1,
+                Cancelled = 2,
             }
 
             private delegate void SinkInfoCallback(IntPtr context, IntPtr info, int eol, IntPtr userdata);
@@ -272,6 +315,12 @@ namespace osu.Framework.Audio.Host
             private static extern void pa_threaded_mainloop_stop(IntPtr m);
 
             [DllImport(library)]
+            private static extern void pa_threaded_mainloop_lock(IntPtr m);
+
+            [DllImport(library)]
+            private static extern void pa_threaded_mainloop_unlock(IntPtr m);
+
+            [DllImport(library)]
             private static extern void pa_threaded_mainloop_wait(IntPtr m);
 
             [DllImport(library)]
@@ -281,13 +330,13 @@ namespace osu.Framework.Audio.Host
             private static extern IntPtr pa_threaded_mainloop_get_api(IntPtr m);
 
             [DllImport(library)]
-            private static extern IntPtr pa_context_new(IntPtr mainloopAPI, [MarshalAs(UnmanagedType.LPWStr)] string name);
+            private static extern IntPtr pa_context_new(IntPtr mainloopAPI, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
 
             [DllImport(library)]
             private static extern void pa_context_unref(IntPtr context);
 
             [DllImport(library)]
-            private static extern int pa_context_connect(IntPtr context, [MarshalAs(UnmanagedType.LPWStr)] string? server, uint flags, IntPtr api);
+            private static extern int pa_context_connect(IntPtr context, [MarshalAs(UnmanagedType.LPUTF8Str)] string? server, uint flags, IntPtr api);
 
             [DllImport(library)]
             private static extern void pa_context_disconnect(IntPtr context);
@@ -296,16 +345,19 @@ namespace osu.Framework.Audio.Host
             private static extern ContextState pa_context_get_state(IntPtr context);
 
             [DllImport(library)]
-            private static extern void pa_context_set_state_callback(IntPtr context, ContextStateCallback cb, IntPtr userdata);
+            private static extern void pa_context_set_state_callback(IntPtr context, ContextStateCallback? cb, IntPtr userdata);
 
             [DllImport(library)]
-            private static extern IntPtr pa_context_get_threaded_mainloop(IntPtr context);
+            private static extern IntPtr pa_context_get_sink_info_list(IntPtr context, SinkInfoCallback cb, IntPtr userdata);
 
             [DllImport(library)]
-            private static extern void pa_context_get_sink_info_list(IntPtr context, IntPtr cb, IntPtr userdata);
+            private static extern IntPtr pa_context_get_sink_info_by_name(IntPtr context, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, SinkInfoCallback cb, IntPtr userdata);
 
             [DllImport(library)]
-            private static extern void pa_context_get_sink_info_by_name(IntPtr context, [MarshalAs(UnmanagedType.LPWStr)] string name, IntPtr cb, IntPtr userdata);
+            private static extern OperationState pa_operation_get_state(IntPtr operation);
+
+            [DllImport(library)]
+            private static extern void pa_operation_unref(IntPtr operation);
 
             private delegate void ContextStateCallback(IntPtr context, IntPtr userdata);
         }
