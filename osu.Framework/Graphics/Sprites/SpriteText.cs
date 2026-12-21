@@ -113,6 +113,22 @@ namespace osu.Framework.Graphics.Sprites
 
         private int glyphsBuiltAtGeneration = -1;
         private int glyphLayoutGeneration;
+        private GlyphRasterLod.Tracker lodTracker;
+        private int committedRasterResolution;
+        private int pendingRasterResolution;
+        private int lookupRasterResolution;
+
+        internal bool DisableRasterLod { get; set; }
+
+        internal int CommittedRasterResolution => committedRasterResolution;
+
+        internal int PendingRasterResolution => pendingRasterResolution;
+
+        internal float RasterLodScale => lodTracker.Initialised ? lodTracker.CommittedScale : 1f;
+
+        internal int RasterLodCommitCount => lodTracker.CommitCount;
+
+        internal System.Collections.Generic.IReadOnlyList<TextBuilderGlyph> CharactersForLodTesting => characters;
 
         public override bool UpdateSubTree()
         {
@@ -128,6 +144,8 @@ namespace osu.Framework.Graphics.Sprites
 
             if (charactersCache.IsValid && glyphTextureArrayModeInitialised && glyphTextureArrayRequestedMode != ShouldUseGlyphTextureArray)
                 invalidate(true, true);
+
+            updateRasterLod();
 
             if (IsGlyphDrawReady && glyphTextureArrayModeInitialised && glyphTextureArrayRequestedMode && ShouldUseGlyphTextureArray)
                 FontStore.NoteGlyphDrawReady();
@@ -564,6 +582,7 @@ namespace osu.Framework.Graphics.Sprites
             if (charactersCache.IsValid)
                 return;
 
+            lookupRasterResolution = committedRasterResolution;
             int layoutGeneration = store.LoadGeneration;
             glyphLayoutGeneration = layoutGeneration;
 
@@ -756,7 +775,6 @@ namespace osu.Framework.Graphics.Sprites
                 if (!areShapedGlyphCachesReady(preparedShapedText))
                     return false;
 
-                var shapedLookupStore = (IShapedTextGlyphLookupStore)store;
                 var shapedGroup = new GlyphPreparation.Group();
                 bool hasMissingGlyphs = false;
                 bool hasShapedFailures = false;
@@ -769,13 +787,13 @@ namespace osu.Framework.Graphics.Sprites
                         continue;
                     }
 
-                    if (shapedLookupStore.TryGetCachedShapedGlyph(glyph, useGlyphTextureArray))
+                    if (isShapedGlyphCached(glyph, useGlyphTextureArray, lookupRasterResolution))
                     {
                         hasShapedFailures |= glyph.Owner.HasShapedGlyphPreparationFailed(glyph.Source, glyph.GlyphIndex, useGlyphTextureArray);
                         continue;
                     }
 
-                    GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useGlyphTextureArray, shapedGroup);
+                    GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useGlyphTextureArray, shapedGroup, lookupRasterResolution);
                     hasMissingGlyphs = true;
                 }
 
@@ -825,7 +843,7 @@ namespace osu.Framework.Graphics.Sprites
             var group = new GlyphPreparation.Group();
 
             for (int i = 0; i < missing.Count; i++)
-                GlyphPreparation.Enqueue(store, missing[i].fontName, missing[i].codepoint, useGlyphTextureArray, group);
+                GlyphPreparation.Enqueue(store, missing[i].fontName, missing[i].codepoint, useGlyphTextureArray, group, lookupRasterResolution);
 
             glyphPreparationGroup = group;
             return group.IsComplete;
@@ -884,8 +902,6 @@ namespace osu.Framework.Graphics.Sprites
 
         private bool areShapedGlyphsPrepared(ShapedText shapedText, bool useGlyphTextureArray)
         {
-            IShapedTextGlyphLookupStore shapedStore = store;
-
             foreach (ShapedTextGlyph glyph in shapedText.Glyphs)
             {
                 if (glyph.Source == null)
@@ -896,7 +912,7 @@ namespace osu.Framework.Graphics.Sprites
                     continue;
                 }
 
-                if (!shapedStore.TryGetCachedShapedGlyph(glyph, useGlyphTextureArray))
+                if (!isShapedGlyphCached(glyph, useGlyphTextureArray, lookupRasterResolution))
                     return false;
             }
 
@@ -962,7 +978,7 @@ namespace osu.Framework.Graphics.Sprites
                     if (shapedStore.TryGetCachedShapedGlyph(glyph, useGlyphTextureArray: false))
                         continue;
 
-                    GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useArray: false, group);
+                    GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useArray: false, group, 0);
                     hasMissingGlyphs = true;
                 }
 
@@ -1004,7 +1020,7 @@ namespace osu.Framework.Graphics.Sprites
                     || shapedStore.TryGetCachedShapedGlyph(glyph, useGlyphTextureArray: false))
                     continue;
 
-                GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useArray: false, group: group);
+                GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useArray: false, group: group, rasterResolution: 0);
                 hasMissingGlyphs = true;
             }
         }
@@ -1022,7 +1038,7 @@ namespace osu.Framework.Graphics.Sprites
 
             foreach ((string fontName, int codepoint) in missing)
             {
-                GlyphPreparation.Enqueue(store, fontName, codepoint, useGlyphTextureArray, group);
+                GlyphPreparation.Enqueue(store, fontName, codepoint, useGlyphTextureArray, group, lookupRasterResolution);
                 hasMissingGlyphs = true;
             }
         }
@@ -1083,8 +1099,6 @@ namespace osu.Framework.Graphics.Sprites
 
             if (((IShapedTextGlyphLookupStore)store).TryShapeText(font.FontName, ellipsis, out ShapedText shapedEllipsis))
             {
-                IShapedTextGlyphLookupStore shapedStore = store;
-
                 foreach (ShapedTextGlyph glyph in shapedEllipsis.Glyphs)
                 {
                     if (glyph.Source == null)
@@ -1093,10 +1107,10 @@ namespace osu.Framework.Graphics.Sprites
                         continue;
                     }
 
-                    if (shapedStore.TryGetCachedShapedGlyph(glyph, useGlyphTextureArray))
+                    if (isShapedGlyphCached(glyph, useGlyphTextureArray, lookupRasterResolution))
                         continue;
 
-                    GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useGlyphTextureArray, group);
+                    GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useGlyphTextureArray, group, lookupRasterResolution);
                     hasMissingGlyphs = true;
                 }
             }
@@ -1109,7 +1123,7 @@ namespace osu.Framework.Graphics.Sprites
 
             foreach ((string fontName, int codepoint) in missing)
             {
-                GlyphPreparation.Enqueue(store, fontName, codepoint, useGlyphTextureArray, group);
+                GlyphPreparation.Enqueue(store, fontName, codepoint, useGlyphTextureArray, group, lookupRasterResolution);
                 hasMissingGlyphs = true;
             }
         }
@@ -1207,7 +1221,7 @@ namespace osu.Framework.Graphics.Sprites
 
         private CodepointCacheState getCodepointCacheState(string fontName, int codepoint, bool useGlyphTextureArray)
         {
-            bool hasCachedGlyph = store.TryGetCachedSpriteTextGlyph(fontName, codepoint, useGlyphTextureArray, out ITexturedCharacterGlyph glyph);
+            bool hasCachedGlyph = store.TryGetCachedSpriteTextGlyph(fontName, codepoint, useGlyphTextureArray, lookupRasterResolution, out ITexturedCharacterGlyph glyph, out _);
 
             if (!hasCachedGlyph)
                 return CodepointCacheState.Missing;
@@ -1223,6 +1237,68 @@ namespace osu.Framework.Graphics.Sprites
         private bool isCodepointGlyphPrepared(int codepoint, bool useGlyphTextureArray)
             => !tryGetMissingFontName(codepoint, useGlyphTextureArray, out _);
 
+        private bool isShapedGlyphCached(ShapedTextGlyph glyph, bool useGlyphTextureArray, int rasterResolution)
+        {
+            if (glyph.Source == null)
+                return isCodepointGlyphPrepared(glyph.Codepoint, useGlyphTextureArray);
+
+            if (rasterResolution > 0)
+                return glyph.Owner.GetCachedShapedGlyph(glyph, useGlyphTextureArray, rasterResolution) != null;
+
+            return ((IShapedTextGlyphLookupStore)store).TryGetCachedShapedGlyph(glyph, useGlyphTextureArray);
+        }
+
+        private float computeScreenScale()
+        {
+            if (LoadState < LoadState.Ready)
+                return 1f;
+
+            Vector2 scale = DrawInfo.Matrix.ExtractScale().Xy;
+            float screenScale = Math.Max(Math.Abs(scale.X), Math.Abs(scale.Y));
+            return float.IsFinite(screenScale) && screenScale > 0 ? screenScale : 1f;
+        }
+
+        private void updateRasterLod()
+        {
+            if (DisableRasterLod || store == null || !ShouldUseGlyphTextureArray)
+                return;
+
+            if (lodTracker.Update(computeScreenScale()))
+            {
+                int nextResolution = GlyphRasterLod.IsBaseLod(lodTracker.CommittedScale)
+                    ? 0
+                    : store.NormalizeRasterResolution(GlyphRasterLod.GetRasterResolution(store.ScaleAdjust, lodTracker.CommittedScale));
+
+                // A scale that settles back onto the committed bucket must clear a higher tier that was only pending.
+                pendingRasterResolution = nextResolution;
+            }
+
+            if (pendingRasterResolution == committedRasterResolution)
+                return;
+
+            if (!charactersCache.IsValid || string.IsNullOrEmpty(displayedText))
+            {
+                committedRasterResolution = pendingRasterResolution;
+                return;
+            }
+
+            int previousLookup = lookupRasterResolution;
+            lookupRasterResolution = pendingRasterResolution;
+
+            try
+            {
+                if (!ensureGlyphsPrepared(ShouldUseGlyphTextureArray))
+                    return;
+
+                committedRasterResolution = pendingRasterResolution;
+                invalidate(true, true);
+            }
+            finally
+            {
+                lookupRasterResolution = previousLookup;
+            }
+        }
+
         private void enqueueShapedCodepointGlyph(
             int codepoint,
             bool useGlyphTextureArray,
@@ -1232,7 +1308,7 @@ namespace osu.Framework.Graphics.Sprites
             if (!tryGetMissingFontName(codepoint, useGlyphTextureArray, out string fontName))
                 return;
 
-            GlyphPreparation.Enqueue(store, fontName, codepoint, useGlyphTextureArray, group);
+            GlyphPreparation.Enqueue(store, fontName, codepoint, useGlyphTextureArray, group, lookupRasterResolution);
             hasMissingGlyphs = true;
         }
 
@@ -1245,7 +1321,7 @@ namespace osu.Framework.Graphics.Sprites
             if (!tryGetMissingFontName(textBuilder.FallbackCharacter, useGlyphTextureArray, out string fontName))
                 return;
 
-            GlyphPreparation.Enqueue(store, fontName, textBuilder.FallbackCharacter, useGlyphTextureArray, group);
+            GlyphPreparation.Enqueue(store, fontName, textBuilder.FallbackCharacter, useGlyphTextureArray, group, lookupRasterResolution);
             hasMissingGlyphs = true;
         }
 
@@ -1502,7 +1578,7 @@ namespace osu.Framework.Graphics.Sprites
                 if (glyph.Source == null)
                     return getCachedGlyph(spriteText.font.FontName, glyph.Codepoint);
 
-                ITexturedCharacterGlyph? cachedGlyph = fontStore.GetCachedShapedGlyph(glyph, UseGlyphTextureArray);
+                ITexturedCharacterGlyph? cachedGlyph = fontStore.GetCachedShapedGlyph(glyph, UseGlyphTextureArray, spriteText.committedRasterResolution);
 
                 if (cachedGlyph != null)
                     return cachedGlyph;
@@ -1514,9 +1590,7 @@ namespace osu.Framework.Graphics.Sprites
             }
 
             public bool TryGetCachedShapedGlyph(ShapedTextGlyph glyph, bool useGlyphTextureArray)
-                => glyph.Source == null
-                    ? spriteText.isCodepointGlyphPrepared(glyph.Codepoint, UseGlyphTextureArray)
-                    : ((IShapedTextGlyphLookupStore)fontStore).TryGetCachedShapedGlyph(glyph, UseGlyphTextureArray);
+                => spriteText.isShapedGlyphCached(glyph, UseGlyphTextureArray, spriteText.committedRasterResolution);
 
             public ITexturedCharacterGlyph? Get(string? fontName, char character)
                 => getCachedGlyph(fontName, character);
@@ -1543,7 +1617,7 @@ namespace osu.Framework.Graphics.Sprites
                     return null;
                 }
 
-                if (!fontStore.TryGetCachedSpriteTextGlyph(fontName, codepoint, UseGlyphTextureArray, out ITexturedCharacterGlyph? glyph, out FontStore? sourceOwner))
+                if (!fontStore.TryGetCachedSpriteTextGlyph(fontName, codepoint, UseGlyphTextureArray, spriteText.committedRasterResolution, out ITexturedCharacterGlyph? glyph, out FontStore? sourceOwner))
                 {
                     if (!GlyphPreparation.HasCodepointFailure(fontStore, fontName, codepoint, UseGlyphTextureArray))
                         LayoutWasDeferred = true;

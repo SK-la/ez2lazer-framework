@@ -560,6 +560,7 @@ namespace osu.Framework.IO.Stores
             }
 
             ClearFailedCache();
+            clearLodGlyphCaches();
             glyphSourceChanged?.Invoke(this, source, fontName, lookupPriority, mayShadow);
         }
 
@@ -637,6 +638,7 @@ namespace osu.Framework.IO.Stores
             }
 
             ClearFailedCache();
+            clearLodGlyphCaches();
             glyphSourceChanged?.Invoke(this, source, fontName, lookupPriority, false);
         }
 
@@ -657,6 +659,7 @@ namespace osu.Framework.IO.Stores
             }
 
             ClearFailedCache();
+            clearLodGlyphCaches();
             glyphSourceChanged?.Invoke(this, source, null, lookupPriority, false);
         }
 
@@ -814,6 +817,8 @@ namespace osu.Framework.IO.Stores
 
             lock (arrayGlyphCacheLock)
                 reclaimUnusedGlyphRegions();
+
+            clearLodGlyphCaches();
         }
 
         public ITexturedCharacterGlyph Get(string fontName, char character) => Get(fontName, (int)character);
@@ -1296,7 +1301,18 @@ namespace osu.Framework.IO.Stores
         }
 
         internal ITexturedCharacterGlyph GetCachedShapedGlyph(ShapedTextGlyph glyph, bool useGlyphTextureArray)
-            => glyph.Source == null ? null : glyph.Owner.getCachedShapedBaseGlyph(glyph.Source, glyph.GlyphIndex, useGlyphTextureArray);
+            => GetCachedShapedGlyph(glyph, useGlyphTextureArray, 0);
+
+        internal ITexturedCharacterGlyph GetCachedShapedGlyph(ShapedTextGlyph glyph, bool useGlyphTextureArray, int rasterResolution)
+        {
+            if (glyph.Source == null)
+                return null;
+
+            if (rasterResolution > 0)
+                return glyph.Owner.getCachedLodShapedGlyph(glyph.Source, glyph.GlyphIndex, useGlyphTextureArray, rasterResolution);
+
+            return glyph.Owner.getCachedShapedBaseGlyph(glyph.Source, glyph.GlyphIndex, useGlyphTextureArray);
+        }
 
         private ITexturedCharacterGlyph getCachedShapedBaseGlyph(OutlineGlyphStore source, uint glyphIndex, bool useGlyphTextureArray)
         {
@@ -1382,7 +1398,18 @@ namespace osu.Framework.IO.Stores
         }
 
         internal void PrepareShapedGlyph(OutlineGlyphStore source, uint glyphIndex, int codepoint, bool useGlyphTextureArray)
-            => _ = getShapedBaseGlyph(source, glyphIndex, codepoint, useGlyphTextureArray);
+            => PrepareShapedGlyph(source, glyphIndex, codepoint, useGlyphTextureArray, 0);
+
+        internal void PrepareShapedGlyph(OutlineGlyphStore source, uint glyphIndex, int codepoint, bool useGlyphTextureArray, int rasterResolution)
+        {
+            if (rasterResolution > 0)
+            {
+                _ = getLodShapedGlyph(source, glyphIndex, codepoint, useGlyphTextureArray, rasterResolution);
+                return;
+            }
+
+            _ = getShapedBaseGlyph(source, glyphIndex, codepoint, useGlyphTextureArray);
+        }
 
         internal void MarkShapedGlyphPreparationFailed(OutlineGlyphStore source, uint glyphIndex, bool useGlyphTextureArray, int loadGeneration)
         {
@@ -1593,14 +1620,22 @@ namespace osu.Framework.IO.Stores
                && (glyph is not ITexturedGlyphColour colour || !colour.HasColour);
 
         internal virtual ITexturedCharacterGlyph GetForSpriteText(string fontName, int codepoint, bool useGlyphTextureArray)
-            => get(fontName, codepoint, useGlyphTextureArray && ensureGlyphTexturePool() != null, out _, out _);
+            => GetForSpriteText(fontName, codepoint, useGlyphTextureArray, 0);
+
+        internal virtual ITexturedCharacterGlyph GetForSpriteText(string fontName, int codepoint, bool useGlyphTextureArray, int rasterResolution)
+        {
+            if (rasterResolution > 0)
+                return getLodGlyph(fontName, codepoint, useGlyphTextureArray && ensureGlyphTexturePool() != null, rasterResolution);
+
+            return get(fontName, codepoint, useGlyphTextureArray && ensureGlyphTexturePool() != null, out _, out _);
+        }
 
         /// <summary>
         /// True when this codepoint has a cache entry for the current load generation.
         /// A cached null means the lookup already missed; it does not mean the glyph is drawable.
         /// </summary>
         internal bool TryGetCachedSpriteTextGlyph(string fontName, int codepoint, bool useGlyphTextureArray, out ITexturedCharacterGlyph glyph)
-            => TryGetCachedSpriteTextGlyph(fontName, codepoint, useGlyphTextureArray, out glyph, out _);
+            => TryGetCachedSpriteTextGlyph(fontName, codepoint, useGlyphTextureArray, 0, out glyph, out _);
 
         internal bool TryGetCachedSpriteTextGlyph(
             string fontName,
@@ -1608,7 +1643,19 @@ namespace osu.Framework.IO.Stores
             bool useGlyphTextureArray,
             out ITexturedCharacterGlyph glyph,
             out FontStore sourceOwner)
+            => TryGetCachedSpriteTextGlyph(fontName, codepoint, useGlyphTextureArray, 0, out glyph, out sourceOwner);
+
+        internal bool TryGetCachedSpriteTextGlyph(
+            string fontName,
+            int codepoint,
+            bool useGlyphTextureArray,
+            int rasterResolution,
+            out ITexturedCharacterGlyph glyph,
+            out FontStore sourceOwner)
         {
+            if (rasterResolution > 0)
+                return tryGetCachedLodGlyph(fontName, codepoint, useGlyphTextureArray, rasterResolution, out glyph, out sourceOwner);
+
             bool array = useGlyphTextureArray && ensureGlyphTexturePool() != null;
             var cache = array ? arrayGlyphCache : namespacedGlyphCache;
 
@@ -2089,6 +2136,7 @@ namespace osu.Framework.IO.Stores
                     lock (arrayGlyphCacheLock)
                     {
                         arrayGlyphCache.Clear();
+                        clearLodGlyphCaches();
                         glyphTexturePool?.ReclaimUnusedRegions();
                     }
 
