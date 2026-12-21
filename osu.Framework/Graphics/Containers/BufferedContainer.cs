@@ -11,7 +11,10 @@ using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Shaders;
 using osu.Framework.Utils;
+using osu.Framework.Bindables;
+using osu.Framework.Configuration;
 using osu.Framework.Graphics.Sprites;
+using osu.Framework.Graphics.Textures;
 using osu.Framework.Layout;
 
 namespace osu.Framework.Graphics.Containers
@@ -41,7 +44,7 @@ namespace osu.Framework.Graphics.Containers
     /// appearance of the container at the cost of performance. Such effects include
     /// uniform fading of children, blur, and other post-processing effects.
     /// </summary>
-    public partial class BufferedContainer<T> : Container<T>, IBufferedContainer, IBufferedDrawable
+    public partial class BufferedContainer<T> : Container<T>, IBufferedContainer, IBufferedDrawable, IFrameBufferResamplingSource
         where T : Drawable
     {
         private bool drawOriginal;
@@ -193,6 +196,38 @@ namespace osu.Framework.Graphics.Containers
             }
         }
 
+        private TextureResampling resampling = TextureResampling.Inherit;
+
+        /// <summary>
+        /// Local reconstruction kernel used when this container's framebuffer is blitted at a non-1:1 scale.
+        /// <see cref="TextureResampling.Inherit"/> follows <see cref="FrameworkSetting.TextureResampling"/>.
+        /// </summary>
+        public TextureResampling Resampling
+        {
+            get => resampling;
+            set
+            {
+                if (resampling == value)
+                    return;
+
+                resampling = value;
+                Invalidate(Invalidation.DrawNode);
+            }
+        }
+
+        internal TextureResamplingMode GlobalResamplingMode
+            => globalResampling?.Value ?? TextureResamplingMode.Linear;
+
+        TextureResamplingMode IFrameBufferResamplingSource.GlobalResamplingMode => GlobalResamplingMode;
+
+        internal TextureResamplingMode ResolvedResamplingMode
+            => TextureResamplingPolicy.Resolve(Resampling, GlobalResamplingMode);
+
+        private IBindable<TextureResamplingMode> globalResampling;
+        private IShader bicubicTextureShader;
+        private IShader lanczosTextureShader;
+        private IShader defaultTextureShader;
+
         private float grayscaleStrength;
 
         public float GrayscaleStrength
@@ -335,14 +370,44 @@ namespace osu.Framework.Graphics.Containers
             AddLayout(screenSpaceSizeBacking);
         }
 
-        [BackgroundDependencyLoader]
-        private void load(ShaderManager shaders)
+        [BackgroundDependencyLoader(true)]
+        private void load(ShaderManager shaders, FrameworkConfigManager config)
         {
-            TextureShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE);
+            defaultTextureShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE);
+            bicubicTextureShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE_BICUBIC);
+            lanczosTextureShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE_LANCZOS2);
+            TextureShader = defaultTextureShader;
             blurShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.BLUR);
             grayscaleShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.GRAYSCALE);
             perspectiveShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.PERSPECTIVE);
+
+            if (config == null)
+                return;
+
+            globalResampling = config.GetBindable<TextureResamplingMode>(FrameworkSetting.TextureResampling);
+            globalResampling.BindValueChanged(_ => Invalidate(Invalidation.DrawNode));
         }
+
+        internal bool UsesDefaultTextureShader => ReferenceEquals(TextureShader, defaultTextureShader);
+
+        bool IFrameBufferResamplingSource.UsesDefaultTextureShader => UsesDefaultTextureShader;
+
+        internal IShader GetResamplingShader(TextureResamplingMode mode)
+        {
+            switch (mode)
+            {
+                case TextureResamplingMode.Bicubic:
+                    return bicubicTextureShader ?? TextureShader;
+
+                case TextureResamplingMode.Lanczos2:
+                    return lanczosTextureShader ?? TextureShader;
+
+                default:
+                    return TextureShader;
+            }
+        }
+
+        IShader IFrameBufferResamplingSource.GetResamplingShader(TextureResamplingMode mode) => GetResamplingShader(mode);
 
         protected override DrawNode CreateDrawNode() => new BufferedContainerDrawNode(this, sharedData);
 

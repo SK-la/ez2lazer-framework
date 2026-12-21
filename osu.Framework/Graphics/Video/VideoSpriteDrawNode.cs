@@ -8,6 +8,8 @@ using osu.Framework.Graphics.Sprites;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Shaders;
 using osu.Framework.Graphics.Shaders.Types;
+using osu.Framework.Graphics.Textures;
+using osuTK;
 
 namespace osu.Framework.Graphics.Video
 {
@@ -19,6 +21,23 @@ namespace osu.Framework.Graphics.Video
             : base(source.Sprite)
         {
             video = source;
+        }
+
+        public override void ApplyState()
+        {
+            base.ApplyState();
+
+            if (Source is VideoSprite videoSprite && videoSprite.UsesDefaultVideoShader && Texture != null)
+            {
+                TextureResamplingMode mode = TextureResamplingPolicy.SelectMode(
+                    video.Resampling,
+                    videoSprite.GlobalResamplingMode,
+                    Texture,
+                    ScreenSpaceDrawQuad,
+                    TextureResamplingPolicy.SampledTexelSize(Texture, TextureCoords));
+
+                SetTextureShader(videoSprite.GetResamplingShader(mode));
+            }
         }
 
         private IUniformBuffer<YuvData> yuvDataBuffer;

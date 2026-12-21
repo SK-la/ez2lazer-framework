@@ -4,6 +4,7 @@
 using osu.Framework.Allocation;
 using osu.Framework.Graphics.Shaders;
 using osu.Framework.Graphics.Sprites;
+using osu.Framework.Graphics.Textures;
 
 namespace osu.Framework.Graphics.Video
 {
@@ -22,8 +23,32 @@ namespace osu.Framework.Graphics.Video
         [BackgroundDependencyLoader]
         private void load(ShaderManager shaders)
         {
-            TextureShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.VIDEO);
+            linearVideoShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.VIDEO);
+            bicubicVideoShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.VIDEO_BICUBIC);
+            lanczosVideoShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.VIDEO_LANCZOS2);
+            TextureShader = linearVideoShader;
         }
+
+        private IShader linearVideoShader = null!;
+        private IShader bicubicVideoShader = null!;
+        private IShader lanczosVideoShader = null!;
+
+        internal new IShader GetResamplingShader(TextureResamplingMode mode)
+        {
+            switch (mode)
+            {
+                case TextureResamplingMode.Bicubic:
+                    return bicubicVideoShader ?? TextureShader;
+
+                case TextureResamplingMode.Lanczos2:
+                    return lanczosVideoShader ?? TextureShader;
+
+                default:
+                    return TextureShader;
+            }
+        }
+
+        internal bool UsesDefaultVideoShader => ReferenceEquals(TextureShader, linearVideoShader);
 
         protected override DrawNode CreateDrawNode() => new VideoSpriteDrawNode(video);
     }

@@ -4,6 +4,8 @@
 #nullable disable
 
 using System;
+using osu.Framework.Bindables;
+using osu.Framework.Configuration;
 using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Textures;
 using osuTK;
@@ -24,10 +26,19 @@ namespace osu.Framework.Graphics.Sprites
             AddLayout(inflationAmountBacking);
         }
 
-        [BackgroundDependencyLoader]
-        private void load(ShaderManager shaders)
+        [BackgroundDependencyLoader(true)]
+        private void load(ShaderManager shaders, FrameworkConfigManager config)
         {
-            TextureShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE);
+            defaultTextureShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE);
+            bicubicTextureShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE_BICUBIC);
+            lanczosTextureShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE_LANCZOS2);
+            TextureShader = defaultTextureShader;
+
+            if (config == null)
+                return;
+
+            globalResampling = config.GetBindable<TextureResamplingMode>(FrameworkSetting.TextureResampling);
+            globalResampling.BindValueChanged(_ => Invalidate(Invalidation.DrawNode));
         }
 
         /// <summary>
@@ -37,6 +48,53 @@ namespace osu.Framework.Graphics.Sprites
         /// This is automatically populated, but may be overridden if required for special cases.
         /// If overriding, set in a <see cref="BackgroundDependencyLoaderAttribute"/> method or later.</remarks>
         public IShader TextureShader { get; protected set; }
+
+        private IShader defaultTextureShader;
+        private IShader bicubicTextureShader;
+        private IShader lanczosTextureShader;
+        private IBindable<TextureResamplingMode> globalResampling;
+
+        private TextureResampling resampling = TextureResampling.Inherit;
+
+        /// <summary>
+        /// Local reconstruction kernel. <see cref="TextureResampling.Inherit"/> follows <see cref="FrameworkSetting.TextureResampling"/>.
+        /// High-quality kernels are only used when this sprite is magnifying a non-atlas, linearly filtered texture.
+        /// </summary>
+        public TextureResampling Resampling
+        {
+            get => resampling;
+            set
+            {
+                if (resampling == value)
+                    return;
+
+                resampling = value;
+                Invalidate(Invalidation.DrawNode);
+            }
+        }
+
+        internal TextureResamplingMode GlobalResamplingMode
+            => globalResampling?.Value ?? TextureResamplingMode.Linear;
+
+        internal TextureResamplingMode ResolvedResamplingMode
+            => TextureResamplingPolicy.Resolve(Resampling, GlobalResamplingMode);
+
+        internal bool UsesDefaultTextureShader => ReferenceEquals(TextureShader, defaultTextureShader);
+
+        internal IShader GetResamplingShader(TextureResamplingMode mode)
+        {
+            switch (mode)
+            {
+                case TextureResamplingMode.Bicubic:
+                    return bicubicTextureShader ?? TextureShader;
+
+                case TextureResamplingMode.Lanczos2:
+                    return lanczosTextureShader ?? TextureShader;
+
+                default:
+                    return TextureShader;
+            }
+        }
 
         private RectangleF textureRectangle = new RectangleF(0, 0, 1, 1);
 
