@@ -140,7 +140,7 @@ namespace osu.Framework.Graphics.Sprites
                 sourceEffectBlending = Source.container.DrawEffectBlending;
                 sourceEffectPlacement = Source.container.EffectPlacement;
 
-                if (shared?.MainBuffer?.Texture.Available == true)
+                if (shared?.IsInitialised == true && shared.MainBuffer.Texture.Available)
                 {
                     Vector2 destinationSize = screenSpaceDrawQuad.AABBFloat.Size;
                     TextureResamplingMode mode = TextureResamplingPolicy.SelectFrameBufferMode(
