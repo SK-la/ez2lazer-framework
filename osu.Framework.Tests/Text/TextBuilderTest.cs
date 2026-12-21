@@ -720,15 +720,18 @@ namespace osu.Framework.Tests.Text
             shapingStore.AddTextureSource(outlineStore);
 
             var measuringBuilder = new TruncatingTextBuilder(shapingStore, normal_font, float.MaxValue, "\u2026");
-            Assert.That(measuringBuilder.TryShapeText($"abc{whitespace}\u2026", out ShapedText withWhitespaceEllipsis), Is.True);
-            Assert.That(measuringBuilder.TryShapeText($"abc{whitespace}x\u2026", out ShapedText overflowingCandidate), Is.True);
-            Assert.That(withWhitespaceEllipsis.Glyphs.Any(glyph => glyph.Source != null), Is.True);
+            Assert.That(measuringBuilder.TryShapeText($"abc{whitespace}x", out ShapedText source), Is.True);
+            Assert.That(measuringBuilder.TryShapeText("abc\u2026", out ShapedText trimmedEllipsis), Is.True);
+            Assert.That(source.Glyphs.Any(glyph => glyph.Source != null), Is.True);
 
-            float maxWidth = measuringBuilder.MeasureShapedTextWidth(withWhitespaceEllipsis);
-            Assert.That(measuringBuilder.MeasureShapedTextWidth(overflowingCandidate), Is.GreaterThan(maxWidth));
+            float sourceWidth = measuringBuilder.MeasureShapedTextWidth(source);
+            float trimmedWidth = measuringBuilder.MeasureShapedTextWidth(trimmedEllipsis);
+            Assert.That(trimmedWidth, Is.LessThan(sourceWidth));
+
+            // The source must overflow, while "abc…" still fits after trailing whitespace is removed.
+            float maxWidth = (trimmedWidth + sourceWidth) / 2;
 
             var builder = new TruncatingTextBuilder(shapingStore, normal_font, maxWidth, "\u2026");
-            Assert.That(builder.TryShapeText($"abc{whitespace}x", out ShapedText source), Is.True);
 
             ShapedText result = builder.PrepareShapedTextForLayout(source);
 
