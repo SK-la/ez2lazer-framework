@@ -129,7 +129,15 @@ namespace osu.Framework.Text
 
         public float Baseline => getEmResolution();
 
-        private uint getEmResolution() => (uint)Math.Ceiling(Resolution / 1.2);
+        private uint appliedEmPixelSize;
+
+        private uint getEmResolution() => GetEmPixelSize(0);
+
+        internal uint GetEmPixelSize(float rasterResolution)
+        {
+            float resolution = rasterResolution > 0 ? rasterResolution : Resolution;
+            return (uint)Math.Ceiling(resolution / 1.2);
+        }
 
         protected readonly ResourceStore<byte[]> Store;
 
@@ -514,6 +522,7 @@ namespace osu.Framework.Text
                     UsesFixedBitmapStrikes = false;
                     selectedBitmapStrikeIndex = -1;
                     error = FT_Set_Pixel_Sizes(native, 0, emResolution);
+                    appliedEmPixelSize = emResolution;
                 }
 
                 if (error != 0) throw new FreeTypeException(error);
@@ -864,6 +873,7 @@ namespace osu.Framework.Text
                 font.SetFunctionsOpenType();
 
                 FT_FaceRec_* currentFace = face;
+                applyFaceRasterResolution(currentFace, 0);
                 int xScale = currentFace->size->metrics.x_ppem * 64;
                 int yScale = currentFace->size->metrics.y_ppem * 64;
                 font.SetScale(xScale, yScale);
@@ -1160,7 +1170,7 @@ namespace osu.Framework.Text
                 if (currentFace == null)
                     return null;
 
-                prepareFaceForGlyphAccess(currentFace, variation);
+                prepareFaceForGlyphAccess(currentFace, variation, 0);
 
                 FT_Error error = UsesFixedBitmapStrikes
                     ? FT_Load_Glyph(currentFace, glyphIndex, combineLoadFlags(FT_LOAD_COLOR, FT_LOAD_BITMAP_METRICS_ONLY, FT_LOAD_NO_HINTING))
@@ -1213,6 +1223,7 @@ namespace osu.Framework.Text
                     return 0;
 
                 setVariation(currentFace, variation);
+                applyFaceRasterResolution(currentFace, 0);
                 error = FT_Get_Kerning(currentFace, left, right, FT_KERNING_DEFAULT, &kerning);
             }
 
@@ -1245,6 +1256,7 @@ namespace osu.Framework.Text
                     return 0;
 
                 setVariation(currentFace, variation);
+                applyFaceRasterResolution(currentFace, 0);
                 uint left = useGlyphIndexCache ? getKerningGlyphIndex(currentFace, leftCodepoint) : FT_Get_Char_Index(currentFace, new CULong((uint)leftCodepoint));
                 uint right = useGlyphIndexCache ? getKerningGlyphIndex(currentFace, rightCodepoint) : FT_Get_Char_Index(currentFace, new CULong((uint)rightCodepoint));
                 error = FT_Get_Kerning(currentFace, left, right, FT_KERNING_DEFAULT, &kerning);
@@ -1282,11 +1294,14 @@ namespace osu.Framework.Text
         /// <returns>The rasterized glyph suitable for rendering.</returns>
         /// <exception cref="FreeTypeException">Rasterization of the texture failed.</exception>
         public TextureUpload? RasterizeGlyph(uint glyphIndex, RawFontVariation? variation)
+            => RasterizeGlyph(glyphIndex, variation, 0);
+
+        internal TextureUpload? RasterizeGlyph(uint glyphIndex, RawFontVariation? variation, float rasterResolution)
         {
             if (Volatile.Read(ref isDisposed) != 0 || !completionSource.Task.IsCompletedSuccessfully)
                 return null;
 
-            return rasterizeGlyphInner(completionSource.Task.GetResultSafely(), glyphIndex, variation);
+            return rasterizeGlyphInner(completionSource.Task.GetResultSafely(), glyphIndex, variation, rasterResolution);
         }
 
         /// <summary>
@@ -1309,6 +1324,9 @@ namespace osu.Framework.Text
         }
 
         internal unsafe GlyphCoverageUpload? RasterizeGlyphCoverage(uint glyphIndex, RawFontVariation? variation, bool useArrayPool = true)
+            => RasterizeGlyphCoverage(glyphIndex, variation, 0, useArrayPool);
+
+        internal unsafe GlyphCoverageUpload? RasterizeGlyphCoverage(uint glyphIndex, RawFontVariation? variation, float rasterResolution, bool useArrayPool = true)
         {
             if (Volatile.Read(ref isDisposed) != 0 || !completionSource.Task.IsCompletedSuccessfully)
                 return null;
@@ -1323,6 +1341,7 @@ namespace osu.Framework.Text
                     return null;
 
                 setVariation(currentFace, variation);
+                applyFaceRasterResolution(currentFace, rasterResolution);
                 FT_Error error = FT_Load_Glyph(currentFace, glyphIndex, combineLoadFlags(FT_LOAD_NO_BITMAP, FT_LOAD_NO_HINTING, FT_LOAD_RENDER));
                 if (error != 0)
                     throw new FreeTypeException(error);
@@ -1380,7 +1399,7 @@ namespace osu.Framework.Text
             }
         }
 
-        private unsafe TextureUpload? rasterizeGlyphInner(nint intPtr, uint glyphIndex, RawFontVariation? variation)
+        private unsafe TextureUpload? rasterizeGlyphInner(nint intPtr, uint glyphIndex, RawFontVariation? variation, float rasterResolution = 0)
         {
             RgbaImage image;
 
@@ -1391,7 +1410,7 @@ namespace osu.Framework.Text
                     return null;
 
                 var native = (FT_FaceRec_*)intPtr;
-                prepareFaceForGlyphAccess(native, variation);
+                prepareFaceForGlyphAccess(native, variation, rasterResolution);
 
                 if (((FT_FACE_FLAG)native->face_flags.Value).HasFlagFast(FT_FACE_FLAG_SVG))
                     ensurePlutoSvgHooksRegistered();
@@ -1526,10 +1545,31 @@ namespace osu.Framework.Text
             return lastError;
         }
 
-        private unsafe void prepareFaceForGlyphAccess(FT_FaceRec_* face, RawFontVariation? variation)
+        private unsafe void prepareFaceForGlyphAccess(FT_FaceRec_* face, RawFontVariation? variation, float rasterResolution = 0)
         {
             setVariation(face, variation);
-            ensureSelectedBitmapStrike(face);
+            applyFaceRasterResolution(face, rasterResolution);
+        }
+
+        private unsafe void applyFaceRasterResolution(FT_FaceRec_* face, float rasterResolution)
+        {
+            if (UsesFixedBitmapStrikes)
+            {
+                ensureSelectedBitmapStrike(face);
+                return;
+            }
+
+            uint em = GetEmPixelSize(rasterResolution);
+
+            if (appliedEmPixelSize == em)
+                return;
+
+            FT_Error error = FT_Set_Pixel_Sizes(face, 0, em);
+
+            if (error != 0)
+                throw new FreeTypeException(error);
+
+            appliedEmPixelSize = em;
         }
 
         private unsafe void ensureSelectedBitmapStrike(FT_FaceRec_* face)
