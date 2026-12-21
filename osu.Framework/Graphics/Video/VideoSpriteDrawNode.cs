@@ -9,7 +9,6 @@ using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Shaders;
 using osu.Framework.Graphics.Shaders.Types;
 using osu.Framework.Graphics.Textures;
-using osuTK;
 
 namespace osu.Framework.Graphics.Video
 {
