@@ -5,7 +5,11 @@ using System;
 using System.IO;
 using NUnit.Framework;
 using osu.Framework.Allocation;
+using osu.Framework.Configuration;
+using osu.Framework.Development;
 using osu.Framework.Graphics.Sprites;
+using osu.Framework.Graphics.Textures;
+using osu.Framework.Graphics.Veldrid;
 using osu.Framework.IO.Stores;
 using osu.Framework.Platform;
 using osu.Framework.Text;
@@ -27,6 +31,9 @@ namespace osu.Framework.Tests.Graphics
             string storagePath = Path.Combine(Path.GetTempPath(), $"of-r8-fixed-width-{Guid.NewGuid():N}");
             Directory.CreateDirectory(storagePath);
 
+            if (!tryInitialiseOffscreenRenderer())
+                return;
+
             FixedWidthGame? game = null;
 
             try
@@ -36,10 +43,6 @@ namespace osu.Framework.Tests.Graphics
                     game = new FixedWidthGame();
                     host.Run(game);
                 }
-            }
-            catch (Exception exception) when (game?.Started != true)
-            {
-                Assert.Ignore($"Offscreen R8 renderer is unavailable: {exception.Message}");
             }
             finally
             {
@@ -57,6 +60,42 @@ namespace osu.Framework.Tests.Graphics
 
             if (game?.Failure != null)
                 Assert.Fail(game.Failure);
+
+            if (game?.Completed != true)
+                Assert.Fail("R8 FixedWidth layout did not complete.");
+        }
+
+        private static bool tryInitialiseOffscreenRenderer()
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+
+            var renderer = new VeldridRenderer();
+
+            try
+            {
+                renderer.InitialiseOffline(640, 360, depth: true);
+
+                if (!GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.R8Glyph))
+                {
+                    Assert.Ignore("Glyph texture arrays are not enabled for the offscreen renderer.");
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception exception) when (exception is not IgnoreException and not AssertionException)
+            {
+                Assert.Ignore($"Offscreen R8 renderer is unavailable: {exception.Message}");
+                return false;
+            }
+            finally
+            {
+                if (renderer.IsInitialised)
+                    renderer.DisposeOffline();
+
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
         }
 
         private partial class FixedWidthGame : TestGame
@@ -66,9 +105,10 @@ namespace osu.Framework.Tests.Graphics
             private SpriteText? digitsText;
             private SpriteText? customReferenceText;
             private int frames;
+            private bool started;
             private bool resized;
 
-            public bool Started { get; private set; }
+            public bool Completed { get; private set; }
 
             public string? Failure { get; private set; }
 
@@ -99,9 +139,9 @@ namespace osu.Framework.Tests.Graphics
                 if (Failure != null || IgnoreReason != null)
                     return;
 
-                if (!Started)
+                if (!started)
                 {
-                    Started = true;
+                    started = true;
 
                     if (!Fonts.UsesGlyphTextureArray)
                     {
@@ -165,11 +205,12 @@ namespace osu.Framework.Tests.Graphics
                         return;
 
                     assertPercentageLayout(digitsText);
+                    Completed = true;
                     Exit();
                 }
                 catch (Exception exception)
                 {
-                    Failure = exception.Message;
+                    Failure = exception.ToString();
                     Exit();
                 }
             }
