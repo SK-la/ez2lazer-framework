@@ -122,6 +122,8 @@ namespace osu.Framework.Graphics.Sprites
 
         internal int CommittedRasterResolution => committedRasterResolution;
 
+        internal int PendingRasterResolution => pendingRasterResolution;
+
         internal float RasterLodScale => lodTracker.Initialised ? lodTracker.CommittedScale : 1f;
 
         internal int RasterLodCommitCount => lodTracker.CommitCount;
@@ -1267,8 +1269,8 @@ namespace osu.Framework.Graphics.Sprites
                     ? 0
                     : store.NormalizeRasterResolution(GlyphRasterLod.GetRasterResolution(store.ScaleAdjust, lodTracker.CommittedScale));
 
-                if (nextResolution != committedRasterResolution)
-                    pendingRasterResolution = nextResolution;
+                // A scale that settles back onto the committed bucket must clear a higher tier that was only pending.
+                pendingRasterResolution = nextResolution;
             }
 
             if (pendingRasterResolution == committedRasterResolution)

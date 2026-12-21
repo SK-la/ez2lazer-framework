@@ -95,7 +95,7 @@ namespace osu.Framework.IO.Stores
             if (baseGlyph == null)
                 return null;
 
-            ITexturedCharacterGlyph lodGlyph = tryCreateLodGlyph(baseGlyph, source, codepoint, useGlyphTextureArray, rasterResolution);
+            ITexturedCharacterGlyph lodGlyph = tryCreateLodGlyph(baseGlyph, source, fontName, codepoint, useGlyphTextureArray, rasterResolution);
 
             // Leave transient misses uncached so the previous LOD stays on screen and preparation can retry.
             if (lodGlyph == null)
@@ -113,6 +113,7 @@ namespace osu.Framework.IO.Stores
         private ITexturedCharacterGlyph tryCreateLodGlyph(
             ITexturedCharacterGlyph baseGlyph,
             object source,
+            string fontName,
             int codepoint,
             bool useGlyphTextureArray,
             int rasterResolution)
@@ -121,7 +122,7 @@ namespace osu.Framework.IO.Stores
                 return baseGlyph;
 
             if (source is FontStore nested)
-                return nested.GetForSpriteText(null, codepoint, useGlyphTextureArray, rasterResolution);
+                return nested.GetForSpriteText(fontName, codepoint, useGlyphTextureArray, rasterResolution);
 
             if (source is not OutlineGlyphStore outline)
                 return baseGlyph;
@@ -229,6 +230,9 @@ namespace osu.Framework.IO.Stores
             }
         }
 
+        internal static bool ExceedsLodAtlasHalfPage(int width, int height)
+            => width > GlyphTexturePool.DEFAULT_PAGE_SIZE / 2 || height > GlyphTexturePool.DEFAULT_PAGE_SIZE / 2;
+
         private LodRasterStatus addLodCoverage(GlyphCoverageUpload coverage, out Texture texture)
         {
             texture = null;
@@ -236,19 +240,16 @@ namespace osu.Framework.IO.Stores
             if (coverage == null)
                 return LodRasterStatus.PermanentFallback;
 
-            GlyphTexturePool pool = ensureGlyphTexturePool();
-
-            if (pool == null || !pool.TryPreparePageForGlyph())
-            {
-                coverage.Dispose();
-                return LodRasterStatus.TransientFailure;
-            }
-
             using (coverage)
             {
-                // Keep oversized LOD glyphs off the page so a single character cannot exhaust the atlas.
-                if (coverage.Width > GlyphTexturePool.DEFAULT_PAGE_SIZE / 2 || coverage.Height > GlyphTexturePool.DEFAULT_PAGE_SIZE / 2)
+                // Reject before asking the pool for a page. An oversized glyph must not allocate or retry rasterisation.
+                if (ExceedsLodAtlasHalfPage(coverage.Width, coverage.Height))
                     return LodRasterStatus.PermanentFallback;
+
+                GlyphTexturePool pool = ensureGlyphTexturePool();
+
+                if (pool == null || !pool.TryPreparePageForGlyph())
+                    return LodRasterStatus.TransientFailure;
 
                 if (tryAddLodGlyphTextureArray(coverage, out GlyphAtlasRegion region))
                 {
