@@ -103,15 +103,25 @@ namespace osu.Framework.Benchmarks
             {
                 FileName = "ffmpeg",
                 ArgumentList = { "-y", "-f", "lavfi", "-i", "color=c=0x3366cc:size=640x360:rate=30,drawgrid=w=40:h=40:t=2:c=white,geq=r='X':g='Y':b='128'", "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", path },
-                RedirectStandardError = true,
-                RedirectStandardOutput = true,
             };
 
-            using var process = Process.Start(start) ?? throw new InvalidOperationException("ffmpeg is required to generate the 360p benchmark video.");
+            runFfmpeg(start, $"ffmpeg failed to generate {path}.");
+
+            if (!File.Exists(path))
+                throw new InvalidOperationException($"ffmpeg failed to generate {path}.");
+        }
+
+        private static void runFfmpeg(ProcessStartInfo start, string failureMessage)
+        {
+            start.RedirectStandardError = true;
+            start.RedirectStandardOutput = false;
+
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("ffmpeg is required for the texture resampling benchmark.");
+            string error = process.StandardError.ReadToEnd();
             process.WaitForExit();
 
-            if (process.ExitCode != 0 || !File.Exists(path))
-                throw new InvalidOperationException($"ffmpeg failed to generate {path}.");
+            if (process.ExitCode != 0)
+                throw new InvalidOperationException($"{failureMessage} {error}".Trim());
         }
 
         private enum Scenario
@@ -335,12 +345,9 @@ namespace osu.Framework.Benchmarks
                         "-y", "-i", videoPath, "-vf", $"scale={width}:{height}:flags=lanczos", "-frames:v", "1",
                         "-f", "rawvideo", "-pix_fmt", "rgba", frame,
                     },
-                    RedirectStandardError = true,
-                    RedirectStandardOutput = true,
                 };
 
-                using var process = Process.Start(start)!;
-                process.WaitForExit();
+                runFfmpeg(start, $"ffmpeg failed to generate the {width}x{height} video reference.");
 
                 byte[] data = File.ReadAllBytes(frame);
                 File.Delete(frame);

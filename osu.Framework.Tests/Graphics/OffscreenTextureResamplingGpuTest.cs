@@ -7,12 +7,14 @@ using NUnit.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Configuration;
 using osu.Framework.Extensions;
+using osu.Framework.Development;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Imaging;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Sprites;
 using osu.Framework.Graphics.Textures;
+using osu.Framework.Graphics.Veldrid;
 using osu.Framework.Graphics.Video;
 using osu.Framework.IO.Stores;
 using osu.Framework.Platform;
@@ -79,6 +81,8 @@ namespace osu.Framework.Tests.Graphics
 
         private static ResamplingResult run(ResamplingGame game)
         {
+            ensureOffscreenRenderer();
+
             string storagePath = Path.Combine(Path.GetTempPath(), $"of-resample-{Guid.NewGuid():N}");
             Directory.CreateDirectory(storagePath);
 
@@ -86,10 +90,6 @@ namespace osu.Framework.Tests.Graphics
             {
                 using (var host = new OffscreenGameHost("texture-resampling", viewport, viewport, storagePath))
                     host.Run(game);
-            }
-            catch (Exception exception) when (exception is not AssertionException and not IgnoreException)
-            {
-                Assert.Ignore($"Offscreen renderer is unavailable: {exception.Message}");
             }
             finally
             {
@@ -110,6 +110,31 @@ namespace osu.Framework.Tests.Graphics
 
             Assert.That(game.Completed, Is.True, "Resampling GPU scene did not complete.");
             return game.Result;
+        }
+
+        private static void ensureOffscreenRenderer()
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+            var renderer = new VeldridRenderer();
+
+            try
+            {
+                try
+                {
+                    renderer.InitialiseOffline(viewport, viewport, depth: true);
+                }
+                catch (Exception exception)
+                {
+                    Assert.Ignore($"Offscreen renderer is unavailable: {exception.Message}");
+                }
+            }
+            finally
+            {
+                if (renderer.IsInitialised)
+                    renderer.DisposeOffline();
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
         }
 
         private static bool pixelsDiffer(Rgba32[] a, Rgba32[] b)
