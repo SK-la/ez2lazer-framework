@@ -816,11 +816,7 @@ namespace osu.Framework.Graphics.Sprites
             string[] fontNames = new string[3];
             int fontNameCount = copyFontNames(fontNames);
             var missing = new List<(string fontName, int codepoint)>();
-            collectMissingGlyphs(displayedText, useGlyphTextureArray, fontNames, fontNameCount, missing);
-            collectMissingGlyph(textBuilder.FallbackCharacter, useGlyphTextureArray, fontNames, fontNameCount, missing);
-
-            if (textBuilder is TruncatingTextBuilder truncatingTextBuilder)
-                collectMissingGlyphs(truncatingTextBuilder.EllipsisString, useGlyphTextureArray, fontNames, fontNameCount, missing);
+            collectLayoutGlyphs(textBuilder, useGlyphTextureArray, fontNames, fontNameCount, missing);
 
             if (missing.Count == 0)
                 return true;
@@ -1022,17 +1018,31 @@ namespace osu.Framework.Graphics.Sprites
             string[] fontNames = new string[3];
             int fontNameCount = copyFontNames(fontNames);
             var missing = new List<(string fontName, int codepoint)>();
-            collectMissingGlyphs(displayedText, useGlyphTextureArray, fontNames, fontNameCount, missing);
-            collectMissingGlyph(textBuilder.FallbackCharacter, useGlyphTextureArray, fontNames, fontNameCount, missing);
-
-            if (textBuilder is TruncatingTextBuilder truncatingTextBuilder)
-                collectMissingGlyphs(truncatingTextBuilder.EllipsisString, useGlyphTextureArray, fontNames, fontNameCount, missing);
+            collectLayoutGlyphs(textBuilder, useGlyphTextureArray, fontNames, fontNameCount, missing);
 
             foreach ((string fontName, int codepoint) in missing)
             {
                 GlyphPreparation.Enqueue(store, fontName, codepoint, useGlyphTextureArray, group);
                 hasMissingGlyphs = true;
             }
+        }
+
+        private void collectLayoutGlyphs(
+            TextBuilder textBuilder,
+            bool useGlyphTextureArray,
+            string[] fontNames,
+            int fontNameCount,
+            List<(string fontName, int codepoint)> missing)
+        {
+            collectMissingGlyphs(displayedText, useGlyphTextureArray, fontNames, fontNameCount, missing);
+            collectMissingGlyph(textBuilder.FallbackCharacter, useGlyphTextureArray, fontNames, fontNameCount, missing);
+
+            // Cache-only R8 layout looks up this glyph for FixedWidth advances even when the text itself does not contain it.
+            if (font.FixedWidth)
+                collectMissingGlyph(FixedWidthReferenceCharacter, useGlyphTextureArray, fontNames, fontNameCount, missing);
+
+            if (textBuilder is TruncatingTextBuilder truncatingTextBuilder)
+                collectMissingGlyphs(truncatingTextBuilder.EllipsisString, useGlyphTextureArray, fontNames, fontNameCount, missing);
         }
 
         private void collectMissingGlyphs(
