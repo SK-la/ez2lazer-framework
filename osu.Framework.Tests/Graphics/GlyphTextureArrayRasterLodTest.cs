@@ -30,7 +30,6 @@ namespace osu.Framework.Tests.Graphics
         private const string cjk_font_name = "RasterLodCjk";
         private const float font_size = 20;
         private const float outer_scale = 4f;
-        private const string comparison_path = "/opt/cursor/artifacts/scaled-font-lod-cmp.png";
 
         [Test]
         public void TestSteadyScaleSelectsHigherLodWithoutChangingLayout()
@@ -51,11 +50,18 @@ namespace osu.Framework.Tests.Graphics
         }
 
         [Test]
+        public void TestReturningToCommittedScaleClearsPendingLod()
+        {
+            runOffscreen(new ReturnToCommittedScaleGame(), "r8-raster-lod-return");
+        }
+
+        [Test]
         public void TestRenderScaledFontLodComparison()
         {
-            Directory.CreateDirectory("/opt/cursor/artifacts");
-            runOffscreen(new ComparisonGame(), "r8-raster-lod-cmp", 1280, 720);
-            Assert.That(File.Exists(comparison_path), Is.True, "Comparison image was not written.");
+            string comparisonPath = Path.Combine(TestContext.CurrentContext.WorkDirectory, "scaled-font-lod-cmp.png");
+            runOffscreen(new ComparisonGame(comparisonPath), "r8-raster-lod-cmp", 1280, 720);
+            Assert.That(File.Exists(comparisonPath), Is.True, "Comparison image was not written.");
+            Assert.That(Path.GetFullPath(comparisonPath), Does.StartWith(Path.GetFullPath(TestContext.CurrentContext.WorkDirectory)));
         }
 
         private static void runOffscreen(LodGame game, string hostName, int width = 960, int height = 540)
@@ -463,13 +469,105 @@ namespace osu.Framework.Tests.Graphics
             }
         }
 
+        private partial class ReturnToCommittedScaleGame : LodGame
+        {
+            private SpriteText? digits;
+            private int frames;
+            private bool started;
+            private bool raised;
+            private bool returned;
+            private bool sawPendingHigherTier;
+
+            protected override void Update()
+            {
+                base.Update();
+
+                if (Failure != null || IgnoreReason != null)
+                    return;
+
+                if (!Fonts.UsesGlyphTextureArray)
+                {
+                    IgnoreReason = "Glyph texture arrays are not enabled for the offscreen renderer.";
+                    Exit();
+                    return;
+                }
+
+                if (!started)
+                {
+                    started = true;
+                    Add(digits = new SpriteText
+                    {
+                        Font = new FontUsage(latin_font_name, font_size, fixedWidth: true),
+                        Text = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123",
+                    });
+                    return;
+                }
+
+                frames++;
+
+                if (frames > 600)
+                {
+                    Fail(sawPendingHigherTier
+                        ? "Timed out waiting for the pending LOD tier to clear."
+                        : "Timed out before a higher LOD tier became pending.");
+                    return;
+                }
+
+                try
+                {
+                    if (digits == null || !digits.IsGlyphDrawReady)
+                        return;
+
+                    if (!raised)
+                    {
+                        digits.Scale = new Vector2(outer_scale);
+                        raised = true;
+                        frames = 0;
+                        return;
+                    }
+
+                    if (!returned)
+                    {
+                        if (digits.PendingRasterResolution > 0 && digits.CommittedRasterResolution == 0)
+                        {
+                            sawPendingHigherTier = true;
+                            digits.Scale = Vector2.One;
+                            returned = true;
+                            frames = 0;
+                        }
+
+                        return;
+                    }
+
+                    if (digits.RasterLodScale > GlyphRasterLod.MIN_LOD_SCALE)
+                        return;
+
+                    Assert.That(sawPendingHigherTier, Is.True);
+                    Assert.That(digits.PendingRasterResolution, Is.Zero);
+                    Assert.That(digits.CommittedRasterResolution, Is.Zero);
+                    Completed = true;
+                    Exit();
+                }
+                catch (Exception exception)
+                {
+                    Fail(exception.ToString());
+                }
+            }
+        }
+
         private partial class ComparisonGame : LodGame
         {
+            private readonly string outputPath;
             private SpriteText? lodDigits;
             private int frames;
             private bool started;
             private bool captured;
             private System.Threading.Tasks.Task<RgbaImage>? captureTask;
+
+            public ComparisonGame(string outputPath)
+            {
+                this.outputPath = outputPath;
+            }
 
             [Resolved]
             private GameHost host { get; set; } = null!;
@@ -526,8 +624,12 @@ namespace osu.Framework.Tests.Graphics
                 try
                 {
                     using RgbaImage image = captureTask.GetResultSafely();
-                    Directory.CreateDirectory("/opt/cursor/artifacts");
-                    using var stream = File.Create(comparison_path);
+                    string? directory = Path.GetDirectoryName(outputPath);
+
+                    if (!string.IsNullOrEmpty(directory))
+                        Directory.CreateDirectory(directory);
+
+                    using var stream = File.Create(outputPath);
                     image.SaveAsPng(stream);
                     Completed = true;
                 }

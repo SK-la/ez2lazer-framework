@@ -2,6 +2,8 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using NUnit.Framework;
+using osu.Framework.Graphics.Textures;
+using osu.Framework.IO.Stores;
 using osu.Framework.Text;
 
 namespace osu.Framework.Tests.Text
@@ -59,6 +61,16 @@ namespace osu.Framework.Tests.Text
 
             Assert.That(tracker.CommitCount, Is.EqualTo(1));
             Assert.That(tracker.CommittedScale, Is.EqualTo(4f));
+        }
+
+        [Test]
+        public void TestOversizedLodCoverageExceedsHalfAtlasPage()
+        {
+            int halfPage = GlyphTexturePool.DEFAULT_PAGE_SIZE / 2;
+
+            Assert.That(FontStore.ExceedsLodAtlasHalfPage(halfPage, halfPage), Is.False);
+            Assert.That(FontStore.ExceedsLodAtlasHalfPage(halfPage + 1, 1), Is.True);
+            Assert.That(FontStore.ExceedsLodAtlasHalfPage(1, halfPage + 1), Is.True);
         }
     }
 }
