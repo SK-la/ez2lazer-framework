@@ -16,6 +16,10 @@ namespace osu.Framework.Graphics.Containers
         /// Local reconstruction kernel used when this container's framebuffer is blitted at a non-1:1 scale.
         /// <see cref="TextureResampling.Inherit"/> follows <see cref="Configuration.FrameworkSetting.TextureResampling"/>.
         /// </summary>
-        TextureResampling Resampling { get; set; }
+        TextureResampling Resampling
+        {
+            get => TextureResampling.Inherit;
+            set { }
+        }
     }
 }

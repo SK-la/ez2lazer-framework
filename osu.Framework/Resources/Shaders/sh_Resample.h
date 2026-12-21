@@ -53,7 +53,7 @@ int wrapTexel(int coord, int mode, int rangeMin, int rangeMax)
         return wrapped + rangeMin;
     }
 
-    return clamp(coord, 0, max(rangeMax, 1) - 1);
+    return clamp(coord, rangeMin, rangeMax - 1);
 }
 
 lowp vec4 fetchWrappedTexel(texture2D resampleTexture, sampler resampleSampler, ivec2 texel, ivec2 texSize, vec4 texRect)
@@ -61,6 +61,10 @@ lowp vec4 fetchWrappedTexel(texture2D resampleTexture, sampler resampleSampler, 
     ivec2 rectMin = ivec2(floor(texRect.xy * vec2(texSize) + vec2(0.5)));
     ivec2 rectMax = ivec2(floor(texRect.zw * vec2(texSize) + vec2(0.5)));
     rectMax = max(rectMax, rectMin + ivec2(1));
+
+    if ((g_WrapModeS == 2 && (texel.x < rectMin.x || texel.x >= rectMax.x)) ||
+        (g_WrapModeT == 2 && (texel.y < rectMin.y || texel.y >= rectMax.y)))
+        return vec4(0.0);
 
     ivec2 wrapped = ivec2(
         wrapTexel(texel.x, g_WrapModeS, rectMin.x, rectMax.x),
