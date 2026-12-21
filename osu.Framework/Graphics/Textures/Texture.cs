@@ -165,6 +165,11 @@ namespace osu.Framework.Graphics.Textures
         }
 
         /// <summary>
+        /// The hardware filtering mode of the backing native texture.
+        /// </summary>
+        internal TextureFilteringMode FilteringMode => NativeTexture.FilteringMode;
+
+        /// <summary>
         /// Binds this texture for drawing.
         /// </summary>
         /// <param name="unit">The sampling unit in which the texture is to be bound.</param>
