@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -132,6 +133,24 @@ namespace osu.Framework.Tests.Text
             Assert.That(builder.Characters[1].DrawRectangle.Top, Is.EqualTo(glyphA.YOffset));
             Assert.That(builder.Characters[1].DrawRectangle.Width, Is.EqualTo(glyphA.Width));
             Assert.That(builder.Characters[1].DrawRectangle.Height, Is.EqualTo(glyphA.Height));
+        }
+
+        [Test]
+        public void TestResetInvalidatesFixedWidthCache()
+        {
+            var store = new MutableTestStore(
+                new TestGlyph('m', width: 10, xAdvance: 10),
+                new TestGlyph('a', width: 4, xAdvance: 4));
+            var builder = new TextBuilder(store, fixed_width_font);
+
+            builder.AddText("a");
+            Assert.That(builder.Characters[0].XAdvance, Is.EqualTo(10));
+
+            store.SetGlyph(new TestGlyph('m', width: 20, xAdvance: 20));
+            builder.Reset();
+            builder.AddText("a");
+
+            Assert.That(builder.Characters[0].XAdvance, Is.EqualTo(20));
         }
 
         /// <summary>
@@ -701,15 +720,18 @@ namespace osu.Framework.Tests.Text
             shapingStore.AddTextureSource(outlineStore);
 
             var measuringBuilder = new TruncatingTextBuilder(shapingStore, normal_font, float.MaxValue, "\u2026");
-            Assert.That(measuringBuilder.TryShapeText($"abc{whitespace}\u2026", out ShapedText withWhitespaceEllipsis), Is.True);
-            Assert.That(measuringBuilder.TryShapeText($"abc{whitespace}x\u2026", out ShapedText overflowingCandidate), Is.True);
-            Assert.That(withWhitespaceEllipsis.Glyphs.Any(glyph => glyph.Source != null), Is.True);
+            Assert.That(measuringBuilder.TryShapeText($"abc{whitespace}x", out ShapedText source), Is.True);
+            Assert.That(measuringBuilder.TryShapeText("abc\u2026", out ShapedText trimmedEllipsis), Is.True);
+            Assert.That(source.Glyphs.Any(glyph => glyph.Source != null), Is.True);
 
-            float maxWidth = measuringBuilder.MeasureShapedTextWidth(withWhitespaceEllipsis);
-            Assert.That(measuringBuilder.MeasureShapedTextWidth(overflowingCandidate), Is.GreaterThan(maxWidth));
+            float sourceWidth = measuringBuilder.MeasureShapedTextWidth(source);
+            float trimmedWidth = measuringBuilder.MeasureShapedTextWidth(trimmedEllipsis);
+            Assert.That(trimmedWidth, Is.LessThan(sourceWidth));
+
+            // The source must overflow, while "abc…" still fits after trailing whitespace is removed.
+            float maxWidth = (trimmedWidth + sourceWidth) / 2;
 
             var builder = new TruncatingTextBuilder(shapingStore, normal_font, maxWidth, "\u2026");
-            Assert.That(builder.TryShapeText($"abc{whitespace}x", out ShapedText source), Is.True);
 
             ShapedText result = builder.PrepareShapedTextForLayout(source);
 
@@ -781,6 +803,24 @@ namespace osu.Framework.Tests.Text
         /// </summary>
         /// <param name="glyph">The glyph to return the trimmed baseline for.</param>
         private float getTrimmedBaseline(ITexturedCharacterGlyph glyph) => glyph.Baseline - glyph.YOffset;
+
+        private class MutableTestStore : ITexturedGlyphLookupStore
+        {
+            private readonly Dictionary<char, ITexturedCharacterGlyph> glyphs = new Dictionary<char, ITexturedCharacterGlyph>();
+
+            public MutableTestStore(params TestGlyph[] glyphs)
+            {
+                foreach (var glyph in glyphs)
+                    this.glyphs[glyph.Character] = glyph;
+            }
+
+            public void SetGlyph(TestGlyph glyph) => glyphs[glyph.Character] = glyph;
+
+            public ITexturedCharacterGlyph? Get(string? fontName, char character)
+                => glyphs.TryGetValue(character, out var glyph) ? glyph : null;
+
+            public Task<ITexturedCharacterGlyph?> GetAsync(string fontName, char character) => throw new NotImplementedException();
+        }
 
         private class TestStore : ITexturedGlyphLookupStore
         {

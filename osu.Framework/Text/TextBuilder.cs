@@ -148,6 +148,7 @@ namespace osu.Framework.Text
             currentParagraphLevel = 0;
             currentLineHasShapedGlyphs = false;
             shapedLineFinalized = false;
+            constantWidthCache.Invalidate();
         }
 
         /// <summary>
