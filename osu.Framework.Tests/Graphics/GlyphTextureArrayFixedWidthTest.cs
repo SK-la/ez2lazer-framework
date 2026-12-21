@@ -37,7 +37,7 @@ namespace osu.Framework.Tests.Graphics
                     host.Run(game);
                 }
             }
-            catch (Exception exception) when (game?.IgnoreReason == null && game?.Failure == null)
+            catch (Exception exception) when (game?.Started != true)
             {
                 Assert.Ignore($"Offscreen R8 renderer is unavailable: {exception.Message}");
             }
@@ -66,8 +66,9 @@ namespace osu.Framework.Tests.Graphics
             private SpriteText? digitsText;
             private SpriteText? customReferenceText;
             private int frames;
-            private bool started;
             private bool resized;
+
+            public bool Started { get; private set; }
 
             public string? Failure { get; private set; }
 
@@ -98,9 +99,9 @@ namespace osu.Framework.Tests.Graphics
                 if (Failure != null || IgnoreReason != null)
                     return;
 
-                if (!started)
+                if (!Started)
                 {
-                    started = true;
+                    Started = true;
 
                     if (!Fonts.UsesGlyphTextureArray)
                     {
