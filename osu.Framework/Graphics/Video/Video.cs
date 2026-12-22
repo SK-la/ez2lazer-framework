@@ -10,6 +10,7 @@ using System.IO;
 using JetBrains.Annotations;
 using osu.Framework.Configuration;
 using osu.Framework.Graphics.Animations;
+using osu.Framework.Graphics.Textures;
 using osu.Framework.Logging;
 using osu.Framework.Platform;
 using osuTK;
@@ -77,6 +78,27 @@ namespace osu.Framework.Graphics.Video
 
         internal VideoSprite Sprite;
 
+        private TextureResampling resampling = TextureResampling.Inherit;
+
+        /// <summary>
+        /// Local reconstruction kernel. <see cref="TextureResampling.Inherit"/> follows <see cref="FrameworkSetting.TextureResampling"/>.
+        /// High-quality kernels reconstruct both luma and chroma when the video is magnified.
+        /// </summary>
+        public TextureResampling Resampling
+        {
+            get => resampling;
+            set
+            {
+                if (resampling == value)
+                    return;
+
+                resampling = value;
+
+                if (Sprite != null)
+                    Sprite.Resampling = value;
+            }
+        }
+
         /// <summary>
         /// YUV->RGB conversion matrix based on the video colorspace
         /// </summary>
@@ -92,7 +114,11 @@ namespace osu.Framework.Graphics.Video
         {
         }
 
-        public override Drawable CreateContent() => Sprite = new VideoSprite(this) { RelativeSizeAxes = Axes.Both };
+        public override Drawable CreateContent()
+        {
+            Sprite = new VideoSprite(this) { RelativeSizeAxes = Axes.Both, Resampling = resampling };
+            return Sprite;
+        }
 
         /// <summary>
         /// Creates a new <see cref="Video"/>.

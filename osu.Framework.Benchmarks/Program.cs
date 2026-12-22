@@ -59,6 +59,12 @@ namespace osu.Framework.Benchmarks
                 return;
             }
 
+            if (Array.IndexOf(args, "--texture-resampling") >= 0)
+            {
+                BenchmarkTextureResampling.Run();
+                return;
+            }
+
             BenchmarkSwitcher
                 .FromAssembly(typeof(Program).Assembly)
                 .Run(args, DefaultConfig.Instance.WithOption(ConfigOptions.DisableOptimizationsValidator, true));

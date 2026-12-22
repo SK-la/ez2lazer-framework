@@ -160,6 +160,8 @@ namespace osu.Framework.Graphics.Shaders
     public static class FragmentShaderDescriptor
     {
         public const string TEXTURE = "Texture";
+        public const string TEXTURE_BICUBIC = "TextureBicubic";
+        public const string TEXTURE_LANCZOS2 = "TextureLanczos2";
         internal const string GLYPH_TEXTURE_ARRAY = "GlyphTextureArray";
         public const string PERSPECTIVE = "Perspective";
         public const string GLOW = "Glow";
@@ -175,5 +177,7 @@ namespace osu.Framework.Graphics.Shaders
         public const string GRAYSCALE = "Grayscale";
         public const string COLORIZE = "Colorize";
         public const string VIDEO = "Video";
+        public const string VIDEO_BICUBIC = "VideoBicubic";
+        public const string VIDEO_LANCZOS2 = "VideoLanczos2";
     }
 }

@@ -5,8 +5,10 @@
 
 using System;
 using osu.Framework.Allocation;
+using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Rendering;
+using osu.Framework.Graphics.Textures;
 using osu.Framework.Statistics;
 using osuTK;
 using osuTK.Graphics;
@@ -59,6 +61,22 @@ namespace osu.Framework.Graphics
             clipDrawRectangle();
 
             frameBufferSize = new Vector2(MathF.Ceiling(screenSpaceDrawRectangle.Width * frameBufferScale.X), MathF.Ceiling(screenSpaceDrawRectangle.Height * frameBufferScale.Y));
+
+            if (Source is IFrameBufferResamplingSource buffered && buffered.UsesDefaultTextureShader)
+            {
+                Texture frameBufferTexture = SharedData.IsInitialised ? SharedData.MainBuffer.Texture : null;
+
+                TextureResamplingMode mode = TextureResamplingPolicy.SelectFrameBufferMode(
+                    buffered.Resampling,
+                    buffered.GlobalResamplingMode,
+                    frameBufferTexture,
+                    frameBufferScale,
+                    screenSpaceDrawRectangle.Size,
+                    frameBufferSize);
+
+                if (mode != TextureResamplingMode.Linear)
+                    SetTextureShader(buffered.GetResamplingShader(mode));
+            }
 
             DrawRectangle = screenSpaceDrawRectangle;
 
