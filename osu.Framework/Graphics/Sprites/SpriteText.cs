@@ -128,7 +128,7 @@ namespace osu.Framework.Graphics.Sprites
 
         internal int RasterLodCommitCount => lodTracker.CommitCount;
 
-        internal System.Collections.Generic.IReadOnlyList<TextBuilderGlyph> CharactersForLodTesting => characters;
+        internal IReadOnlyList<TextBuilderGlyph> CharactersForLodTesting => characters;
 
         public override bool UpdateSubTree()
         {

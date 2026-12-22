@@ -34,7 +34,7 @@ namespace osu.Framework.Tests.Graphics
             if (!tryInitialiseOffscreenRenderer())
                 return;
 
-            FixedWidthGame? game = null;
+            FixedWidthGame? game;
 
             try
             {
@@ -55,13 +55,13 @@ namespace osu.Framework.Tests.Graphics
                 }
             }
 
-            if (game?.IgnoreReason != null)
+            if (game.IgnoreReason != null)
                 Assert.Ignore(game.IgnoreReason);
 
-            if (game?.Failure != null)
+            if (game.Failure != null)
                 Assert.Fail(game.Failure);
 
-            if (game?.Completed != true)
+            if (game.Completed != true)
                 Assert.Fail("R8 FixedWidth layout did not complete.");
         }
 

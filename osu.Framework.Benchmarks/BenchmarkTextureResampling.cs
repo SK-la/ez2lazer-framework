@@ -6,7 +6,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using osu.Framework.Allocation;
 using osu.Framework.Configuration;
 using osu.Framework.Extensions;
@@ -63,9 +62,9 @@ namespace osu.Framework.Benchmarks
             }
 
             Console.WriteLine($"Texture resampling benchmark device: {device}");
-            Console.WriteLine($"Backend: OffscreenGameHost / Vulkan, CPU rasteriser llvmpipe unless a discrete GPU is present.");
-            Console.WriteLine($"Video source: generated 640x360 H.264. Image source: 640x360 pattern upscaled, 2560x1440 pattern downscaled.");
-            Console.WriteLine($"Quality reference: CPU Lanczos-2 upsample of the 640x360 source for images; ffmpeg Lanczos upscale of the 360p frame for video.");
+            Console.WriteLine("Backend: OffscreenGameHost / Vulkan, CPU rasteriser llvmpipe unless a discrete GPU is present.");
+            Console.WriteLine("Video source: generated 640x360 H.264. Image source: 640x360 pattern upscaled, 2560x1440 pattern downscaled.");
+            Console.WriteLine("Quality reference: CPU Lanczos-2 upsample of the 640x360 source for images; ffmpeg Lanczos upscale of the 360p frame for video.");
             Console.WriteLine();
 
             foreach (string row in rows)

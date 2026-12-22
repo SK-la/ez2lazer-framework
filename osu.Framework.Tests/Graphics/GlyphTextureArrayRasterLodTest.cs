@@ -687,5 +687,4 @@ namespace osu.Framework.Tests.Graphics
                 };
         }
     }
-
 }

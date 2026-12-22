@@ -66,11 +66,11 @@ namespace osu.Framework.Tests.Text
         [Test]
         public void TestOversizedLodCoverageExceedsHalfAtlasPage()
         {
-            int halfPage = GlyphTexturePool.DEFAULT_PAGE_SIZE / 2;
+            const int half_page = GlyphTexturePool.DEFAULT_PAGE_SIZE / 2;
 
-            Assert.That(FontStore.ExceedsLodAtlasHalfPage(halfPage, halfPage), Is.False);
-            Assert.That(FontStore.ExceedsLodAtlasHalfPage(halfPage + 1, 1), Is.True);
-            Assert.That(FontStore.ExceedsLodAtlasHalfPage(1, halfPage + 1), Is.True);
+            Assert.That(FontStore.ExceedsLodAtlasHalfPage(half_page, half_page), Is.False);
+            Assert.That(FontStore.ExceedsLodAtlasHalfPage(half_page + 1, 1), Is.True);
+            Assert.That(FontStore.ExceedsLodAtlasHalfPage(1, half_page + 1), Is.True);
         }
     }
 }

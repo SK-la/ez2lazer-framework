@@ -1323,7 +1323,7 @@ namespace osu.Framework.Text
             return await Task.Run(() => rasterizeGlyphInner(native, glyphIndex, variation), cancellationToken).ConfigureAwait(false) ?? null!;
         }
 
-        internal unsafe GlyphCoverageUpload? RasterizeGlyphCoverage(uint glyphIndex, RawFontVariation? variation, bool useArrayPool = true)
+        internal GlyphCoverageUpload? RasterizeGlyphCoverage(uint glyphIndex, RawFontVariation? variation, bool useArrayPool = true)
             => RasterizeGlyphCoverage(glyphIndex, variation, 0, useArrayPool);
 
         internal unsafe GlyphCoverageUpload? RasterizeGlyphCoverage(uint glyphIndex, RawFontVariation? variation, float rasterResolution, bool useArrayPool = true)
