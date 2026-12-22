@@ -89,6 +89,7 @@ namespace osu.Framework.Graphics.Sprites
             AddLayout(charactersCache);
             AddLayout(shadowOffsetCache);
             AddLayout(textBuilderCache);
+            AddLayout(customGlyphLookupStoreCache);
         }
 
         [BackgroundDependencyLoader]
@@ -1482,15 +1483,21 @@ namespace osu.Framework.Graphics.Sprites
         protected virtual char FallbackCharacter => '•';
 
         private readonly LayoutValue<TextBuilder> textBuilderCache = new LayoutValue<TextBuilder>(Invalidation.DrawSize, InvalidationSource.Parent);
+        private readonly LayoutValue customGlyphLookupStoreCache = new LayoutValue(Invalidation.DrawSize, InvalidationSource.Parent);
 
         private SpriteTextGlyphLookupStore glyphArrayLookupStore;
         private SpriteTextGlyphLookupStore rgbaFallbackLookupStore;
         private ITexturedGlyphLookupStore textBuilderLookupStore;
+        private bool customGlyphLookupStore;
 
         /// <summary>
         /// Invalidates the current <see cref="TextBuilder"/>, causing a new one to be created next time it's required via <see cref="CreateTextBuilder"/>.
         /// </summary>
-        protected void InvalidateTextBuilder() => textBuilderCache.Invalidate();
+        protected void InvalidateTextBuilder()
+        {
+            textBuilderCache.Invalidate();
+            customGlyphLookupStoreCache.Invalidate();
+        }
 
         /// <summary>
         /// Creates a <see cref="TextBuilder"/> to generate the character layout for this <see cref="SpriteText"/>.
@@ -1526,13 +1533,14 @@ namespace osu.Framework.Graphics.Sprites
             if (store == null)
                 return false;
 
-            // Classify from the builder that will actually lay out this text. The cache can be
-            // replaced by DrawSize/parent invalidation without going through InvalidateTextBuilder.
-            ITexturedGlyphLookupStore lookupStore = textBuilderCache.IsValid
-                ? textBuilderCache.Value.LookupStore
-                : getTextBuilder(false).LookupStore;
+            if (customGlyphLookupStoreCache.IsValid)
+                return customGlyphLookupStore;
 
-            return !ReferenceEquals(lookupStore, store) && lookupStore is not SpriteTextGlyphLookupStore;
+            // Probe CreateTextBuilder with the FontStore itself. The cached builder may hold a
+            // SpriteTextGlyphLookupStore wrapper, and getTextBuilder would replace that cache.
+            customGlyphLookupStore = !ReferenceEquals(CreateTextBuilder(store).LookupStore, store);
+            customGlyphLookupStoreCache.Validate();
+            return customGlyphLookupStore;
         }
 
         private TextBuilder getTextBuilder(bool useGlyphTextureArray, bool useGlyphArrayFallback = false)
