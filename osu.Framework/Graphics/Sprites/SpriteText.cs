@@ -1490,11 +1490,7 @@ namespace osu.Framework.Graphics.Sprites
         /// <summary>
         /// Invalidates the current <see cref="TextBuilder"/>, causing a new one to be created next time it's required via <see cref="CreateTextBuilder"/>.
         /// </summary>
-        protected void InvalidateTextBuilder()
-        {
-            customGlyphLookupStoreResolved = false;
-            textBuilderCache.Invalidate();
-        }
+        protected void InvalidateTextBuilder() => textBuilderCache.Invalidate();
 
         /// <summary>
         /// Creates a <see cref="TextBuilder"/> to generate the character layout for this <see cref="SpriteText"/>.
@@ -1525,29 +1521,18 @@ namespace osu.Framework.Graphics.Sprites
                 excludeCharacters, FallbackCharacter, FixedWidthReferenceCharacter);
         }
 
-        private bool customGlyphLookupStore;
-        private bool customGlyphLookupStoreResolved;
-
         private bool usesCustomGlyphLookupStore()
         {
             if (store == null)
                 return false;
 
-            if (customGlyphLookupStoreResolved)
-                return customGlyphLookupStore;
+            // Classify from the builder that will actually lay out this text. The cache can be
+            // replaced by DrawSize/parent invalidation without going through InvalidateTextBuilder.
+            ITexturedGlyphLookupStore lookupStore = textBuilderCache.IsValid
+                ? textBuilderCache.Value.LookupStore
+                : getTextBuilder(false).LookupStore;
 
-            if (textBuilderCache.IsValid)
-            {
-                ITexturedGlyphLookupStore lookupStore = textBuilderCache.Value.LookupStore;
-                customGlyphLookupStore = !ReferenceEquals(lookupStore, store) && lookupStore is not SpriteTextGlyphLookupStore;
-            }
-            else
-            {
-                customGlyphLookupStore = !ReferenceEquals(getTextBuilder(false).LookupStore, store);
-            }
-
-            customGlyphLookupStoreResolved = true;
-            return customGlyphLookupStore;
+            return !ReferenceEquals(lookupStore, store) && lookupStore is not SpriteTextGlyphLookupStore;
         }
 
         private TextBuilder getTextBuilder(bool useGlyphTextureArray, bool useGlyphArrayFallback = false)
