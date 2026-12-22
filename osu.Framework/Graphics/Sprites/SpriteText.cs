@@ -64,6 +64,8 @@ namespace osu.Framework.Graphics.Sprites
         // Font-store policy plus default shader; does not imply every glyph in the line uses the array (see UsesGlyphTextureArrayLayout).
         internal bool ShouldUseGlyphTextureArray => UsesDefaultTextureShader && store?.UsesGlyphTextureArray == true;
 
+        private bool usesFontStoreGlyphTextureArray => ShouldUseGlyphTextureArray && !usesCustomGlyphLookupStore();
+
         // Entire laid-out line drew from GlyphAtlasRegion; draw node may batch into the R8 array shader path.
         internal bool UsesGlyphTextureArrayLayout { get; private set; }
 
@@ -142,12 +144,12 @@ namespace osu.Framework.Graphics.Sprites
                 invalidate(true, true);
             }
 
-            if (charactersCache.IsValid && glyphTextureArrayModeInitialised && glyphTextureArrayRequestedMode != ShouldUseGlyphTextureArray)
+            if (charactersCache.IsValid && glyphTextureArrayModeInitialised && glyphTextureArrayRequestedMode != usesFontStoreGlyphTextureArray)
                 invalidate(true, true);
 
             updateRasterLod();
 
-            if (IsGlyphDrawReady && glyphTextureArrayModeInitialised && glyphTextureArrayRequestedMode && ShouldUseGlyphTextureArray)
+            if (IsGlyphDrawReady && glyphTextureArrayModeInitialised && glyphTextureArrayRequestedMode && usesFontStoreGlyphTextureArray)
                 FontStore.NoteGlyphDrawReady();
 
             if (!charactersCache.IsValid && store != null && !string.IsNullOrEmpty(displayedText))
@@ -571,7 +573,9 @@ namespace osu.Framework.Graphics.Sprites
             if (store == null)
                 return;
 
-            bool useGlyphTextureArray = ShouldUseGlyphTextureArray;
+            // Custom bitmap stores ignore FontStore lookups. R8 preparation keyed by Font.FontName
+            // would otherwise defer the first layout and leave auto-size at 0.
+            bool useGlyphTextureArray = usesFontStoreGlyphTextureArray;
 
             if (useGlyphTextureArray)
                 ensureGlyphArrayShader();
@@ -1260,7 +1264,7 @@ namespace osu.Framework.Graphics.Sprites
 
         private void updateRasterLod()
         {
-            if (DisableRasterLod || store == null || !ShouldUseGlyphTextureArray)
+            if (DisableRasterLod || store == null || !usesFontStoreGlyphTextureArray)
                 return;
 
             if (lodTracker.Update(computeScreenScale()))
@@ -1486,7 +1490,11 @@ namespace osu.Framework.Graphics.Sprites
         /// <summary>
         /// Invalidates the current <see cref="TextBuilder"/>, causing a new one to be created next time it's required via <see cref="CreateTextBuilder"/>.
         /// </summary>
-        protected void InvalidateTextBuilder() => textBuilderCache.Invalidate();
+        protected void InvalidateTextBuilder()
+        {
+            customGlyphLookupStoreResolved = false;
+            textBuilderCache.Invalidate();
+        }
 
         /// <summary>
         /// Creates a <see cref="TextBuilder"/> to generate the character layout for this <see cref="SpriteText"/>.
@@ -1515,6 +1523,31 @@ namespace osu.Framework.Graphics.Sprites
 
             return new TextBuilder(store, Font, builderMaxWidth, UseFullGlyphHeight, new Vector2(Padding.Left, Padding.Top), Spacing, charactersBacking,
                 excludeCharacters, FallbackCharacter, FixedWidthReferenceCharacter);
+        }
+
+        private bool customGlyphLookupStore;
+        private bool customGlyphLookupStoreResolved;
+
+        private bool usesCustomGlyphLookupStore()
+        {
+            if (store == null)
+                return false;
+
+            if (customGlyphLookupStoreResolved)
+                return customGlyphLookupStore;
+
+            if (textBuilderCache.IsValid)
+            {
+                ITexturedGlyphLookupStore lookupStore = textBuilderCache.Value.LookupStore;
+                customGlyphLookupStore = !ReferenceEquals(lookupStore, store) && lookupStore is not SpriteTextGlyphLookupStore;
+            }
+            else
+            {
+                customGlyphLookupStore = !ReferenceEquals(getTextBuilder(false).LookupStore, store);
+            }
+
+            customGlyphLookupStoreResolved = true;
+            return customGlyphLookupStore;
         }
 
         private TextBuilder getTextBuilder(bool useGlyphTextureArray, bool useGlyphArrayFallback = false)
