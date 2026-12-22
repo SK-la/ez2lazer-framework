@@ -59,6 +59,12 @@ namespace osu.Framework.Tests.Graphics
             runOffscreen(new SwitchingStoreGame(), "r8-custom-store-switch");
         }
 
+        [Test]
+        public void TestFontStoreClassificationIgnoresCachedArrayWrapper()
+        {
+            runOffscreen(new FontStoreWrapperGame(), "r8-fontstore-wrapper-classify");
+        }
+
         private static void runOffscreen(ProbeGame game, string hostName)
         {
             string storagePath = Path.Combine(Path.GetTempPath(), $"of-r8-custom-store-{Guid.NewGuid():N}");
@@ -474,6 +480,94 @@ namespace osu.Framework.Tests.Graphics
             }
         }
 
+        private partial class FontStoreWrapperGame : ProbeGame
+        {
+            private CountingFontStoreText? fontStoreText;
+            private int frames;
+            private bool started;
+            private bool settled;
+            private int createCountAfterReady;
+
+            protected internal override IDictionary<FrameworkSetting, object> GetFrameworkConfigDefaults()
+                => new Dictionary<FrameworkSetting, object>
+                {
+                    [FrameworkSetting.GlyphRenderingMode] = GlyphRenderingMode.R8Glyph,
+                };
+
+            protected override void LoadComplete()
+            {
+                base.LoadComplete();
+                Fonts.EnableGlyphTextureArrayForVisualTest();
+            }
+
+            protected override void Update()
+            {
+                base.Update();
+
+                if (Failure != null || IgnoreReason != null)
+                    return;
+
+                if (!started)
+                {
+                    started = true;
+
+                    if (!Fonts.UsesGlyphTextureArray)
+                    {
+                        IgnoreReason = "Glyph texture arrays are not enabled for the offscreen renderer.";
+                        Exit();
+                        return;
+                    }
+
+                    Add(fontStoreText = new CountingFontStoreText
+                    {
+                        Font = FrameworkFont.Regular.With(size: 24),
+                        Text = "A",
+                    });
+                    return;
+                }
+
+                frames++;
+
+                if (frames > 600)
+                {
+                    Fail($"Timed out waiting for FontStore R8 classification. DrawReady={fontStoreText?.IsGlyphDrawReady} ArrayLayout={fontStoreText?.UsesGlyphTextureArrayLayout} Creates={fontStoreText?.CreateTextBuilderCount}.");
+                    return;
+                }
+
+                if (fontStoreText == null)
+                    return;
+
+                try
+                {
+                    if (!settled)
+                    {
+                        if (!fontStoreText.IsGlyphDrawReady || !fontStoreText.UsesGlyphTextureArrayLayout)
+                            return;
+
+                        createCountAfterReady = fontStoreText.CreateTextBuilderCount;
+                        settled = true;
+                        frames = 0;
+                        return;
+                    }
+
+                    if (frames < 20)
+                        return;
+
+                    Assert.That(fontStoreText.UsesGlyphTextureArrayLayout, Is.True,
+                        "FontStore text should stay on the R8 array path after the cached builder holds the array wrapper.");
+                    Assert.That(fontStoreText.CreateTextBuilderCount, Is.EqualTo(createCountAfterReady),
+                        $"CreateTextBuilder ran {fontStoreText.CreateTextBuilderCount - createCountAfterReady} extra times after layout settled.");
+
+                    Completed = true;
+                    Exit();
+                }
+                catch (Exception exception)
+                {
+                    Fail(exception.ToString());
+                }
+            }
+        }
+
         private partial class RankLayoutGame : ProbeGame
         {
             private OutlineFont? outlineFont;
@@ -629,6 +723,17 @@ namespace osu.Framework.Tests.Graphics
 
             protected override TextBuilder CreateTextBuilder(ITexturedGlyphLookupStore store)
                 => UseCustomStore ? base.CreateTextBuilder(glyphStore!) : base.CreateTextBuilder(store);
+        }
+
+        private partial class CountingFontStoreText : SpriteText
+        {
+            public int CreateTextBuilderCount { get; private set; }
+
+            protected override TextBuilder CreateTextBuilder(ITexturedGlyphLookupStore store)
+            {
+                CreateTextBuilderCount++;
+                return base.CreateTextBuilder(store);
+            }
         }
 
         private partial class RankProbeText : SpriteText
