@@ -142,7 +142,7 @@ namespace osu.Framework.Tests.Ez
                 foreach (var effect in new[]
                          {
                              AtmosphereEffect.DesertHeat, AtmosphereEffect.Underwater, AtmosphereEffect.OvercastRain, AtmosphereEffect.UnderwaterLightCurtain,
-                             AtmosphereEffect.RisingParticles, AtmosphereEffect.Fireflies, AtmosphereEffect.RainOnWater,
+                             AtmosphereEffect.RisingParticles, AtmosphereEffect.Fireflies, AtmosphereEffect.RainOnWater, AtmosphereEffect.BlackHole,
                          })
                 {
                     using var image = await capture(effect.ToString(), () =>
@@ -158,6 +158,9 @@ namespace osu.Framework.Tests.Ez
                                 break;
                             case AtmosphereEffect.RainOnWater:
                                 atmosphere.RainOnWater = new RainOnWaterSettings(Density: 0.8f, RippleSize: 80, RefractionStrength: 0.8f);
+                                break;
+                            case AtmosphereEffect.BlackHole:
+                                atmosphere.BlackHole = new BlackHoleSettings(Radius: 120, DiskWidth: 32, DiskBrightness: 1.4f, LensingStrength: 0.6f);
                                 break;
                         }
                     }).ConfigureAwait(false);
@@ -253,6 +256,22 @@ namespace osu.Framework.Tests.Ez
                     Assert.That(difference(tuned, changed, 0.54f, 0.12f, 0.4f, 0.68f), Is.GreaterThan(0.1), $"Rain-on-water {name} did not change the scene.");
                 }
 
+                foreach (var (name, settings) in new[]
+                         {
+                             ("radius", BlackHoleSettings.Default with { Radius = 160 }),
+                             ("disk", BlackHoleSettings.Default with { DiskWidth = 48 }),
+                             ("lensing", BlackHoleSettings.Default with { LensingStrength = 3 }),
+                         })
+                {
+                    using var tuned = await capture($"black-hole-{name}", () =>
+                    {
+                        atmosphere.Effect = AtmosphereEffect.BlackHole;
+                        atmosphere.BlackHole = BlackHoleSettings.Default;
+                    }).ConfigureAwait(false);
+                    using var changed = await capture($"black-hole-{name}-changed", () => atmosphere.BlackHole = settings).ConfigureAwait(false);
+                    Assert.That(difference(tuned, changed, 0.54f, 0.12f, 0.4f, 0.68f), Is.GreaterThan(0.1), $"Black hole {name} did not change the scene.");
+                }
+
                 using var wideCurtain = await capture("curtain-wide-front-view", () =>
                 {
                     atmosphere.UnderwaterLightCurtain = UnderwaterLightCurtainSettings.Default;
@@ -282,7 +301,7 @@ namespace osu.Framework.Tests.Ez
                 foreach (var effect in new[]
                          {
                              AtmosphereEffect.DesertHeat, AtmosphereEffect.Underwater, AtmosphereEffect.OvercastRain, AtmosphereEffect.UnderwaterLightCurtain,
-                             AtmosphereEffect.RisingParticles, AtmosphereEffect.Fireflies, AtmosphereEffect.RainOnWater,
+                             AtmosphereEffect.RisingParticles, AtmosphereEffect.Fireflies, AtmosphereEffect.RainOnWater, AtmosphereEffect.BlackHole,
                          })
                 {
                     using var neutral = await capture($"{effect}-neutral-tinted", () =>
@@ -295,6 +314,7 @@ namespace osu.Framework.Tests.Ez
                         atmosphere.RisingParticles = atmosphere.RisingParticles with { Density = 0 };
                         atmosphere.Fireflies = atmosphere.Fireflies with { Density = 0 };
                         atmosphere.RainOnWater = atmosphere.RainOnWater with { Density = 0, RefractionStrength = 0 };
+                        atmosphere.BlackHole = atmosphere.BlackHole with { Radius = 0 };
                     }).ConfigureAwait(false);
                     // Compare a single opaque child; grouping overlapping translucent children has different semantics.
                     Assert.That(difference(tinted, neutral, 0.83f, 0.68f, 0.08f, 0.08f), Is.LessThan(1), "Container colour/alpha was applied twice or neutral atmosphere changed the scene.");
@@ -312,7 +332,7 @@ namespace osu.Framework.Tests.Ez
                 foreach (var effect in new[]
                          {
                              AtmosphereEffect.Underwater, AtmosphereEffect.UnderwaterLightCurtain,
-                             AtmosphereEffect.RisingParticles, AtmosphereEffect.Fireflies, AtmosphereEffect.RainOnWater,
+                             AtmosphereEffect.RisingParticles, AtmosphereEffect.Fireflies, AtmosphereEffect.RainOnWater, AtmosphereEffect.BlackHole,
                          })
                 {
                     using var transparent = await capture($"{effect}-transparent", () =>
@@ -322,6 +342,7 @@ namespace osu.Framework.Tests.Ez
                         atmosphere.RisingParticles = atmosphere.RisingParticles with { Density = 1 };
                         atmosphere.Fireflies = atmosphere.Fireflies with { Density = 1 };
                         atmosphere.RainOnWater = atmosphere.RainOnWater with { Density = 1 };
+                        atmosphere.BlackHole = atmosphere.BlackHole with { Radius = 0 };
                         atmosphere.Add(new Box { Size = new Vector2(40), Position = new Vector2(80), Colour = Color4.White });
                     }).ConfigureAwait(false);
                     Assert.That(transparent[(int)(transparent.Width * 0.9f), (int)(transparent.Height * 0.75f)], Is.EqualTo(baseline[1, 1]), "Atmosphere filled transparent pixels.");

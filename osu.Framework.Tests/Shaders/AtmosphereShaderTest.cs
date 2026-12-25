@@ -19,7 +19,8 @@ namespace osu.Framework.Tests.Shaders
         public void TestCompileAtmosphereShader(
             [Values(FragmentShaderDescriptor.DESERT_HEAT, FragmentShaderDescriptor.UNDERWATER, FragmentShaderDescriptor.OVERCAST_RAIN,
                 FragmentShaderDescriptor.UNDERWATER_LIGHT_CURTAIN, FragmentShaderDescriptor.RISING_PARTICLES,
-                FragmentShaderDescriptor.FIREFLIES, FragmentShaderDescriptor.RAIN_ON_WATER)]
+                FragmentShaderDescriptor.FIREFLIES, FragmentShaderDescriptor.RAIN_ON_WATER,
+                FragmentShaderDescriptor.BLACK_HOLE)]
             string fragment,
             [Values(CrossCompileTarget.GLSL, CrossCompileTarget.ESSL, CrossCompileTarget.HLSL, CrossCompileTarget.MSL)]
             CrossCompileTarget target)
