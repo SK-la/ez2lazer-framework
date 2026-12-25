@@ -7,6 +7,7 @@ void main(void)
     highp float spacingX = 128.0;
     highp float height = max(w_Size.y, 1.0);
     highp float cellX = floor(pixel.x / spacingX);
+    highp float riseSpeed = 82.0 * 0.35;
     highp vec3 particleGlow = vec3(0.0);
     for (int x = -1; x <= 1; x++)
     for (int lane = 0; lane < 8; lane++)
@@ -15,11 +16,12 @@ void main(void)
         highp float seed = weatherHash(c + 13.7);
         highp float present = step(weatherHash(c + 41.3), w_RisingMotion.x);
         highp float startY = mix(min(82.0, height), height, weatherHash(c + 7.1));
-        highp float travel = mix(min(82.0, startY), startY, w_RisingAppearance.z);
-        highp float progress = fract(w_Time * 0.35 + seed);
+        highp float travel = mix(min(82.0, startY), startY, weatherHash(c + 5.3) * w_RisingAppearance.z);
+        highp float distanceTravelled = mod(w_Time * riseSpeed + seed * travel, travel);
+        highp float progress = distanceTravelled / travel;
 
         highp vec2 centre = vec2((cellX + float(x) + mix(0.25, 0.75, weatherHash(c + 2.8))) * spacingX,
-                                 startY - progress * travel);
+                                 startY - distanceTravelled);
         centre.x += sin(w_Time * 1.6 + seed * 6.2831853) * w_RisingMotion.y;
 
         highp float randomSize = weatherHash(c + 23.1);
