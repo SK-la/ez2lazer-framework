@@ -24,6 +24,28 @@ namespace osu.Framework.Tests.Graphics
         private const int atlas_size = 1024;
 
         [Test]
+        public void TextureUploadBudgetTracksPixelsAndRegions()
+        {
+            var renderer = new DummyRenderer();
+
+            renderer.ResetTextureUploadBudget();
+            Assert.That(renderer.TextureUploadRegionsThisFrame, Is.Zero);
+            Assert.That(renderer.TextureUploadPixelsThisFrame, Is.Zero);
+
+            Assert.That(renderer.TryBeginTextureUpload(64, bypassBudget: false), Is.True);
+            Assert.That(renderer.TextureUploadRegionsThisFrame, Is.EqualTo(1));
+            Assert.That(renderer.TextureUploadPixelsThisFrame, Is.EqualTo(64));
+
+            Assert.That(renderer.TryBeginTextureUpload(36, bypassBudget: true), Is.True);
+            Assert.That(renderer.TextureUploadRegionsThisFrame, Is.EqualTo(2));
+            Assert.That(renderer.TextureUploadPixelsThisFrame, Is.EqualTo(100));
+
+            renderer.ResetTextureUploadBudget();
+            Assert.That(renderer.TextureUploadRegionsThisFrame, Is.Zero);
+            Assert.That(renderer.TextureUploadPixelsThisFrame, Is.Zero);
+        }
+
+        [Test]
         public void BudgetedDrainSplitsHitchAndReportsDuration()
         {
             var renderer = new DummyRenderer();
