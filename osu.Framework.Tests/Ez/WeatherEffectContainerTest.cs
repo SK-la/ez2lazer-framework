@@ -108,6 +108,14 @@ namespace osu.Framework.Tests.Ez
             Assert.That(weather.RisingParticles, Is.EqualTo(RisingParticlesSettings.Default));
         }
 
+        [TestCase(1.1f)]
+        [TestCase(-0.1f)]
+        public void TestExtinguishRandomnessRejectsValuesOutsideUnitInterval(float value)
+        {
+            Assert.That(() => weather.RisingParticles = weather.RisingParticles with { ExtinguishRandomness = value }, Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(weather.RisingParticles, Is.EqualTo(RisingParticlesSettings.Default));
+        }
+
         [Test]
         public void TestParticleSizesRejectMaxLessThanMin()
         {

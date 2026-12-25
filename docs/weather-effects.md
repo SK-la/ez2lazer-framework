@@ -35,7 +35,7 @@ weather.RisingParticles = weather.RisingParticles with { Density = 0.45f, SwayAm
   可与 `Underwater` 独立选择。
 - `RisingParticles`：粒子从容器底部向上循环，沿平滑曲线左右摆动。`RisingParticlesSettings` 包含密度 `Density`（默认 0.35）、
   横向摆动幅度 `SwayAmplitude`（像素，默认 16）、随机粒径 `MinSize` / `MaxSize`（像素，默认 1 / 3.5）、呼吸幅度 `BreathingAmplitude`
-  （默认 0.3）、基础色 `BaseColour`（默认柔和绿）和随机色幅度 `ColourVariation`（默认 0.15）。呼吸同时调制粒径和亮度。
+  （默认 0.3）、熄灭随机幅度 `ExtinguishRandomness`（默认 1）、基础色 `BaseColour`（默认柔和绿）和随机色幅度 `ColourVariation`（默认 0.15）。熄灭随机幅度为 1 时粒子上升到顶部后淡出，为较小值时在随机距离后淡出；呼吸只调制粒径和亮度。
 - `Fireflies`：萤火在各自随机中心附近平滑游移，并以呼吸幅度调制大小和亮度。`FirefliesSettings` 提供与上升粒子相同的密度、粒径、
   呼吸、基础色和随机色设置；移动随机范围改为像素半径 `MovementRadius`（默认 24），默认粒径为 1 / 3.5 像素。默认色为暖黄色，默认密度为 0.15。
 - `RainOnWater`：对容器捕获的画面生成随机落点、多道明暗交替的同心波纹和轻微像素折射；它不生成水体，调用方应将水面背景放入容器。
