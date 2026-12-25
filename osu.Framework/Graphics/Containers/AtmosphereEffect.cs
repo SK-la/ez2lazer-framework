@@ -5,7 +5,7 @@ using osuTK.Graphics;
 
 namespace osu.Framework.Graphics.Containers
 {
-    public enum WeatherEffect
+    public enum AtmosphereEffect
     {
         None,
         DesertHeat,
@@ -17,7 +17,7 @@ namespace osu.Framework.Graphics.Containers
         RainOnWater,
     }
 
-    public enum WeatherEffectScope
+    public enum AtmosphereEffectScope
     {
         Global,
         Gameplay,

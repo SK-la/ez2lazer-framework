@@ -53,9 +53,9 @@ namespace osu.Framework.Benchmarks
                 return;
             }
 
-            if (Array.IndexOf(args, "--weather-effects") >= 0)
+            if (Array.IndexOf(args, "--atmosphere-effects") >= 0)
             {
-                BenchmarkWeatherEffects.Run();
+                BenchmarkAtmosphereEffects.Run();
                 return;
             }
 

@@ -1,4 +1,4 @@
-#include "sh_Weather.h"
+#include "sh_Atmosphere.h"
 
 highp float rippleRing(highp float distanceToImpact, highp float radius, highp float width)
 {
@@ -7,7 +7,7 @@ highp float rippleRing(highp float distanceToImpact, highp float radius, highp f
 
 void main(void)
 {
-    highp vec2 uv = weatherUv();
+    highp vec2 uv = atmosphereUv();
     highp vec2 pixel = uv * max(w_Size, vec2(1.0));
     highp float rippleSize = w_RainOnWater.y;
     highp float spacingSize = 96.0;
@@ -22,12 +22,12 @@ void main(void)
         for (int x = -1; x <= 1; x++)
         {
             highp vec2 rippleCell = cell + vec2(float(x), float(y));
-            highp float phase = w_Time * 0.55 + weatherHash(rippleCell + 51.7);
+            highp float phase = w_Time * 0.55 + atmosphereHash(rippleCell + 51.7);
             highp float cycle = floor(phase);
             highp float age = fract(phase);
-            highp float present = step(weatherHash(rippleCell + vec2(cycle, 4.9)), w_RainOnWater.x);
-            highp vec2 centre = (vec2(0.2) + vec2(weatherHash(rippleCell + vec2(cycle, 11.2)),
-                                                 weatherHash(rippleCell + vec2(cycle, 27.3))) * 0.6) * spacing;
+            highp float present = step(atmosphereHash(rippleCell + vec2(cycle, 4.9)), w_RainOnWater.x);
+            highp vec2 centre = (vec2(0.2) + vec2(atmosphereHash(rippleCell + vec2(cycle, 11.2)),
+                                                 atmosphereHash(rippleCell + vec2(cycle, 27.3))) * 0.6) * spacing;
             highp vec2 delta = fract(pixel / spacing) * spacing - centre - vec2(float(x), float(y)) * spacing;
             highp float distanceToImpact = length(delta);
             highp float radius = age * rippleSize;
@@ -53,7 +53,7 @@ void main(void)
     }
 
     highp vec2 sampleUv = uv + refraction / max(w_Size, vec2(1.0));
-    lowp vec4 colour = weatherSample(sampleUv);
+    lowp vec4 colour = atmosphereSample(sampleUv);
     highp float amount = clamp(ringAmount * w_Intensity, 0.0, 1.0);
     highp float highlights = clamp(rippleHeight * w_Intensity, 0.0, 1.0);
     highp float troughs = clamp(-rippleHeight * w_Intensity, 0.0, 1.0);

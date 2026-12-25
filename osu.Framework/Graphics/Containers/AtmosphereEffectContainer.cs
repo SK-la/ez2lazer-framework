@@ -10,14 +10,14 @@ using osuTK.Graphics;
 namespace osu.Framework.Graphics.Containers
 {
     /// <summary>
-    /// Applies animated weather to its children. Place around a background, a playfield, or the whole scene.
+    /// Applies animated atmosphere to its children. Place around a background, a playfield, or the whole scene.
     /// Inactive effects draw children directly without allocating or rendering a framebuffer.
     /// </summary>
     /// <remarks>
     /// The caller supplies <see cref="IsGameplay"/>; the framework does not infer game-specific screen types.
-    /// Input and child lifetimes are unchanged when weather is switched. Set properties on the update thread.
+    /// Input and child lifetimes are unchanged when atmosphere is switched. Set properties on the update thread.
     /// </remarks>
-    public partial class WeatherEffectContainer : Container, IBufferedDrawable
+    public partial class AtmosphereEffectContainer : Container, IBufferedDrawable
     {
         private readonly BufferedDrawNodeSharedData sharedData = new BufferedDrawNodeSharedData(clipToRootNode: false);
         private IShader textureShader = null!;
@@ -29,9 +29,9 @@ namespace osu.Framework.Graphics.Containers
         private IShader firefliesShader = null!;
         private IShader rainOnWaterShader = null!;
 
-        private WeatherEffect effect;
+        private AtmosphereEffect effect;
 
-        public WeatherEffect Effect
+        public AtmosphereEffect Effect
         {
             get => effect;
             set
@@ -43,13 +43,13 @@ namespace osu.Framework.Graphics.Containers
                     return;
 
                 effect = value;
-                invalidateWeather();
+                invalidateAtmosphere();
             }
         }
 
-        private WeatherEffectScope scope;
+        private AtmosphereEffectScope scope;
 
-        public WeatherEffectScope Scope
+        public AtmosphereEffectScope Scope
         {
             get => scope;
             set
@@ -61,7 +61,7 @@ namespace osu.Framework.Graphics.Containers
                     return;
 
                 scope = value;
-                invalidateWeather();
+                invalidateAtmosphere();
             }
         }
 
@@ -79,14 +79,14 @@ namespace osu.Framework.Graphics.Containers
                     return;
 
                 isGameplay = value;
-                invalidateWeather();
+                invalidateAtmosphere();
             }
         }
 
         private float intensity = 1;
 
         /// <summary>
-        /// Overall strength. Zero bypasses weather completely.
+        /// Overall strength. Zero bypasses atmosphere completely.
         /// </summary>
         public float Intensity
         {
@@ -98,7 +98,7 @@ namespace osu.Framework.Graphics.Containers
                     return;
 
                 intensity = value;
-                invalidateWeather();
+                invalidateAtmosphere();
             }
         }
 
@@ -261,8 +261,8 @@ namespace osu.Framework.Graphics.Containers
             }
         }
 
-        public bool IsEffectActive => Effect != WeatherEffect.None && Intensity > 0
-                                                                   && (Scope == WeatherEffectScope.Global || (Scope == WeatherEffectScope.Gameplay) == IsGameplay);
+        public bool IsEffectActive => Effect != AtmosphereEffect.None && Intensity > 0
+                                                                   && (Scope == AtmosphereEffectScope.Global || (Scope == AtmosphereEffectScope.Gameplay) == IsGameplay);
 
         private double elapsedSeconds;
         internal double AnimationTime => PreviewTime ?? elapsedSeconds;
@@ -298,11 +298,11 @@ namespace osu.Framework.Graphics.Containers
             if (!PreviewTime.HasValue)
                 elapsedSeconds += Math.Max(0, Time.Elapsed) / 1000 * AnimationSpeed;
 
-            // Children may animate even when the weather's own clock is paused.
+            // Children may animate even when the atmosphere's own clock is paused.
             Invalidate(Invalidation.DrawNode);
         }
 
-        private void invalidateWeather() => Invalidate(Invalidation.DrawNode | Invalidation.Colour);
+        private void invalidateAtmosphere() => Invalidate(Invalidation.DrawNode | Invalidation.Colour);
 
         internal static void ValidateFinite(float value)
         {
@@ -311,7 +311,7 @@ namespace osu.Framework.Graphics.Containers
         }
 
         /// <summary>
-        /// Spawn-threshold parameters use <c>step(hash, value)</c> in the weather shaders; outside [0, 1] the threshold is saturated.
+        /// Spawn-threshold parameters use <c>step(hash, value)</c> in the atmosphere shaders; outside [0, 1] the threshold is saturated.
         /// </summary>
         internal static void ValidateUnitInterval(float value)
         {
@@ -338,7 +338,7 @@ namespace osu.Framework.Graphics.Containers
             ValidateFinite(colour.A);
         }
 
-        protected override DrawNode CreateDrawNode() => new WeatherEffectDrawNode(this, sharedData);
+        protected override DrawNode CreateDrawNode() => new AtmosphereEffectDrawNode(this, sharedData);
 
         protected override void Dispose(bool isDisposing)
         {

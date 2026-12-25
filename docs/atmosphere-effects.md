@@ -1,27 +1,27 @@
-# 天气效果
+# 氛围效果
 
-`WeatherEffectContainer` 位于 `osu.Framework.Graphics.Containers`，将其子树作为天气的作用对象。默认 `Effect = None`
+`AtmosphereEffectContainer` 位于 `osu.Framework.Graphics.Containers`，将其子树作为氛围的作用对象。默认 `Effect = None`
 ，不改变画面。全局效果可以包住整个场景；只影响菜单背景或玩法背景时，只包住相应层。容器外的音符、HUD、按钮不受影响。
 
 ```csharp
-var weather = new WeatherEffectContainer
+var atmosphere = new AtmosphereEffectContainer
 {
     RelativeSizeAxes = Axes.Both,
-    Effect = WeatherEffect.DesertHeat,
-    Scope = WeatherEffectScope.NonGameplay,
+    Effect = AtmosphereEffect.DesertHeat,
+    Scope = AtmosphereEffectScope.NonGameplay,
     Intensity = 0.8f,
     Child = background,
 };
 
 // 在调用方的场景变化事件里更新；框架不会猜测哪个 Screen 属于游玩。
-weather.IsGameplay = isGameplay;
+atmosphere.IsGameplay = isGameplay;
 
-// 可由菜单随机天气系统、玩法 Mod 或动画控制器随时切换和调参。
-weather.Effect = WeatherEffect.OvercastRain;
-weather.OvercastRain = weather.OvercastRain with { Density = 0.6f, Wind = -0.4f };
+// 可由菜单随机氛围系统、玩法 Mod 或动画控制器随时切换和调参。
+atmosphere.Effect = AtmosphereEffect.OvercastRain;
+atmosphere.OvercastRain = atmosphere.OvercastRain with { Density = 0.6f, Wind = -0.4f };
 
-weather.Effect = WeatherEffect.RisingParticles;
-weather.RisingParticles = weather.RisingParticles with { Density = 0.45f, SwayAmplitude = 20 };
+atmosphere.Effect = AtmosphereEffect.RisingParticles;
+atmosphere.RisingParticles = atmosphere.RisingParticles with { Density = 0.45f, SwayAmplitude = 20 };
 ```
 
 ## 效果和参数
@@ -40,7 +40,7 @@ weather.RisingParticles = weather.RisingParticles with { Density = 0.45f, SwayAm
   呼吸、基础色和随机色设置；移动随机范围改为像素半径 `MovementRadius`（默认 24），默认粒径为 1 / 3.5 像素。默认色为暖黄色，默认密度为 0.15。
 - `RainOnWater`：对容器捕获的画面生成随机落点、多道明暗交替的同心波纹和轻微像素折射；它不生成水体，调用方应将水面背景放入容器。
   `RainOnWaterSettings` 包含雨量 `Density`（默认 0.35）、波纹半径 `RippleSize`（像素，默认 60）和折射强度 `RefractionStrength`（默认 0.35）。
-- `Intensity`：整体强度；为 0 时完全直通。`AnimationSpeed`：为 0 时冻结天气动画，可为负以倒放。
+- `Intensity`：整体强度；为 0 时完全直通。`AnimationSpeed`：为 0 时冻结氛围动画，可为负以倒放。
 - `PreviewTime`：可空的固定预览时间（秒），须为有限且可写入 shader `float` 的值；`null` 恢复实时推进。
 - `Scope`：`Global`、`Gameplay`、`NonGameplay`。`IsGameplay` 默认 `false`；`IsEffectActive` 可查询当前是否生效。
 
@@ -49,15 +49,15 @@ weather.RisingParticles = weather.RisingParticles with { Density = 0.45f, SwayAm
 非法赋值会抛出 `ArgumentOutOfRangeException` 并保留原参数。各 `*Settings` 的类型注释说明单位与含义；默认见 `Default`。
 
 ```csharp
-weather.Effect = WeatherEffect.UnderwaterLightCurtain;
-weather.UnderwaterLightCurtain = UnderwaterLightCurtainSettings.Default with
+atmosphere.Effect = AtmosphereEffect.UnderwaterLightCurtain;
+atmosphere.UnderwaterLightCurtain = UnderwaterLightCurtainSettings.Default with
 {
     Brightness = 0.6f,
     Falloff = 1.5f,
 };
 
-weather.Effect = WeatherEffect.Fireflies;
-weather.Fireflies = FirefliesSettings.Default with
+atmosphere.Effect = AtmosphereEffect.Fireflies;
+atmosphere.Fireflies = FirefliesSettings.Default with
 {
     Density = 0.2f,
     MovementRadius = 32,
@@ -72,13 +72,13 @@ weather.Fireflies = FirefliesSettings.Default with
 `Effect = None`、`Intensity = 0` 或范围不匹配时，直接绘制现有子树，不分配帧缓冲，已分配的缓冲在 draw
 线程延迟释放。切换效果不会移除、重新加载或重设子节点。生效时容器自身的颜色和透明度在合成阶段应用一次；与其他离屏容器一样，半透明的重叠子节点按整体分组混合。
 
-本组件不负责随机天气调度、游戏设置持久化或玩法判定；这些逻辑由调用方控制。同一场景可放置多个独立实例，也可以嵌套使用。
+本组件不负责随机氛围调度、游戏设置持久化或玩法判定；这些逻辑由调用方控制。同一场景可放置多个独立实例，也可以嵌套使用。
 
 ## 可视化调试
 
-运行 `dotnet run --project osu.Framework.Tests`，在 Test Browser 搜索 `WeatherEffects`，打开 `TestTune`。
+运行 `dotnet run --project osu.Framework.Tests`，在 Test Browser 搜索 `AtmosphereEffects`，打开 `TestTune`。
 
-左侧为原图，右侧为天气效果。测试步骤面板提供所有天气参数、强度、场景范围、模拟游玩状态、动画速度、固定时间、透明度、圆角和恢复默认。滑块边界仅用于调参预览，不构成 API 参数范围。切换天气后相应参数即时生效；网格用于观察真实折射，动态方块用于确认天气暂停时内容仍会更新。底部按钮演示容器内输入和独立前景。
+左侧为原图，右侧为氛围效果。测试步骤面板提供所有氛围参数、强度、场景范围、模拟游玩状态、动画速度、固定时间、透明度、圆角和恢复默认。滑块边界仅用于调参预览，不构成 API 参数范围。切换氛围后相应参数即时生效；网格用于观察真实折射，动态方块用于确认氛围暂停时内容仍会更新。底部按钮演示容器内输入和独立前景。
 
 `TestSwitchingPreservesChildrenAndInput` 和 `TestAnimationClock` 同时作为可交互测试和 NUnit 自动化回归用例。
 
@@ -88,10 +88,10 @@ weather.Fireflies = FirefliesSettings.Default with
 
 ## 性能基准
 
-在支持 Offscreen GPU 的机器上，对比无天气基线与高密度新效果：
+在支持 Offscreen GPU 的机器上，对比无氛围基线与高密度新效果：
 
 ```powershell
-dotnet run --project osu.Framework.Benchmarks -- --weather-effects
+dotnet run --project osu.Framework.Benchmarks -- --atmosphere-effects
 ```
 
 每种情景预热 60 帧并采样 240 帧，分别报告 update、CPU draw-submit、GPU wait 和总帧耗时的 p50/p95/p99。
@@ -102,7 +102,7 @@ dotnet run --project osu.Framework.Benchmarks -- --weather-effects
 
 | 情景 | p50 | p95 | p99 |
 | --- | ---: | ---: | ---: |
-| 无天气 | 0.346 | 1.143 | 1.562 |
+| 无氛围 | 0.346 | 1.143 | 1.562 |
 | 上升粒子 | 0.443 | 1.422 | 1.851 |
 | 萤火 | 0.451 | 1.487 | 5.314 |
 | 水面雨 | 0.623 | 1.688 | 2.246 |
@@ -111,7 +111,7 @@ GPU wait (ms)
 
 | 情景 | p50 | p95 | p99 |
 | --- | ---: | ---: | ---: |
-| 无天气 | 0.235 | 1.045 | 1.441 |
+| 无氛围 | 0.235 | 1.045 | 1.441 |
 | 上升粒子 | 0.300 | 1.237 | 1.684 |
 | 萤火 | 0.305 | 1.326 | 4.796 |
 | 水面雨 | 0.445 | 1.509 | 1.975 |
@@ -119,13 +119,13 @@ GPU wait (ms)
 ## 自动验证
 
 ```powershell
-dotnet test osu.Framework.Tests --filter 'FullyQualifiedName~WeatherEffectContainerTest|FullyQualifiedName~WeatherShaderTest|FullyQualifiedName~TestSceneWeatherEffects'
+dotnet test osu.Framework.Tests --filter 'FullyQualifiedName~AtmosphereEffectContainerTest|FullyQualifiedName~AtmosphereShaderTest|FullyQualifiedName~TestSceneAtmosphereEffects'
 ```
 
 普通测试覆盖场景矩阵、参数与枚举校验、实例隔离、uniform 布局、交互、时钟，以及 GLSL / ESSL / HLSL / MSL 实际交叉编译；Windows
 下还验证 HLSL 字节码编译。
 
-`TestSceneWeatherEffectsLoading` 使用真实 Test Browser 加载流程，覆盖首次打开、热重载、重置场景，以及全部 40
+`TestSceneAtmosphereEffectsLoading` 使用真实 Test Browser 加载流程，覆盖首次打开、热重载、重置场景，以及全部 40
 个参数滑块的初始化、修改和恢复默认。
 
 GPU 测试是显式用例，需要桌面和相应图形后端。每次命令启动独立测试进程，因为后端环境变量在进程初始化时读取。
@@ -133,13 +133,13 @@ GPU 测试是显式用例，需要桌面和相应图形后端。每次命令启�
 ```powershell
 $env:OSU_GRAPHICS_RENDERER = 'gl'
 $env:OSU_GRAPHICS_SURFACE = 'OpenGL'
-dotnet test osu.Framework.Tests --filter 'FullyQualifiedName=osu.Framework.Tests.Ez.WeatherEffectRenderingTest.TestRenderWeather'
+dotnet test osu.Framework.Tests --filter 'FullyQualifiedName=osu.Framework.Tests.Ez.AtmosphereEffectRenderingTest.TestRenderAtmosphere'
 
 $env:OSU_GRAPHICS_RENDERER = 'veldrid'
 $env:OSU_GRAPHICS_SURFACE = 'Direct3D11'
-dotnet test osu.Framework.Tests --no-build --filter 'FullyQualifiedName=osu.Framework.Tests.Ez.WeatherEffectRenderingTest.TestRenderWeather'
+dotnet test osu.Framework.Tests --no-build --filter 'FullyQualifiedName=osu.Framework.Tests.Ez.AtmosphereEffectRenderingTest.TestRenderAtmosphere'
 ```
 
 GPU 用例验证七种效果改变画面、不同时间有动画、固定时间可复现、零强度直通、场景切换、透明区域、颜色与透明度、父级圆角、子树外画面和前景不受影响，以及改变尺寸与旋转。
 光帘额外验证上部增亮高于下部；粒子和萤火验证随机颜色、尺寸与参数响应；水面雨验证波纹和折射。宽幅光幕会在多个时间点验证运动，Test Browser 也会验证从定格和零速恢复实时播放后的画面变化。截图保存在测试工作目录的
-`weather-screenshots/<backend>/` 并附加到测试结果；测试不会自动在无 GPU 的 CI 中执行。
+`atmosphere-screenshots/<backend>/` 并附加到测试结果；测试不会自动在无 GPU 的 CI 中执行。
