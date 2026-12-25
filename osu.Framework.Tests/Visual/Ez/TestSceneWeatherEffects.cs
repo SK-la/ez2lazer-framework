@@ -171,6 +171,7 @@ namespace osu.Framework.Tests.Visual.Ez
             AddSliderStep("particles: density", 0f, 1f, 0.35f, value => weather.RisingParticles = weather.RisingParticles with { Density = value });
             AddSliderStep("particles: sway amplitude (px)", 0f, 32f, 16f, value => weather.RisingParticles = weather.RisingParticles with { SwayAmplitude = value });
             AddSliderStep("particles: breathing", 0f, 1f, 0.3f, value => weather.RisingParticles = weather.RisingParticles with { BreathingAmplitude = value });
+            AddSliderStep("particles: extinguish randomness", 0f, 1f, 1f, value => weather.RisingParticles = weather.RisingParticles with { ExtinguishRandomness = value });
             AddSliderStep("particles: base red", 0f, 1f, 0.65f, value => setRisingParticleColour(c => new Color4(value, c.G, c.B, c.A)));
             AddSliderStep("particles: base green", 0f, 1f, 0.9f, value => setRisingParticleColour(c => new Color4(c.R, value, c.B, c.A)));
             AddSliderStep("particles: base blue", 0f, 1f, 0.72f, value => setRisingParticleColour(c => new Color4(c.R, c.G, value, c.A)));

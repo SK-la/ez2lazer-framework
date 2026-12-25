@@ -104,7 +104,8 @@ namespace osu.Framework.Graphics.Containers
                     Source.UnderwaterLightCurtain.Falloff, Source.UnderwaterLightCurtain.Sway);
                 parameters.RisingMotion = new osuTK.Vector4(Source.RisingParticles.Density, Source.RisingParticles.SwayAmplitude,
                     Source.RisingParticles.MinSize, Source.RisingParticles.MaxSize);
-                parameters.RisingAppearance = new osuTK.Vector4(Source.RisingParticles.BreathingAmplitude, Source.RisingParticles.ColourVariation, 0, 0);
+                parameters.RisingAppearance = new osuTK.Vector4(Source.RisingParticles.BreathingAmplitude, Source.RisingParticles.ColourVariation,
+                    Source.RisingParticles.ExtinguishRandomness, 0);
                 parameters.RisingColour = toVector4(Source.RisingParticles.BaseColour);
                 parameters.FireflyMotion = new osuTK.Vector4(Source.Fireflies.Density, Source.Fireflies.MovementRadius,
                     Source.Fireflies.MinSize, Source.Fireflies.MaxSize);
