@@ -107,7 +107,7 @@ namespace osu.Framework.Graphics.Containers
     /// A zero <see cref="DiskBrightness"/> hides the disc while retaining the event horizon and background lensing.
     /// <see cref="CentreX"/> and <see cref="CentreY"/> locate the lens in normalized container coordinates.
     /// </summary>
-    public readonly record struct BlackHoleSettings(float Radius, float DiskWidth, float DiskBrightness, float LensingStrength, float CentreX = 0.5f, float CentreY = 0.5f)
+    public readonly record struct BlackHoleSettings(float Radius, float DiskWidth, float DiskBrightness, float LensingStrength, float CentreX = 0.5f, float CentreY = 0.5f, bool AccretionDiskEnabled = true)
     {
         public static BlackHoleSettings Default => new BlackHoleSettings(120, 24, 1.4f, 0.6f);
     }

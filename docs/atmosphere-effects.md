@@ -49,7 +49,8 @@ atmosphere.RisingParticles = atmosphere.RisingParticles with { Density = 0.45f, 
 - `BlackHole`：通过引力透镜弯曲背景光路，并从一条薄吸积盘的近侧和远侧计算发光，形成黑色视界、水平前景盘和上下方环绕光弧。
   `BlackHoleSettings` 包含视界半径 `Radius`（像素，默认 120）、吸积盘厚度 `DiskWidth`（像素，默认 24）、吸积盘亮度
   `DiskBrightness`（默认 1.4）、背景透镜强度 `LensingStrength`（默认 0.6）以及容器内归一化中心坐标 `CentreX` / `CentreY`（默认
-  0.5 / 0.5）。坐标范围为 [0, 1]，原点位于容器左上角。将半径设为 0 可关闭整个效果，将吸积盘亮度或透镜强度设为 0 可分别关闭对应表现。
+  0.5 / 0.5），以及吸积盘开关 `AccretionDiskEnabled`（默认 `true`）。坐标范围为 [0, 1]，原点位于容器左上角。将半径设为 0
+  可关闭整个效果，将吸积盘开关或亮度设为 0 可关闭吸积盘，将透镜强度设为 0 可停止背景变形。
 - `Intensity`：整体强度；为 0 时完全直通。`AnimationSpeed`：为 0 时冻结氛围动画，可为负以倒放。
 - `PreviewTime`：可空的固定预览时间（秒），须为有限且可写入 shader `float` 的值；`null` 恢复实时推进。
 - `Scope`：`Global`、`Gameplay`、`NonGameplay`。`IsGameplay` 默认 `false`；`IsEffectActive` 可查询当前是否生效。

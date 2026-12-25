@@ -66,7 +66,7 @@ namespace osu.Framework.Tests.Visual.Ez
                         && atmosphere.RisingParticles == new RisingParticlesSettings(0, 0, 0.5f, 0.5f, 0, new Color4(0, 0, 0, 0), 0, 0)
                         && atmosphere.Fireflies == new FirefliesSettings(0, 0, 0.5f, 0.5f, 0, new Color4(0, 0, 0, 0), 0)
                         && atmosphere.RainOnWater == new RainOnWaterSettings(0, 1, 0)
-                        && atmosphere.BlackHole == new BlackHoleSettings(0, 0, 0, 0, 0, 0));
+                        && atmosphere.BlackHole == new BlackHoleSettings(0, 0, 0, 0, 0, 0, true));
                     AddStep("restore slider defaults", () =>
                     {
                         foreach (var slider in scene.StepsContainer.OfType<StepSlider<float>>())

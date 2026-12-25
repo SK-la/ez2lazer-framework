@@ -49,6 +49,8 @@ void main(void)
         rayPosition += rayDirection * stepSize;
 
         // The same thin disk is sampled on every crossing, producing a connected front and lensed far side.
+        if (w_BlackHoleOptions.x > 0.5)
+        {
         highp float diskRadius = length(vec2(rayPosition.x, rayPosition.z));
         highp float planeProfile = exp(-pow(rayPosition.y / diskThickness, 2.0) * 1.35);
         highp float innerFade = smoothstep(diskInnerRadius, diskInnerRadius + diskEdge, diskRadius);
@@ -69,6 +71,7 @@ void main(void)
                 diskLight = currentLight;
                 diskColour = currentColour;
             }
+        }
         }
 
         if (rayPosition.z < -cameraDistance && rayDirection.z < 0.0)

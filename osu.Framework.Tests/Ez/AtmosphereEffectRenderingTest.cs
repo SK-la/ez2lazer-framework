@@ -266,6 +266,7 @@ namespace osu.Framework.Tests.Ez
                              ("disk", BlackHoleSettings.Default with { DiskWidth = 48 }),
                              ("lensing", BlackHoleSettings.Default with { LensingStrength = 1.5f }),
                              ("centre", BlackHoleSettings.Default with { CentreX = 0.65f, CentreY = 0.35f }),
+                             ("disc", BlackHoleSettings.Default with { AccretionDiskEnabled = false }),
                          })
                 {
                     using var tuned = await capture($"black-hole-{name}", () =>

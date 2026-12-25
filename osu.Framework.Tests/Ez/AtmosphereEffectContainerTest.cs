@@ -356,7 +356,7 @@ namespace osu.Framework.Tests.Ez
         [Test]
         public void TestUniformLayoutMatchesStd140()
         {
-            Assert.That(Marshal.SizeOf<AtmosphereEffectContainer.AtmosphereParameters>(), Is.EqualTo(224));
+            Assert.That(Marshal.SizeOf<AtmosphereEffectContainer.AtmosphereParameters>(), Is.EqualTo(240));
             Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("Heat").ToInt32(), Is.EqualTo(16));
             Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("Water").ToInt32(), Is.EqualTo(32));
             Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("Rain").ToInt32(), Is.EqualTo(48));
@@ -370,6 +370,7 @@ namespace osu.Framework.Tests.Ez
             Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("RainOnWater").ToInt32(), Is.EqualTo(176));
             Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("BlackHole").ToInt32(), Is.EqualTo(192));
             Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("BlackHolePosition").ToInt32(), Is.EqualTo(208));
+            Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("BlackHoleOptions").ToInt32(), Is.EqualTo(224));
         }
     }
 }
