@@ -25,18 +25,18 @@ namespace osu.Framework.Tests.Ez
 {
     [TestFixture]
     [NonParallelizable]
-    public partial class WeatherEffectRenderingTest
+    public partial class AtmosphereEffectRenderingTest
     {
         [Test]
         [Explicit("Requires a desktop GPU. Select this test explicitly; use OSU_GRAPHICS_RENDERER and OSU_GRAPHICS_SURFACE to select a backend.")]
         [Apartment(ApartmentState.STA)]
         [SuppressMessage("ReSharper", "AccessToDisposedClosure")]
-        public void TestRenderWeather()
+        public void TestRenderAtmosphere()
         {
             string backend = $"{FrameworkEnvironment.PreferredGraphicsRenderer ?? "default"}-{FrameworkEnvironment.PreferredGraphicsSurface}";
-            string output = Path.Combine(TestContext.CurrentContext.WorkDirectory, "weather-screenshots", backend);
+            string output = Path.Combine(TestContext.CurrentContext.WorkDirectory, "atmosphere-screenshots", backend);
             Directory.CreateDirectory(output);
-            using var host = Host.GetSuitableDesktopHost("weather-rendering-tests", new HostOptions { FriendlyGameName = "Weather rendering verification" });
+            using var host = Host.GetSuitableDesktopHost("atmosphere-rendering-tests", new HostOptions { FriendlyGameName = "Atmosphere rendering verification" });
             var game = new RenderingGame(output);
             host.ExceptionThrown += e =>
             {
@@ -58,7 +58,7 @@ namespace osu.Framework.Tests.Ez
             public ExceptionDispatchInfo? Failure;
             public bool Completed;
             private readonly string output;
-            private WeatherEffectContainer weather = null!;
+            private AtmosphereEffectContainer atmosphere = null!;
             private Container clipped = null!;
             private FrameworkConfigManager configuration = null!;
 
@@ -85,7 +85,7 @@ namespace osu.Framework.Tests.Ez
                     Position = new Vector2(0.03f, 0.08f),
                     Masking = true,
                     CornerRadius = 36,
-                    Child = new WeatherTestBackground { Animate = false },
+                    Child = new AtmosphereTestBackground { Animate = false },
                 });
                 Add(clipped = new Container
                 {
@@ -95,11 +95,11 @@ namespace osu.Framework.Tests.Ez
                     Position = new Vector2(0.52f, 0.08f),
                     Masking = true,
                     CornerRadius = 36,
-                    Child = weather = new WeatherEffectContainer
+                    Child = atmosphere = new AtmosphereEffectContainer
                     {
                         RelativeSizeAxes = Axes.Both,
                         PreviewTime = 5,
-                        Child = new WeatherTestBackground { Animate = false },
+                        Child = new AtmosphereTestBackground { Animate = false },
                     },
                 });
                 // A foreground marker must survive both active and bypass rendering paths.
@@ -136,60 +136,60 @@ namespace osu.Framework.Tests.Ez
             private async Task verify()
             {
                 // Warm the initial framebuffer/driver pipelines before taking the reference image.
-                using var warmup = await capture("warmup", () => weather.Effect = WeatherEffect.Underwater).ConfigureAwait(false);
-                using var baseline = await capture("00-original", () => weather.Effect = WeatherEffect.None).ConfigureAwait(false);
+                using var warmup = await capture("warmup", () => atmosphere.Effect = AtmosphereEffect.Underwater).ConfigureAwait(false);
+                using var baseline = await capture("00-original", () => atmosphere.Effect = AtmosphereEffect.None).ConfigureAwait(false);
 
                 foreach (var effect in new[]
                          {
-                             WeatherEffect.DesertHeat, WeatherEffect.Underwater, WeatherEffect.OvercastRain, WeatherEffect.UnderwaterLightCurtain,
-                             WeatherEffect.RisingParticles, WeatherEffect.Fireflies, WeatherEffect.RainOnWater,
+                             AtmosphereEffect.DesertHeat, AtmosphereEffect.Underwater, AtmosphereEffect.OvercastRain, AtmosphereEffect.UnderwaterLightCurtain,
+                             AtmosphereEffect.RisingParticles, AtmosphereEffect.Fireflies, AtmosphereEffect.RainOnWater,
                          })
                 {
                     using var image = await capture(effect.ToString(), () =>
                     {
-                        weather.Effect = effect;
+                        atmosphere.Effect = effect;
                         switch (effect)
                         {
-                            case WeatherEffect.RisingParticles:
-                                weather.RisingParticles = RisingParticlesSettings.Default with { Density = 0.8f, MinSize = 3, MaxSize = 10 };
+                            case AtmosphereEffect.RisingParticles:
+                                atmosphere.RisingParticles = RisingParticlesSettings.Default with { Density = 0.8f, MinSize = 3, MaxSize = 10 };
                                 break;
-                            case WeatherEffect.Fireflies:
-                                weather.Fireflies = FirefliesSettings.Default with { Density = 0.8f, MovementRadius = 30, MinSize = 3, MaxSize = 10 };
+                            case AtmosphereEffect.Fireflies:
+                                atmosphere.Fireflies = FirefliesSettings.Default with { Density = 0.8f, MovementRadius = 30, MinSize = 3, MaxSize = 10 };
                                 break;
-                            case WeatherEffect.RainOnWater:
-                                weather.RainOnWater = new RainOnWaterSettings(Density: 0.8f, RippleSize: 80, RefractionStrength: 0.8f);
+                            case AtmosphereEffect.RainOnWater:
+                                atmosphere.RainOnWater = new RainOnWaterSettings(Density: 0.8f, RippleSize: 80, RefractionStrength: 0.8f);
                                 break;
                         }
                     }).ConfigureAwait(false);
                     Assert.That(difference(baseline, image, 0.54f, 0.12f, 0.4f, 0.68f), Is.GreaterThan(0.2), $"{effect} did not change the scene.");
-                    Assert.That(difference(baseline, image, 0.05f, 0.12f, 0.4f, 0.68f), Is.LessThan(0.05), "Weather escaped its subtree.");
+                    Assert.That(difference(baseline, image, 0.05f, 0.12f, 0.4f, 0.68f), Is.LessThan(0.05), "Atmosphere escaped its subtree.");
                     Assert.That(image[(int)(image.Width * 0.7f) + 10, (int)(image.Height * 0.45f) + 10], Is.EqualTo(baseline[(int)(image.Width * 0.7f) + 10, (int)(image.Height * 0.45f) + 10]),
-                        "Weather covered the foreground.");
+                        "Atmosphere covered the foreground.");
                     Assert.That(image[(int)(image.Width * 0.52f) + 1, (int)(image.Height * 0.08f) + 1], Is.EqualTo(baseline[(int)(image.Width * 0.52f) + 1, (int)(image.Height * 0.08f) + 1]),
-                        "Weather escaped rounded clipping.");
+                        "Atmosphere escaped rounded clipping.");
 
-                    using var changedTime = await capture($"{effect}-later", () => weather.PreviewTime = 6).ConfigureAwait(false);
-                    Assert.That(difference(image, changedTime, 0.54f, 0.12f, 0.4f, 0.68f), Is.GreaterThan(0.1), "Weather did not animate.");
-                    using var repeat = await capture($"{effect}-repeat", () => weather.PreviewTime = 5).ConfigureAwait(false);
+                    using var changedTime = await capture($"{effect}-later", () => atmosphere.PreviewTime = 6).ConfigureAwait(false);
+                    Assert.That(difference(image, changedTime, 0.54f, 0.12f, 0.4f, 0.68f), Is.GreaterThan(0.1), "Atmosphere did not animate.");
+                    using var repeat = await capture($"{effect}-repeat", () => atmosphere.PreviewTime = 5).ConfigureAwait(false);
                     Assert.That(difference(image, repeat, 0.54f, 0.12f, 0.4f, 0.68f), Is.LessThan(0.05), "Fixed preview time was not deterministic.");
-                    using var bypass = await capture($"{effect}-zero", () => weather.Intensity = 0).ConfigureAwait(false);
+                    using var bypass = await capture($"{effect}-zero", () => atmosphere.Intensity = 0).ConfigureAwait(false);
                     Assert.That(difference(baseline, bypass, 0, 0, 1, 1), Is.LessThan(0.05), "Zero intensity did not restore the original.");
-                    await onUpdate(() => weather.Intensity = 1).ConfigureAwait(false);
+                    await onUpdate(() => atmosphere.Intensity = 1).ConfigureAwait(false);
                 }
 
-                using var outside = await capture("scope-inactive", () => weather.Scope = WeatherEffectScope.Gameplay).ConfigureAwait(false);
+                using var outside = await capture("scope-inactive", () => atmosphere.Scope = AtmosphereEffectScope.Gameplay).ConfigureAwait(false);
                 Assert.That(difference(baseline, outside, 0, 0, 1, 1), Is.LessThan(0.05));
-                using var inside = await capture("scope-gameplay", () => weather.IsGameplay = true).ConfigureAwait(false);
+                using var inside = await capture("scope-gameplay", () => atmosphere.IsGameplay = true).ConfigureAwait(false);
                 Assert.That(difference(baseline, inside, 0.54f, 0.12f, 0.4f, 0.68f), Is.GreaterThan(0.2));
 
                 await onUpdate(() =>
                 {
-                    weather.Scope = WeatherEffectScope.Global;
-                    weather.Clear();
-                    weather.Add(new Box { RelativeSizeAxes = Axes.Both, Colour = new Color4(0.02f, 0.06f, 0.12f, 1) });
+                    atmosphere.Scope = AtmosphereEffectScope.Global;
+                    atmosphere.Clear();
+                    atmosphere.Add(new Box { RelativeSizeAxes = Axes.Both, Colour = new Color4(0.02f, 0.06f, 0.12f, 1) });
                 }).ConfigureAwait(false);
-                using var deepWater = await capture("curtain-dark-water", () => weather.Effect = WeatherEffect.None).ConfigureAwait(false);
-                using var curtain = await capture("curtain-front-view", () => weather.Effect = WeatherEffect.UnderwaterLightCurtain).ConfigureAwait(false);
+                using var deepWater = await capture("curtain-dark-water", () => atmosphere.Effect = AtmosphereEffect.None).ConfigureAwait(false);
+                using var curtain = await capture("curtain-front-view", () => atmosphere.Effect = AtmosphereEffect.UnderwaterLightCurtain).ConfigureAwait(false);
                 double upperLight = difference(deepWater, curtain, 0.56f, 0.16f, 0.36f, 0.14f);
                 double lowerLight = difference(deepWater, curtain, 0.56f, 0.64f, 0.36f, 0.14f);
                 Assert.That(upperLight, Is.GreaterThan(0.5), "The curtain did not illuminate the upper water.");
@@ -202,7 +202,7 @@ namespace osu.Framework.Tests.Ez
                              ("sway", UnderwaterLightCurtainSettings.Default with { Sway = 0.9f }),
                          })
                 {
-                    using var tuned = await capture($"curtain-{name}", () => weather.UnderwaterLightCurtain = settings).ConfigureAwait(false);
+                    using var tuned = await capture($"curtain-{name}", () => atmosphere.UnderwaterLightCurtain = settings).ConfigureAwait(false);
                     Assert.That(difference(curtain, tuned, 0.56f, 0.16f, 0.36f, 0.6f), Is.GreaterThan(0.1), $"Curtain {name} did not change the light.");
                 }
 
@@ -215,10 +215,10 @@ namespace osu.Framework.Tests.Ez
                 {
                     using var tuned = await capture($"rising-{name}", () =>
                     {
-                        weather.Effect = WeatherEffect.RisingParticles;
-                        weather.RisingParticles = RisingParticlesSettings.Default with { Density = 1 };
+                        atmosphere.Effect = AtmosphereEffect.RisingParticles;
+                        atmosphere.RisingParticles = RisingParticlesSettings.Default with { Density = 1 };
                     }).ConfigureAwait(false);
-                    using var changed = await capture($"rising-{name}-changed", () => weather.RisingParticles = settings with { Density = 1 }).ConfigureAwait(false);
+                    using var changed = await capture($"rising-{name}-changed", () => atmosphere.RisingParticles = settings with { Density = 1 }).ConfigureAwait(false);
                     Assert.That(difference(tuned, changed, 0.54f, 0.12f, 0.4f, 0.68f), Is.GreaterThan(0.1), $"Rising particle {name} did not change the scene.");
                 }
 
@@ -231,10 +231,10 @@ namespace osu.Framework.Tests.Ez
                 {
                     using var tuned = await capture($"fireflies-{name}", () =>
                     {
-                        weather.Effect = WeatherEffect.Fireflies;
-                        weather.Fireflies = FirefliesSettings.Default with { Density = 1 };
+                        atmosphere.Effect = AtmosphereEffect.Fireflies;
+                        atmosphere.Fireflies = FirefliesSettings.Default with { Density = 1 };
                     }).ConfigureAwait(false);
-                    using var changed = await capture($"fireflies-{name}-changed", () => weather.Fireflies = settings with { Density = 1 }).ConfigureAwait(false);
+                    using var changed = await capture($"fireflies-{name}-changed", () => atmosphere.Fireflies = settings with { Density = 1 }).ConfigureAwait(false);
                     Assert.That(difference(tuned, changed, 0.54f, 0.12f, 0.4f, 0.68f), Is.GreaterThan(0.1), $"Firefly {name} did not change the scene.");
                 }
 
@@ -246,22 +246,22 @@ namespace osu.Framework.Tests.Ez
                 {
                     using var tuned = await capture($"rain-on-water-{name}", () =>
                     {
-                        weather.Effect = WeatherEffect.RainOnWater;
-                        weather.RainOnWater = RainOnWaterSettings.Default with { Density = 0.8f };
+                        atmosphere.Effect = AtmosphereEffect.RainOnWater;
+                        atmosphere.RainOnWater = RainOnWaterSettings.Default with { Density = 0.8f };
                     }).ConfigureAwait(false);
-                    using var changed = await capture($"rain-on-water-{name}-changed", () => weather.RainOnWater = settings with { Density = 0.8f }).ConfigureAwait(false);
+                    using var changed = await capture($"rain-on-water-{name}-changed", () => atmosphere.RainOnWater = settings with { Density = 0.8f }).ConfigureAwait(false);
                     Assert.That(difference(tuned, changed, 0.54f, 0.12f, 0.4f, 0.68f), Is.GreaterThan(0.1), $"Rain-on-water {name} did not change the scene.");
                 }
 
                 using var wideCurtain = await capture("curtain-wide-front-view", () =>
                 {
-                    weather.UnderwaterLightCurtain = UnderwaterLightCurtainSettings.Default;
+                    atmosphere.UnderwaterLightCurtain = UnderwaterLightCurtainSettings.Default;
                     clipped.Size = new Vector2(0.94f, 0.8f);
                     clipped.X = 0.03f;
                 }).ConfigureAwait(false);
                 foreach (double time in new[] { 9.0, 17.0 })
                 {
-                    using var movingVeil = await capture($"curtain-wide-time-{time:0}", () => weather.PreviewTime = time).ConfigureAwait(false);
+                    using var movingVeil = await capture($"curtain-wide-time-{time:0}", () => atmosphere.PreviewTime = time).ConfigureAwait(false);
                     Assert.That(difference(wideCurtain, movingVeil, 0.06f, 0.16f, 0.86f, 0.4f), Is.GreaterThan(0.5), "The layered veils did not move across the wide scene.");
                 }
 
@@ -270,67 +270,67 @@ namespace osu.Framework.Tests.Ez
                 {
                     clipped.Size = new Vector2(0.45f, 0.8f);
                     clipped.X = 0.52f;
-                    weather.PreviewTime = 5;
-                    weather.Clear();
-                    weather.Add(new Box { RelativeSizeAxes = Axes.Both, Colour = new Color4(0.4f, 0.6f, 0.8f, 1) });
-                    weather.Scope = WeatherEffectScope.Global;
-                    weather.Colour = new Color4(0.7f, 0.85f, 0.9f, 1);
-                    weather.Alpha = 0.6f;
+                    atmosphere.PreviewTime = 5;
+                    atmosphere.Clear();
+                    atmosphere.Add(new Box { RelativeSizeAxes = Axes.Both, Colour = new Color4(0.4f, 0.6f, 0.8f, 1) });
+                    atmosphere.Scope = AtmosphereEffectScope.Global;
+                    atmosphere.Colour = new Color4(0.7f, 0.85f, 0.9f, 1);
+                    atmosphere.Alpha = 0.6f;
                 }).ConfigureAwait(false);
-                using var tinted = await capture("tinted-direct", () => weather.Effect = WeatherEffect.None).ConfigureAwait(false);
+                using var tinted = await capture("tinted-direct", () => atmosphere.Effect = AtmosphereEffect.None).ConfigureAwait(false);
 
                 foreach (var effect in new[]
                          {
-                             WeatherEffect.DesertHeat, WeatherEffect.Underwater, WeatherEffect.OvercastRain, WeatherEffect.UnderwaterLightCurtain,
-                             WeatherEffect.RisingParticles, WeatherEffect.Fireflies, WeatherEffect.RainOnWater,
+                             AtmosphereEffect.DesertHeat, AtmosphereEffect.Underwater, AtmosphereEffect.OvercastRain, AtmosphereEffect.UnderwaterLightCurtain,
+                             AtmosphereEffect.RisingParticles, AtmosphereEffect.Fireflies, AtmosphereEffect.RainOnWater,
                          })
                 {
                     using var neutral = await capture($"{effect}-neutral-tinted", () =>
                     {
-                        weather.Effect = effect;
-                        weather.DesertHeat = weather.DesertHeat with { Amplitude = 0, Tint = 0 };
-                        weather.Underwater = weather.Underwater with { Brightness = 0, Tint = 0 };
-                        weather.OvercastRain = weather.OvercastRain with { Density = 0, Cloudiness = 0 };
-                        weather.UnderwaterLightCurtain = weather.UnderwaterLightCurtain with { Brightness = 0 };
-                        weather.RisingParticles = weather.RisingParticles with { Density = 0 };
-                        weather.Fireflies = weather.Fireflies with { Density = 0 };
-                        weather.RainOnWater = weather.RainOnWater with { Density = 0, RefractionStrength = 0 };
+                        atmosphere.Effect = effect;
+                        atmosphere.DesertHeat = atmosphere.DesertHeat with { Amplitude = 0, Tint = 0 };
+                        atmosphere.Underwater = atmosphere.Underwater with { Brightness = 0, Tint = 0 };
+                        atmosphere.OvercastRain = atmosphere.OvercastRain with { Density = 0, Cloudiness = 0 };
+                        atmosphere.UnderwaterLightCurtain = atmosphere.UnderwaterLightCurtain with { Brightness = 0 };
+                        atmosphere.RisingParticles = atmosphere.RisingParticles with { Density = 0 };
+                        atmosphere.Fireflies = atmosphere.Fireflies with { Density = 0 };
+                        atmosphere.RainOnWater = atmosphere.RainOnWater with { Density = 0, RefractionStrength = 0 };
                     }).ConfigureAwait(false);
                     // Compare a single opaque child; grouping overlapping translucent children has different semantics.
-                    Assert.That(difference(tinted, neutral, 0.83f, 0.68f, 0.08f, 0.08f), Is.LessThan(1), "Container colour/alpha was applied twice or neutral weather changed the scene.");
+                    Assert.That(difference(tinted, neutral, 0.83f, 0.68f, 0.08f, 0.08f), Is.LessThan(1), "Container colour/alpha was applied twice or neutral atmosphere changed the scene.");
                 }
 
                 await onUpdate(() =>
                 {
-                    weather.Colour = Color4.White;
-                    weather.Alpha = 1;
-                    weather.Underwater = UnderwaterSettings.Default;
-                    weather.UnderwaterLightCurtain = UnderwaterLightCurtainSettings.Default;
+                    atmosphere.Colour = Color4.White;
+                    atmosphere.Alpha = 1;
+                    atmosphere.Underwater = UnderwaterSettings.Default;
+                    atmosphere.UnderwaterLightCurtain = UnderwaterLightCurtainSettings.Default;
                 }).ConfigureAwait(false);
 
                 // Both water effects must preserve empty pixels over a transparent child subtree.
                 foreach (var effect in new[]
                          {
-                             WeatherEffect.Underwater, WeatherEffect.UnderwaterLightCurtain,
-                             WeatherEffect.RisingParticles, WeatherEffect.Fireflies, WeatherEffect.RainOnWater,
+                             AtmosphereEffect.Underwater, AtmosphereEffect.UnderwaterLightCurtain,
+                             AtmosphereEffect.RisingParticles, AtmosphereEffect.Fireflies, AtmosphereEffect.RainOnWater,
                          })
                 {
                     using var transparent = await capture($"{effect}-transparent", () =>
                     {
-                        weather.Clear();
-                        weather.Effect = effect;
-                        weather.RisingParticles = weather.RisingParticles with { Density = 1 };
-                        weather.Fireflies = weather.Fireflies with { Density = 1 };
-                        weather.RainOnWater = weather.RainOnWater with { Density = 1 };
-                        weather.Add(new Box { Size = new Vector2(40), Position = new Vector2(80), Colour = Color4.White });
+                        atmosphere.Clear();
+                        atmosphere.Effect = effect;
+                        atmosphere.RisingParticles = atmosphere.RisingParticles with { Density = 1 };
+                        atmosphere.Fireflies = atmosphere.Fireflies with { Density = 1 };
+                        atmosphere.RainOnWater = atmosphere.RainOnWater with { Density = 1 };
+                        atmosphere.Add(new Box { Size = new Vector2(40), Position = new Vector2(80), Colour = Color4.White });
                     }).ConfigureAwait(false);
-                    Assert.That(transparent[(int)(transparent.Width * 0.9f), (int)(transparent.Height * 0.75f)], Is.EqualTo(baseline[1, 1]), "Weather filled transparent pixels.");
+                    Assert.That(transparent[(int)(transparent.Width * 0.9f), (int)(transparent.Height * 0.75f)], Is.EqualTo(baseline[1, 1]), "Atmosphere filled transparent pixels.");
                 }
 
                 using var resized = await capture("resized", () =>
                 {
-                    weather.Clear();
-                    weather.Add(new WeatherTestBackground { Animate = false });
+                    atmosphere.Clear();
+                    atmosphere.Add(new AtmosphereTestBackground { Animate = false });
                     clipped.Size = new Vector2(0.35f, 0.6f);
                     clipped.Rotation = 5;
                 }).ConfigureAwait(false);
@@ -338,26 +338,26 @@ namespace osu.Framework.Tests.Ez
 
                 using var nested = await capture("nested-buffer", () =>
                 {
-                    clipped.Remove(weather, false);
-                    clipped.Add(new BufferedContainer { RelativeSizeAxes = Axes.Both, Child = weather });
+                    clipped.Remove(atmosphere, false);
+                    clipped.Add(new BufferedContainer { RelativeSizeAxes = Axes.Both, Child = atmosphere });
                 }).ConfigureAwait(false);
-                Assert.That(difference(resized, nested, 0, 0, 1, 1), Is.LessThan(1), "Nesting inside a buffered container changed the weather.");
+                Assert.That(difference(resized, nested, 0, 0, 1, 1), Is.LessThan(1), "Nesting inside a buffered container changed the atmosphere.");
 
                 using var windowResize = await capture("window-resized", () => configuration.SetValue(FrameworkSetting.WindowedSize, new System.Drawing.Size(1000, 720))).ConfigureAwait(false);
                 Assert.That(windowResize.Width, Is.Not.EqualTo(resized.Width), "The window was not resized.");
                 Assert.That(windowResize.Height, Is.Not.EqualTo(resized.Height));
 
                 var sceneLoaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                TestSceneWeatherEffects laboratory = null!;
+                TestSceneAtmosphereEffects laboratory = null!;
                 await onUpdate(() =>
                 {
                     Clear();
                     var browser = new TestBrowser();
                     browser.TestTypes.Clear();
-                    browser.TestTypes.Add(typeof(TestSceneWeatherEffects));
+                    browser.TestTypes.Add(typeof(TestSceneAtmosphereEffects));
                     browser.OnLoadComplete += _ => browser.CurrentTest.OnLoadComplete += loaded =>
                     {
-                        laboratory = (TestSceneWeatherEffects)loaded;
+                        laboratory = (TestSceneAtmosphereEffects)loaded;
                         sceneLoaded.SetResult();
                     };
                     Add(browser);
@@ -380,7 +380,7 @@ namespace osu.Framework.Tests.Ez
                 using var preview = await capture("debug-light-curtain", () =>
                 {
                     laboratory.ShowLightCurtainPreview();
-                    laboratory.Children.OfType<WeatherEffectContainer>().Single().PreviewTime = 5;
+                    laboratory.Children.OfType<AtmosphereEffectContainer>().Single().PreviewTime = 5;
                     // Common, heat and caustic controls occupy the first nine sliders.
                     var firstCurtainSlider = laboratory.StepsContainer.OfType<StepSlider<float>>().ElementAt(9);
                     var scroll = firstCurtainSlider.FindClosestParent<ScrollContainer<Drawable>>();

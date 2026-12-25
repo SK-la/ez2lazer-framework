@@ -8,21 +8,21 @@ using osu.Framework.Graphics.Shaders.Types;
 
 namespace osu.Framework.Graphics.Containers
 {
-    public partial class WeatherEffectContainer
+    public partial class AtmosphereEffectContainer
     {
-        private class WeatherEffectDrawNode : CompositeDrawableDrawNode
+        private class AtmosphereEffectDrawNode : CompositeDrawableDrawNode
         {
-            protected new WeatherEffectContainer Source => (WeatherEffectContainer)base.Source;
+            protected new AtmosphereEffectContainer Source => (AtmosphereEffectContainer)base.Source;
 
-            private readonly WeatherBufferedDrawNode buffered;
+            private readonly AtmosphereBufferedDrawNode buffered;
             private readonly BufferedDrawNodeSharedData sharedData;
             private bool active;
 
-            public WeatherEffectDrawNode(WeatherEffectContainer source, BufferedDrawNodeSharedData sharedData)
+            public AtmosphereEffectDrawNode(AtmosphereEffectContainer source, BufferedDrawNodeSharedData sharedData)
                 : base(source)
             {
                 this.sharedData = sharedData;
-                buffered = new WeatherBufferedDrawNode(source, new CompositeDrawableDrawNode(source), sharedData);
+                buffered = new AtmosphereBufferedDrawNode(source, new CompositeDrawableDrawNode(source), sharedData);
             }
 
             public override void ApplyState()
@@ -65,16 +65,16 @@ namespace osu.Framework.Graphics.Containers
             }
         }
 
-        private class WeatherBufferedDrawNode : BufferedDrawNode
+        private class AtmosphereBufferedDrawNode : BufferedDrawNode
         {
-            protected new WeatherEffectContainer Source => (WeatherEffectContainer)base.Source;
+            protected new AtmosphereEffectContainer Source => (AtmosphereEffectContainer)base.Source;
             public CompositeDrawableDrawNode Capture => (CompositeDrawableDrawNode)Child;
 
             private IShader shader = null!;
-            private WeatherParameters parameters;
-            private IUniformBuffer<WeatherParameters>? parametersBuffer;
+            private AtmosphereParameters parameters;
+            private IUniformBuffer<AtmosphereParameters>? parametersBuffer;
 
-            public WeatherBufferedDrawNode(WeatherEffectContainer source, CompositeDrawableDrawNode capture, BufferedDrawNodeSharedData sharedData)
+            public AtmosphereBufferedDrawNode(AtmosphereEffectContainer source, CompositeDrawableDrawNode capture, BufferedDrawNodeSharedData sharedData)
                 : base(source, capture, sharedData)
             {
             }
@@ -84,13 +84,13 @@ namespace osu.Framework.Graphics.Containers
                 base.ApplyState();
                 shader = Source.Effect switch
                 {
-                    WeatherEffect.DesertHeat => Source.heatShader,
-                    WeatherEffect.Underwater => Source.underwaterShader,
-                    WeatherEffect.UnderwaterLightCurtain => Source.lightCurtainShader,
-                    WeatherEffect.OvercastRain => Source.rainShader,
-                    WeatherEffect.RisingParticles => Source.risingParticlesShader,
-                    WeatherEffect.Fireflies => Source.firefliesShader,
-                    WeatherEffect.RainOnWater => Source.rainOnWaterShader,
+                    AtmosphereEffect.DesertHeat => Source.heatShader,
+                    AtmosphereEffect.Underwater => Source.underwaterShader,
+                    AtmosphereEffect.UnderwaterLightCurtain => Source.lightCurtainShader,
+                    AtmosphereEffect.OvercastRain => Source.rainShader,
+                    AtmosphereEffect.RisingParticles => Source.risingParticlesShader,
+                    AtmosphereEffect.Fireflies => Source.firefliesShader,
+                    AtmosphereEffect.RainOnWater => Source.rainOnWaterShader,
                     _ => Source.textureShader,
                 };
 
@@ -119,9 +119,9 @@ namespace osu.Framework.Graphics.Containers
             protected override void DrawContents(IRenderer renderer)
             {
                 UnbindTextureShader(renderer);
-                parametersBuffer ??= renderer.CreateUniformBuffer<WeatherParameters>();
+                parametersBuffer ??= renderer.CreateUniformBuffer<AtmosphereParameters>();
                 parametersBuffer.Data = parameters;
-                shader.BindUniformBlock("m_WeatherParameters", parametersBuffer);
+                shader.BindUniformBlock("m_AtmosphereParameters", parametersBuffer);
                 shader.Bind();
                 renderer.DrawFrameBuffer(SharedData.MainBuffer, DrawRectangle, DrawColourInfo.Colour);
                 shader.Unbind();
@@ -136,7 +136,7 @@ namespace osu.Framework.Graphics.Containers
         }
 
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
-        internal record struct WeatherParameters
+        internal record struct AtmosphereParameters
         {
             public UniformVector2 Size;
             public UniformFloat Time;

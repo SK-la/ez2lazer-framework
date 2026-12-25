@@ -13,10 +13,10 @@ using Veldrid.SPIRV;
 namespace osu.Framework.Tests.Shaders
 {
     [TestFixture]
-    public class WeatherShaderTest
+    public class AtmosphereShaderTest
     {
         [Test]
-        public void TestCompileWeatherShader(
+        public void TestCompileAtmosphereShader(
             [Values(FragmentShaderDescriptor.DESERT_HEAT, FragmentShaderDescriptor.UNDERWATER, FragmentShaderDescriptor.OVERCAST_RAIN,
                 FragmentShaderDescriptor.UNDERWATER_LIGHT_CURTAIN, FragmentShaderDescriptor.RISING_PARTICLES,
                 FragmentShaderDescriptor.FIREFLIES, FragmentShaderDescriptor.RAIN_ON_WATER)]
@@ -36,7 +36,7 @@ namespace osu.Framework.Tests.Shaders
             {
                 Assert.That(result.VertexBytes, Is.Not.Empty);
                 Assert.That(result.FragmentBytes, Is.Not.Empty);
-                Assert.That(result.Reflection.ResourceLayouts.SelectMany(l => l.Elements).Select(e => e.Name), Does.Contain("m_WeatherParameters"));
+                Assert.That(result.Reflection.ResourceLayouts.SelectMany(l => l.Elements).Select(e => e.Name), Does.Contain("m_AtmosphereParameters"));
             });
 
             if (target == CrossCompileTarget.HLSL && System.OperatingSystem.IsWindows())

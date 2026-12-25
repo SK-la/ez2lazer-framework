@@ -1,4 +1,4 @@
-#include "sh_Weather.h"
+#include "sh_Atmosphere.h"
 
 highp vec3 lightSheet(highp vec2 p, highp float t, highp float depth, highp float origin)
 {
@@ -21,7 +21,7 @@ highp vec3 lightSheet(highp vec2 p, highp float t, highp float depth, highp floa
 
 void main(void)
 {
-    highp vec2 uv = weatherUv();
+    highp vec2 uv = atmosphereUv();
     highp float aspect = max(w_Size.x / max(w_Size.y, 1.0), 1.0);
     highp vec2 p = vec2((uv.x - 0.5) * aspect * w_Curtain.x, uv.y);
     highp vec3 light = lightSheet(p, w_Time * 0.92, 0.0, -0.29) * 0.38
@@ -30,7 +30,7 @@ void main(void)
 
     // Fade the light through the whole water column without a lower rim.
     highp float falloff = pow(clamp(1.0 - uv.y * uv.y, 0.0, 1.0), w_Curtain.z);
-    lowp vec4 colour = weatherSample(uv);
+    lowp vec4 colour = atmosphereSample(uv);
     colour.rgb += light * falloff * w_Curtain.y * w_Intensity * 1.6;
     o_Colour = getRoundedColor(colour, v_TexCoord);
 }
