@@ -260,19 +260,21 @@ namespace osu.Framework.Tests.Ez
                     Assert.That(difference(tuned, changed, 0.54f, 0.12f, 0.4f, 0.68f), Is.GreaterThan(0.1), $"Rain-on-water {name} did not change the scene.");
                 }
 
+                var blackHoleBaseline = BlackHoleSettings.Default with { LensingStrength = 0 };
+
                 foreach (var (name, settings) in new[]
                          {
-                             ("radius", BlackHoleSettings.Default with { Radius = 160 }),
-                             ("disk", BlackHoleSettings.Default with { DiskWidth = 48 }),
-                             ("lensing", BlackHoleSettings.Default with { LensingStrength = 1.5f }),
-                             ("centre", BlackHoleSettings.Default with { CentreX = 0.65f, CentreY = 0.35f }),
-                             ("disc", BlackHoleSettings.Default with { AccretionDiskEnabled = false }),
+                             ("radius", blackHoleBaseline with { Radius = 160 }),
+                             ("disk", blackHoleBaseline with { DiskWidth = 48 }),
+                             ("lensing", blackHoleBaseline with { LensingStrength = 1.5f }),
+                             ("centre", blackHoleBaseline with { CentreX = 0.65f, CentreY = 0.35f }),
+                             ("disc", blackHoleBaseline with { AccretionDiskEnabled = false }),
                          })
                 {
                     using var tuned = await capture($"black-hole-{name}", () =>
                     {
                         atmosphere.Effect = AtmosphereEffect.BlackHole;
-                        atmosphere.BlackHole = BlackHoleSettings.Default with { LensingStrength = 0 };
+                        atmosphere.BlackHole = blackHoleBaseline;
                     }).ConfigureAwait(false);
                     using var changed = await capture($"black-hole-{name}-changed", () => atmosphere.BlackHole = settings).ConfigureAwait(false);
                     Assert.That(difference(tuned, changed, 0.54f, 0.12f, 0.4f, 0.68f), Is.GreaterThan(0.1), $"Black hole {name} did not change the scene.");
