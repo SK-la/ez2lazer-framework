@@ -104,9 +104,11 @@ namespace osu.Framework.Graphics.Containers
     /// <summary>
     /// Black hole event-horizon radius and accretion-disc appearance in screen pixels, followed by gravitational lensing strength.
     /// All values must be non-negative. A zero <see cref="Radius"/> disables the effect while keeping the selected effect stable for tuning.
+    /// A zero <see cref="DiskBrightness"/> hides the disc while retaining the event horizon and background lensing.
+    /// <see cref="CentreX"/> and <see cref="CentreY"/> locate the lens in normalized container coordinates.
     /// </summary>
-    public readonly record struct BlackHoleSettings(float Radius, float DiskWidth, float DiskBrightness, float LensingStrength)
+    public readonly record struct BlackHoleSettings(float Radius, float DiskWidth, float DiskBrightness, float LensingStrength, float CentreX = 0.5f, float CentreY = 0.5f)
     {
-        public static BlackHoleSettings Default => new BlackHoleSettings(120, 24, 1.1f, 0.35f);
+        public static BlackHoleSettings Default => new BlackHoleSettings(120, 24, 1.4f, 0.6f);
     }
 }

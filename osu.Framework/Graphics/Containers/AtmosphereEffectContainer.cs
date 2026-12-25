@@ -276,6 +276,8 @@ namespace osu.Framework.Graphics.Containers
                 ValidateFinite(value.DiskWidth);
                 ValidateFinite(value.DiskBrightness);
                 ValidateFinite(value.LensingStrength);
+                ValidateUnitInterval(value.CentreX);
+                ValidateUnitInterval(value.CentreY);
 
                 if (value.Radius < 0)
                     throw new ArgumentOutOfRangeException(nameof(value), value.Radius, "Radius must be non-negative.");

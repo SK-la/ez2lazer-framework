@@ -46,9 +46,10 @@ atmosphere.RisingParticles = atmosphere.RisingParticles with { Density = 0.45f, 
 - `RainOnWater`：对容器捕获的画面生成随机落点、多道明暗交替的同心波纹和轻微像素折射；它不生成水体，调用方应将水面背景放入容器。
   `RainOnWaterSettings` 包含雨量 `Density`（默认 0.35）、波纹半径 `RippleSize`（像素，默认 60）和折射强度 `RefractionStrength`
   （默认 0.35）。
-- `BlackHole`：在画面中心形成黑色视界、旋转吸积盘和周边引力透镜折射。`BlackHoleSettings` 包含视界半径 `Radius`（像素，默认
-  120）、吸积盘宽度 `DiskWidth`（像素，默认 24）、吸积盘亮度 `DiskBrightness`（默认 1.1）和透镜强度 `LensingStrength`（默认
-  0.35）。这些值都不能为负；半径设为 0 可在调参时关闭效果。
+- `BlackHole`：通过引力透镜弯曲背景光路，并从一条薄吸积盘的近侧和远侧计算发光，形成黑色视界、水平前景盘和上下方环绕光弧。
+  `BlackHoleSettings` 包含视界半径 `Radius`（像素，默认 120）、吸积盘厚度 `DiskWidth`（像素，默认 24）、吸积盘亮度
+  `DiskBrightness`（默认 1.4）、背景透镜强度 `LensingStrength`（默认 0.6）以及容器内归一化中心坐标 `CentreX` / `CentreY`（默认
+  0.5 / 0.5）。坐标范围为 [0, 1]，原点位于容器左上角。将半径设为 0 可关闭整个效果，将吸积盘亮度或透镜强度设为 0 可分别关闭对应表现。
 - `Intensity`：整体强度；为 0 时完全直通。`AnimationSpeed`：为 0 时冻结氛围动画，可为负以倒放。
 - `PreviewTime`：可空的固定预览时间（秒），须为有限且可写入 shader `float` 的值；`null` 恢复实时推进。
 - `Scope`：`Global`、`Gameplay`、`NonGameplay`。`IsGameplay` 默认 `false`；`IsEffectActive` 可查询当前是否生效。
@@ -80,6 +81,9 @@ atmosphere.Fireflies = FirefliesSettings.Default with
 
 `Effect = None`、`Intensity = 0` 或范围不匹配时，直接绘制现有子树，不分配帧缓冲，已分配的缓冲在 draw
 线程延迟释放。切换效果不会移除、重新加载或重设子节点。生效时容器自身的颜色和透明度在合成阶段应用一次；与其他离屏容器一样，半透明的重叠子节点按整体分组混合。
+
+效果只处理 `AtmosphereEffectContainer` 的子树。要弯曲背景图并让 UI 保持原样，只把背景图放进氛围容器，再把 UI
+作为容器外的同级元素绘制。黑洞透镜强度设为 0 时，背景不做光路变形，黑色视界和吸积盘仍绘制；吸积盘亮度设为 0 时，背景透镜和视界仍生效。
 
 本组件不负责随机氛围调度、游戏设置持久化或玩法判定；这些逻辑由调用方控制。同一场景可放置多个独立实例，也可以嵌套使用。
 

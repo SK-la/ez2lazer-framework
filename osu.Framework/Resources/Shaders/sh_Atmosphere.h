@@ -26,6 +26,7 @@ layout(std140, set = 0, binding = 0) uniform m_AtmosphereParameters
     highp vec4 w_FireflyColour;
     highp vec4 w_RainOnWater;
     highp vec4 w_BlackHole;
+    highp vec4 w_BlackHolePosition;
 };
 
 layout(set = 1, binding = 0) uniform lowp texture2D m_Texture;

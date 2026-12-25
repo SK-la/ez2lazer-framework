@@ -175,6 +175,14 @@ namespace osu.Framework.Tests.Ez
                 Assert.That(() => atmosphere.BlackHole = blackHole with { DiskWidth = float.PositiveInfinity }, Throws.TypeOf<ArgumentOutOfRangeException>());
                 Assert.That(() => atmosphere.BlackHole = blackHole with { DiskBrightness = float.NegativeInfinity }, Throws.TypeOf<ArgumentOutOfRangeException>());
                 Assert.That(() => atmosphere.BlackHole = blackHole with { LensingStrength = float.NaN }, Throws.TypeOf<ArgumentOutOfRangeException>());
+                Assert.That(() =>
+                {
+                    atmosphere.BlackHole = blackHole with { CentreX = float.NaN };
+                }, Throws.TypeOf<ArgumentOutOfRangeException>());
+                Assert.That(() =>
+                {
+                    atmosphere.BlackHole = blackHole with { CentreY = float.PositiveInfinity };
+                }, Throws.TypeOf<ArgumentOutOfRangeException>());
             });
 
             Assert.Multiple(() =>
@@ -195,6 +203,25 @@ namespace osu.Framework.Tests.Ez
                 Assert.That(() => atmosphere.BlackHole = atmosphere.BlackHole with { DiskWidth = -1 }, Throws.TypeOf<ArgumentOutOfRangeException>());
                 Assert.That(() => atmosphere.BlackHole = atmosphere.BlackHole with { DiskBrightness = -1 }, Throws.TypeOf<ArgumentOutOfRangeException>());
                 Assert.That(() => atmosphere.BlackHole = atmosphere.BlackHole with { LensingStrength = -1 }, Throws.TypeOf<ArgumentOutOfRangeException>());
+            });
+
+            Assert.That(atmosphere.BlackHole, Is.EqualTo(BlackHoleSettings.Default));
+        }
+
+        [TestCase(-0.01f)]
+        [TestCase(1.01f)]
+        public void TestBlackHoleCentreRejectsValuesOutsideUnitInterval(float centre)
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(() =>
+                {
+                    atmosphere.BlackHole = atmosphere.BlackHole with { CentreX = centre };
+                }, Throws.TypeOf<ArgumentOutOfRangeException>());
+                Assert.That(() =>
+                {
+                    atmosphere.BlackHole = atmosphere.BlackHole with { CentreY = centre };
+                }, Throws.TypeOf<ArgumentOutOfRangeException>());
             });
 
             Assert.That(atmosphere.BlackHole, Is.EqualTo(BlackHoleSettings.Default));
@@ -329,7 +356,7 @@ namespace osu.Framework.Tests.Ez
         [Test]
         public void TestUniformLayoutMatchesStd140()
         {
-            Assert.That(Marshal.SizeOf<AtmosphereEffectContainer.AtmosphereParameters>(), Is.EqualTo(208));
+            Assert.That(Marshal.SizeOf<AtmosphereEffectContainer.AtmosphereParameters>(), Is.EqualTo(224));
             Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("Heat").ToInt32(), Is.EqualTo(16));
             Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("Water").ToInt32(), Is.EqualTo(32));
             Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("Rain").ToInt32(), Is.EqualTo(48));
@@ -342,6 +369,7 @@ namespace osu.Framework.Tests.Ez
             Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("FireflyColour").ToInt32(), Is.EqualTo(160));
             Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("RainOnWater").ToInt32(), Is.EqualTo(176));
             Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("BlackHole").ToInt32(), Is.EqualTo(192));
+            Assert.That(Marshal.OffsetOf<AtmosphereEffectContainer.AtmosphereParameters>("BlackHolePosition").ToInt32(), Is.EqualTo(208));
         }
     }
 }

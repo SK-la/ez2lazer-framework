@@ -148,17 +148,21 @@ namespace osu.Framework.Tests.Ez
                     using var image = await capture(effect.ToString(), () =>
                     {
                         atmosphere.Effect = effect;
+
                         switch (effect)
                         {
                             case AtmosphereEffect.RisingParticles:
                                 atmosphere.RisingParticles = RisingParticlesSettings.Default with { Density = 0.8f, MinSize = 3, MaxSize = 10 };
                                 break;
+
                             case AtmosphereEffect.Fireflies:
                                 atmosphere.Fireflies = FirefliesSettings.Default with { Density = 0.8f, MovementRadius = 30, MinSize = 3, MaxSize = 10 };
                                 break;
+
                             case AtmosphereEffect.RainOnWater:
                                 atmosphere.RainOnWater = new RainOnWaterSettings(Density: 0.8f, RippleSize: 80, RefractionStrength: 0.8f);
                                 break;
+
                             case AtmosphereEffect.BlackHole:
                                 atmosphere.BlackHole = new BlackHoleSettings(Radius: 120, DiskWidth: 32, DiskBrightness: 1.4f, LensingStrength: 0.6f);
                                 break;
@@ -260,13 +264,14 @@ namespace osu.Framework.Tests.Ez
                          {
                              ("radius", BlackHoleSettings.Default with { Radius = 160 }),
                              ("disk", BlackHoleSettings.Default with { DiskWidth = 48 }),
-                             ("lensing", BlackHoleSettings.Default with { LensingStrength = 3 }),
+                             ("lensing", BlackHoleSettings.Default with { LensingStrength = 1.5f }),
+                             ("centre", BlackHoleSettings.Default with { CentreX = 0.65f, CentreY = 0.35f }),
                          })
                 {
                     using var tuned = await capture($"black-hole-{name}", () =>
                     {
                         atmosphere.Effect = AtmosphereEffect.BlackHole;
-                        atmosphere.BlackHole = BlackHoleSettings.Default;
+                        atmosphere.BlackHole = BlackHoleSettings.Default with { LensingStrength = 0 };
                     }).ConfigureAwait(false);
                     using var changed = await capture($"black-hole-{name}-changed", () => atmosphere.BlackHole = settings).ConfigureAwait(false);
                     Assert.That(difference(tuned, changed, 0.54f, 0.12f, 0.4f, 0.68f), Is.GreaterThan(0.1), $"Black hole {name} did not change the scene.");
@@ -278,6 +283,7 @@ namespace osu.Framework.Tests.Ez
                     clipped.Size = new Vector2(0.94f, 0.8f);
                     clipped.X = 0.03f;
                 }).ConfigureAwait(false);
+
                 foreach (double time in new[] { 9.0, 17.0 })
                 {
                     using var movingVeil = await capture($"curtain-wide-time-{time:0}", () => atmosphere.PreviewTime = time).ConfigureAwait(false);
@@ -314,7 +320,7 @@ namespace osu.Framework.Tests.Ez
                         atmosphere.RisingParticles = atmosphere.RisingParticles with { Density = 0 };
                         atmosphere.Fireflies = atmosphere.Fireflies with { Density = 0 };
                         atmosphere.RainOnWater = atmosphere.RainOnWater with { Density = 0, RefractionStrength = 0 };
-                        atmosphere.BlackHole = atmosphere.BlackHole with { Radius = 0 };
+                        atmosphere.BlackHole = BlackHoleSettings.Default with { Radius = 0 };
                     }).ConfigureAwait(false);
                     // Compare a single opaque child; grouping overlapping translucent children has different semantics.
                     Assert.That(difference(tinted, neutral, 0.83f, 0.68f, 0.08f, 0.08f), Is.LessThan(1), "Container colour/alpha was applied twice or neutral atmosphere changed the scene.");
@@ -342,10 +348,17 @@ namespace osu.Framework.Tests.Ez
                         atmosphere.RisingParticles = atmosphere.RisingParticles with { Density = 1 };
                         atmosphere.Fireflies = atmosphere.Fireflies with { Density = 1 };
                         atmosphere.RainOnWater = atmosphere.RainOnWater with { Density = 1 };
-                        atmosphere.BlackHole = atmosphere.BlackHole with { Radius = 0 };
+                        atmosphere.BlackHole = BlackHoleSettings.Default;
                         atmosphere.Add(new Box { Size = new Vector2(40), Position = new Vector2(80), Colour = Color4.White });
                     }).ConfigureAwait(false);
                     Assert.That(transparent[(int)(transparent.Width * 0.9f), (int)(transparent.Height * 0.75f)], Is.EqualTo(baseline[1, 1]), "Atmosphere filled transparent pixels.");
+
+                    if (effect == AtmosphereEffect.BlackHole)
+                    {
+                        int diskX = (int)(transparent.Width * (0.52f + 0.45f * 0.85f));
+                        int diskY = (int)(transparent.Height * (0.08f + 0.8f * 0.5f));
+                        Assert.That(transparent[diskX, diskY], Is.EqualTo(baseline[1, 1]), "The black hole accretion disc filled transparent pixels.");
+                    }
                 }
 
                 using var resized = await capture("resized", () =>
