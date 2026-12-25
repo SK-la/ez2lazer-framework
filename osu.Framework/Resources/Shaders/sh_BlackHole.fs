@@ -9,6 +9,7 @@ void main(void)
     highp float radius = w_BlackHole.x / minimumDimension;
     highp vec2 centre = clamp(w_BlackHolePosition.xy, vec2(0.0), vec2(1.0));
     lowp vec4 source = atmosphereSample(uv);
+    lowp float originalAlpha = source.a;
 
     if (radius <= 0.0)
     {
@@ -85,6 +86,7 @@ void main(void)
         highp float projectedZ = max(-rayDirection.z, 0.12);
         highp vec2 backgroundDelta = rayDirection.xy / projectedZ * focalLength;
         source = atmosphereSample(centre + backgroundDelta / vec2(aspect, 1.0));
+        source.a = originalAlpha;
     }
 
     highp float emission = diskLight * w_BlackHole.z * w_Intensity;
