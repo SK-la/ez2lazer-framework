@@ -70,9 +70,16 @@ namespace osu.Framework.Graphics.Containers
         float MaxSize,
         float BreathingAmplitude,
         Color4 BaseColour,
-        float ColourVariation,
-        float ExtinguishRandomness = 1)
+        float ColourVariation)
     {
+        public float ExtinguishRandomness { get; init; } = 1;
+
+        public RisingParticlesSettings(float Density, float SwayAmplitude, float MinSize, float MaxSize, float BreathingAmplitude, Color4 BaseColour, float ColourVariation, float ExtinguishRandomness)
+            : this(Density, SwayAmplitude, MinSize, MaxSize, BreathingAmplitude, BaseColour, ColourVariation)
+        {
+            this.ExtinguishRandomness = ExtinguishRandomness;
+        }
+
         public static RisingParticlesSettings Default => new RisingParticlesSettings(0.35f, 16, 1, 3.5f, 0.3f, new Color4(0.65f, 0.9f, 0.72f, 0.8f), 0.15f, 1);
     }
 

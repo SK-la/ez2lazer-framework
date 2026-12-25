@@ -43,6 +43,24 @@ namespace osu.Framework.Tests.Ez
         }
 
         [Test]
+        public void TestRisingParticlesSettingsRetainsExistingSignatures()
+        {
+            RisingParticlesSettings settings = new RisingParticlesSettings(0.35f, 16, 1, 3.5f, 0.3f, Color4.White, 0.15f);
+            (float density, float swayAmplitude, float minSize, float maxSize, float breathingAmplitude, Color4 baseColour, float colourVariation) = settings;
+            RisingParticlesSettings randomized = new RisingParticlesSettings(0.35f, 16, 1, 3.5f, 0.3f, Color4.White, 0.15f, 0.5f);
+
+            Assert.That(density, Is.EqualTo(settings.Density));
+            Assert.That(swayAmplitude, Is.EqualTo(settings.SwayAmplitude));
+            Assert.That(minSize, Is.EqualTo(settings.MinSize));
+            Assert.That(maxSize, Is.EqualTo(settings.MaxSize));
+            Assert.That(breathingAmplitude, Is.EqualTo(settings.BreathingAmplitude));
+            Assert.That(baseColour, Is.EqualTo(settings.BaseColour));
+            Assert.That(colourVariation, Is.EqualTo(settings.ColourVariation));
+            Assert.That(settings.ExtinguishRandomness, Is.EqualTo(1));
+            Assert.That(randomized.ExtinguishRandomness, Is.EqualTo(0.5f));
+        }
+
+        [Test]
         public void TestScopeMatrix([Values] WeatherEffect effect, [Values] WeatherEffectScope scope, [Values] bool gameplay)
         {
             weather.Effect = effect;
