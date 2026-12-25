@@ -214,6 +214,7 @@ namespace osu.Framework.Graphics.Containers
                 ValidateFinite(value.SwayAmplitude);
                 validateParticleSizes(value.MinSize, value.MaxSize);
                 ValidateFinite(value.BreathingAmplitude);
+                ValidateUnitInterval(value.ExtinguishRandomness);
                 ValidateColour(value.BaseColour);
                 ValidateFinite(value.ColourVariation);
                 risingParticles = value;

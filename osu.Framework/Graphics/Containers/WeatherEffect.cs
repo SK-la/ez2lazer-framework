@@ -61,11 +61,19 @@ namespace osu.Framework.Graphics.Containers
     /// <summary>
     /// <see cref="Density"/> is a unit-interval cell occupancy threshold.
     /// <see cref="SwayAmplitude"/>, <see cref="MinSize"/> and <see cref="MaxSize"/> are in screen pixels.
-    /// <see cref="BreathingAmplitude"/> scales the breathing modulation. <see cref="ColourVariation"/> mixes <see cref="BaseColour"/> toward procedural variation.
+    /// <see cref="BreathingAmplitude"/> scales the breathing modulation. <see cref="ExtinguishRandomness"/> controls the random travel distance before a particle fades out and reappears. <see cref="ColourVariation"/> mixes <see cref="BaseColour"/> toward procedural variation.
     /// </summary>
-    public readonly record struct RisingParticlesSettings(float Density, float SwayAmplitude, float MinSize, float MaxSize, float BreathingAmplitude, Color4 BaseColour, float ColourVariation)
+    public readonly record struct RisingParticlesSettings(
+        float Density,
+        float SwayAmplitude,
+        float MinSize,
+        float MaxSize,
+        float BreathingAmplitude,
+        Color4 BaseColour,
+        float ColourVariation,
+        float ExtinguishRandomness = 1)
     {
-        public static RisingParticlesSettings Default => new RisingParticlesSettings(0.35f, 16, 1, 3.5f, 0.3f, new Color4(0.65f, 0.9f, 0.72f, 0.8f), 0.15f);
+        public static RisingParticlesSettings Default => new RisingParticlesSettings(0.35f, 16, 1, 3.5f, 0.3f, new Color4(0.65f, 0.9f, 0.72f, 0.8f), 0.15f, 1);
     }
 
     /// <summary>
