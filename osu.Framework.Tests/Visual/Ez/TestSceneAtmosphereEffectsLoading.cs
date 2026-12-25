@@ -37,7 +37,7 @@ namespace osu.Framework.Tests.Visual.Ez
 
                 AddUntilStep("all parameter sliders are loaded", () =>
                     browser.CurrentTest is TestSceneAtmosphereEffects loaded
-                    && loaded.StepsContainer.OfType<StepSlider<float>>().Count(s => s.IsLoaded) == 41);
+                    && loaded.StepsContainer.OfType<StepSlider<float>>().Count(s => s.IsLoaded) == 47);
                 AddStep("pause automatic test steps", () =>
                 {
                     scene = (TestSceneAtmosphereEffects)browser.CurrentTest;
@@ -65,7 +65,8 @@ namespace osu.Framework.Tests.Visual.Ez
                         && atmosphere.OvercastRain == new OvercastRainSettings(0, -2, 0)
                         && atmosphere.RisingParticles == new RisingParticlesSettings(0, 0, 0.5f, 0.5f, 0, new Color4(0, 0, 0, 0), 0, 0)
                         && atmosphere.Fireflies == new FirefliesSettings(0, 0, 0.5f, 0.5f, 0, new Color4(0, 0, 0, 0), 0)
-                        && atmosphere.RainOnWater == new RainOnWaterSettings(0, 1, 0));
+                        && atmosphere.RainOnWater == new RainOnWaterSettings(0, 1, 0)
+                        && atmosphere.BlackHole == new BlackHoleSettings(0, 0, 0, 0, 0, 0, true));
                     AddStep("restore slider defaults", () =>
                     {
                         foreach (var slider in scene.StepsContainer.OfType<StepSlider<float>>())
@@ -80,6 +81,7 @@ namespace osu.Framework.Tests.Visual.Ez
                     AddAssert("rising particle sliders restore defaults", () => atmosphere.RisingParticles, () => Is.EqualTo(RisingParticlesSettings.Default));
                     AddAssert("firefly sliders restore defaults", () => atmosphere.Fireflies, () => Is.EqualTo(FirefliesSettings.Default));
                     AddAssert("water rain sliders restore defaults", () => atmosphere.RainOnWater, () => Is.EqualTo(RainOnWaterSettings.Default));
+                    AddAssert("black hole sliders restore defaults", () => atmosphere.BlackHole, () => Is.EqualTo(BlackHoleSettings.Default));
                 }
             }
 

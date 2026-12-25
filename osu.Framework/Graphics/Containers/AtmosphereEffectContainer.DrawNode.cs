@@ -91,6 +91,7 @@ namespace osu.Framework.Graphics.Containers
                     AtmosphereEffect.RisingParticles => Source.risingParticlesShader,
                     AtmosphereEffect.Fireflies => Source.firefliesShader,
                     AtmosphereEffect.RainOnWater => Source.rainOnWaterShader,
+                    AtmosphereEffect.BlackHole => Source.blackHoleShader,
                     _ => Source.textureShader,
                 };
 
@@ -112,6 +113,10 @@ namespace osu.Framework.Graphics.Containers
                 parameters.FireflyAppearance = new osuTK.Vector4(Source.Fireflies.BreathingAmplitude, Source.Fireflies.ColourVariation, 0, 0);
                 parameters.FireflyColour = toVector4(Source.Fireflies.BaseColour);
                 parameters.RainOnWater = new osuTK.Vector4(Source.RainOnWater.Density, Source.RainOnWater.RippleSize, Source.RainOnWater.RefractionStrength, 0);
+                parameters.BlackHole = new osuTK.Vector4(Source.BlackHole.Radius, Source.BlackHole.DiskWidth,
+                    Source.BlackHole.DiskBrightness, Source.BlackHole.LensingStrength);
+                parameters.BlackHolePosition = new osuTK.Vector4(Source.BlackHole.CentreX, Source.BlackHole.CentreY, 0, 0);
+                parameters.BlackHoleOptions = new osuTK.Vector4(Source.BlackHole.AccretionDiskEnabled ? 1 : 0, 0, 0, 0);
             }
 
             private static osuTK.Vector4 toVector4(osuTK.Graphics.Color4 colour) => new osuTK.Vector4(colour.R, colour.G, colour.B, colour.A);
@@ -152,6 +157,9 @@ namespace osu.Framework.Graphics.Containers
             public UniformVector4 FireflyAppearance;
             public UniformVector4 FireflyColour;
             public UniformVector4 RainOnWater;
+            public UniformVector4 BlackHole;
+            public UniformVector4 BlackHolePosition;
+            public UniformVector4 BlackHoleOptions;
         }
     }
 }

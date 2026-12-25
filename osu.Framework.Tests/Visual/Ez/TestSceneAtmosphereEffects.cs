@@ -20,7 +20,7 @@ using osuTK.Input;
 
 namespace osu.Framework.Tests.Visual.Ez
 {
-    [System.ComponentModel.Description("Atmosphere effects: heat haze, underwater caustics, light curtains, rain, particles, fireflies, and live tuning")]
+    [System.ComponentModel.Description("Atmosphere effects: heat haze, underwater caustics, light curtains, rain, particles, fireflies, black holes, and live tuning")]
     public partial class TestSceneAtmosphereEffects : ManualInputManagerTestScene
     {
         public override bool AutomaticallyRunFirstStep => false;
@@ -111,6 +111,7 @@ namespace osu.Framework.Tests.Visual.Ez
         protected override void Update()
         {
             base.Update();
+
             if (status != null)
             {
                 string playback = atmosphere.PreviewTime.HasValue ? "Fixed" : atmosphere.AnimationSpeed == 0 ? "Paused" : "Live";
@@ -190,6 +191,13 @@ namespace osu.Framework.Tests.Visual.Ez
             AddSliderStep("water rain: density", 0f, 1f, 0.35f, value => atmosphere.RainOnWater = atmosphere.RainOnWater with { Density = value });
             AddSliderStep("water rain: ripple size (px)", 1f, 80f, 60f, value => atmosphere.RainOnWater = atmosphere.RainOnWater with { RippleSize = value });
             AddSliderStep("water rain: refraction", 0f, 1f, 0.35f, value => atmosphere.RainOnWater = atmosphere.RainOnWater with { RefractionStrength = value });
+            AddSliderStep("black hole: radius (px)", 0f, 300f, 120f, value => atmosphere.BlackHole = atmosphere.BlackHole with { Radius = value });
+            AddSliderStep("black hole: disc width (px)", 0f, 100f, 24f, value => atmosphere.BlackHole = atmosphere.BlackHole with { DiskWidth = value });
+            AddSliderStep("black hole: disc brightness", 0f, 3f, 1.4f, value => atmosphere.BlackHole = atmosphere.BlackHole with { DiskBrightness = value });
+            AddSliderStep("black hole: background lensing", 0f, 2f, 0.6f, value => atmosphere.BlackHole = atmosphere.BlackHole with { LensingStrength = value });
+            AddSliderStep("black hole: centre x (relative)", 0f, 1f, 0.5f, value => atmosphere.BlackHole = atmosphere.BlackHole with { CentreX = value });
+            AddSliderStep("black hole: centre y (relative)", 0f, 1f, 0.5f, value => atmosphere.BlackHole = atmosphere.BlackHole with { CentreY = value });
+            AddToggleStep("black hole: show accretion disc", value => atmosphere.BlackHole = atmosphere.BlackHole with { AccretionDiskEnabled = value });
             AddToggleStep("rounded clipping", value => atmosphere.CornerRadius = value ? 70 : 0);
             AddSliderStep("panel opacity", 0.1f, 1f, 1f, value => atmosphere.Alpha = value);
             AddStep("reset all atmosphere parameters", () =>
@@ -208,6 +216,7 @@ namespace osu.Framework.Tests.Visual.Ez
                 atmosphere.RisingParticles = RisingParticlesSettings.Default;
                 atmosphere.Fireflies = FirefliesSettings.Default;
                 atmosphere.RainOnWater = RainOnWaterSettings.Default;
+                atmosphere.BlackHole = BlackHoleSettings.Default;
                 atmosphere.CornerRadius = 24;
                 originalBackground.SetDeepWater(false);
                 effectBackground.SetDeepWater(false);
@@ -252,6 +261,7 @@ namespace osu.Framework.Tests.Visual.Ez
             var settings = atmosphere.RisingParticles;
             float minSize = risingParticleMinSizeSlider.Current.Value;
             float maxSize = risingParticleMaxSizeSlider.Current.Value;
+
             if (minSize > maxSize)
             {
                 maxSize = minSize;
@@ -269,6 +279,7 @@ namespace osu.Framework.Tests.Visual.Ez
             var settings = atmosphere.Fireflies;
             float minSize = fireflyMinSizeSlider.Current.Value;
             float maxSize = fireflyMaxSizeSlider.Current.Value;
+
             if (minSize > maxSize)
             {
                 maxSize = minSize;
@@ -367,6 +378,7 @@ namespace osu.Framework.Tests.Visual.Ez
         [TestCase(AtmosphereEffect.RisingParticles)]
         [TestCase(AtmosphereEffect.Fireflies)]
         [TestCase(AtmosphereEffect.RainOnWater)]
+        [TestCase(AtmosphereEffect.BlackHole)]
         public void TestSwitchingPreservesChildrenAndInput(AtmosphereEffect effect)
         {
             Drawable[]? originalChildren = null;

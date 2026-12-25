@@ -28,6 +28,7 @@ namespace osu.Framework.Graphics.Containers
         private IShader risingParticlesShader = null!;
         private IShader firefliesShader = null!;
         private IShader rainOnWaterShader = null!;
+        private IShader blackHoleShader = null!;
 
         private AtmosphereEffect effect;
 
@@ -261,6 +262,40 @@ namespace osu.Framework.Graphics.Containers
             }
         }
 
+        private BlackHoleSettings blackHole = BlackHoleSettings.Default;
+
+        /// <summary>
+        /// Settings for a centred black hole with an animated accretion disc and lensing distortion.
+        /// </summary>
+        public BlackHoleSettings BlackHole
+        {
+            get => blackHole;
+            set
+            {
+                ValidateFinite(value.Radius);
+                ValidateFinite(value.DiskWidth);
+                ValidateFinite(value.DiskBrightness);
+                ValidateFinite(value.LensingStrength);
+                ValidateUnitInterval(value.CentreX);
+                ValidateUnitInterval(value.CentreY);
+
+                if (value.Radius < 0)
+                    throw new ArgumentOutOfRangeException(nameof(value), value.Radius, "Radius must be non-negative.");
+
+                if (value.DiskWidth < 0)
+                    throw new ArgumentOutOfRangeException(nameof(value), value.DiskWidth, "DiskWidth must be non-negative.");
+
+                if (value.DiskBrightness < 0)
+                    throw new ArgumentOutOfRangeException(nameof(value), value.DiskBrightness, "DiskBrightness must be non-negative.");
+
+                if (value.LensingStrength < 0)
+                    throw new ArgumentOutOfRangeException(nameof(value), value.LensingStrength, "LensingStrength must be non-negative.");
+
+                blackHole = value;
+                Invalidate(Invalidation.DrawNode);
+            }
+        }
+
         public bool IsEffectActive => Effect != AtmosphereEffect.None && Intensity > 0
                                                                    && (Scope == AtmosphereEffectScope.Global || (Scope == AtmosphereEffectScope.Gameplay) == IsGameplay);
 
@@ -286,6 +321,7 @@ namespace osu.Framework.Graphics.Containers
             risingParticlesShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.RISING_PARTICLES);
             firefliesShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.FIREFLIES);
             rainOnWaterShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.RAIN_ON_WATER);
+            blackHoleShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.BLACK_HOLE);
         }
 
         protected override void Update()
