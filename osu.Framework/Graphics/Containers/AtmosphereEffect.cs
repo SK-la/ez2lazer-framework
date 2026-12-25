@@ -15,6 +15,7 @@ namespace osu.Framework.Graphics.Containers
         RisingParticles,
         Fireflies,
         RainOnWater,
+        BlackHole,
     }
 
     public enum AtmosphereEffectScope
@@ -98,5 +99,14 @@ namespace osu.Framework.Graphics.Containers
     public readonly record struct RainOnWaterSettings(float Density, float RippleSize, float RefractionStrength)
     {
         public static RainOnWaterSettings Default => new RainOnWaterSettings(0.35f, 60, 0.35f);
+    }
+
+    /// <summary>
+    /// Black hole event-horizon radius and accretion-disc appearance in screen pixels, followed by gravitational lensing strength.
+    /// All values must be non-negative. A zero <see cref="Radius"/> disables the effect while keeping the selected effect stable for tuning.
+    /// </summary>
+    public readonly record struct BlackHoleSettings(float Radius, float DiskWidth, float DiskBrightness, float LensingStrength)
+    {
+        public static BlackHoleSettings Default => new BlackHoleSettings(120, 24, 1.1f, 0.35f);
     }
 }
