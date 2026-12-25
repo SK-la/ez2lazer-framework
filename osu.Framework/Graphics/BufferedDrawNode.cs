@@ -64,7 +64,7 @@ namespace osu.Framework.Graphics
 
             if (Source is IFrameBufferResamplingSource buffered && buffered.UsesDefaultTextureShader)
             {
-                Texture frameBufferTexture = SharedData.IsInitialised ? SharedData.MainBuffer.Texture : null;
+                Texture frameBufferTexture = SharedData.MainBufferTexture;
 
                 TextureResamplingMode mode = TextureResamplingPolicy.SelectFrameBufferMode(
                     buffered.Resampling,
