@@ -4,7 +4,9 @@
 using System;
 using System.Runtime.InteropServices;
 using NUnit.Framework;
+using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
+using osuTK;
 using osuTK.Graphics;
 
 namespace osu.Framework.Tests.Ez
@@ -206,6 +208,30 @@ namespace osu.Framework.Tests.Ez
             });
 
             Assert.That(atmosphere.BlackHole, Is.EqualTo(BlackHoleSettings.Default));
+        }
+
+        [TestCase(0.49f)]
+        [TestCase(1.01f)]
+        public void TestBlackHoleResolutionScaleRejectsValuesOutsideRange(float scale)
+        {
+            Assert.That(() => atmosphere.BlackHole = atmosphere.BlackHole with { ResolutionScale = scale }, Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(atmosphere.BlackHole, Is.EqualTo(BlackHoleSettings.Default));
+        }
+
+        [Test]
+        public void TestBlackHoleResolutionScaleControlsCaptureResolution()
+        {
+            atmosphere.Effect = AtmosphereEffect.BlackHole;
+            var buffered = (IBufferedDrawable)atmosphere;
+
+            Assert.That(buffered.FrameBufferScale, Is.EqualTo(new Vector2(0.75f)));
+            atmosphere.BlackHole = BlackHoleSettings.Default with { ResolutionScale = 0.6f };
+            Assert.That(buffered.FrameBufferScale, Is.EqualTo(new Vector2(0.6f)));
+            atmosphere.BlackHole = atmosphere.BlackHole with { Radius = 0 };
+            Assert.That(buffered.FrameBufferScale, Is.EqualTo(Vector2.One));
+            atmosphere.Effect = AtmosphereEffect.Underwater;
+            atmosphere.BlackHole = BlackHoleSettings.Default with { ResolutionScale = 0.6f };
+            Assert.That(buffered.FrameBufferScale, Is.EqualTo(Vector2.One));
         }
 
         [TestCase(-0.01f)]

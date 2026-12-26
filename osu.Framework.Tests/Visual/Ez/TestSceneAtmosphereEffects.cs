@@ -197,6 +197,7 @@ namespace osu.Framework.Tests.Visual.Ez
             AddSliderStep("black hole: background lensing", 0f, 2f, 0.6f, value => atmosphere.BlackHole = atmosphere.BlackHole with { LensingStrength = value });
             AddSliderStep("black hole: centre x (relative)", 0f, 1f, 0.5f, value => atmosphere.BlackHole = atmosphere.BlackHole with { CentreX = value });
             AddSliderStep("black hole: centre y (relative)", 0f, 1f, 0.5f, value => atmosphere.BlackHole = atmosphere.BlackHole with { CentreY = value });
+            AddSliderStep("black hole: render scale", 0.5f, 1f, 0.75f, value => atmosphere.BlackHole = atmosphere.BlackHole with { ResolutionScale = value });
             AddToggleStep("black hole: show accretion disc", value => atmosphere.BlackHole = atmosphere.BlackHole with { AccretionDiskEnabled = value });
             AddToggleStep("rounded clipping", value => atmosphere.CornerRadius = value ? 70 : 0);
             AddSliderStep("panel opacity", 0.1f, 1f, 1f, value => atmosphere.Alpha = value);

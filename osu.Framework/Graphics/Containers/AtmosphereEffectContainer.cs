@@ -276,6 +276,7 @@ namespace osu.Framework.Graphics.Containers
                 ValidateFinite(value.DiskWidth);
                 ValidateFinite(value.DiskBrightness);
                 ValidateFinite(value.LensingStrength);
+                ValidateFinite(value.ResolutionScale);
                 ValidateUnitInterval(value.CentreX);
                 ValidateUnitInterval(value.CentreY);
 
@@ -291,6 +292,9 @@ namespace osu.Framework.Graphics.Containers
                 if (value.LensingStrength < 0)
                     throw new ArgumentOutOfRangeException(nameof(value), value.LensingStrength, "LensingStrength must be non-negative.");
 
+                if (value.ResolutionScale < 0.5f || value.ResolutionScale > 1f)
+                    throw new ArgumentOutOfRangeException(nameof(value), value.ResolutionScale, "ResolutionScale must be between 0.5 and 1.");
+
                 blackHole = value;
                 Invalidate(Invalidation.DrawNode);
             }
@@ -305,7 +309,7 @@ namespace osu.Framework.Graphics.Containers
         IShader ITexturedShaderDrawable.TextureShader => textureShader;
         Color4 IBufferedDrawable.BackgroundColour => Color4.Transparent;
         DrawColourInfo? IBufferedDrawable.FrameBufferDrawColour => base.DrawColourInfo;
-        Vector2 IBufferedDrawable.FrameBufferScale => Vector2.One;
+        Vector2 IBufferedDrawable.FrameBufferScale => Effect == AtmosphereEffect.BlackHole && BlackHole.Radius > 0 ? new Vector2(BlackHole.ResolutionScale) : Vector2.One;
 
         // When buffered, apply the container colour once at composition, rather than once per child and again at composition.
         public override DrawColourInfo DrawColourInfo => IsEffectActive ? new DrawColourInfo(Color4.White, base.DrawColourInfo.Blending) : base.DrawColourInfo;

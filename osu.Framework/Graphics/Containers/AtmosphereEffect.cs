@@ -106,9 +106,12 @@ namespace osu.Framework.Graphics.Containers
     /// All values must be non-negative. A zero <see cref="Radius"/> disables the effect while keeping the selected effect stable for tuning.
     /// A zero <see cref="DiskBrightness"/> hides the disc while retaining the event horizon and background lensing.
     /// <see cref="CentreX"/> and <see cref="CentreY"/> locate the lens in normalized container coordinates.
+    /// <see cref="ResolutionScale"/> controls the buffered sampling resolution from 0.5 to 1.0.
     /// </summary>
     public readonly record struct BlackHoleSettings(float Radius, float DiskWidth, float DiskBrightness, float LensingStrength, float CentreX = 0.5f, float CentreY = 0.5f, bool AccretionDiskEnabled = true)
     {
+        public float ResolutionScale { get; init; } = 0.75f;
+
         public static BlackHoleSettings Default => new BlackHoleSettings(120, 24, 1.4f, 0.6f);
     }
 }
