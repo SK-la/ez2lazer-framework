@@ -98,29 +98,8 @@ namespace osu.Framework.Tests.Graphics
 
                 try
                 {
-                    Assert.Throws<VeldridException>(() => commands.CopyTexture(
-                        stagingTexture,
-                        0, 0, 0,
-                        0,
-                        0,
-                        multisampledTexture,
-                        0, 0, 0,
-                        0,
-                        0,
-                        texture_size, texture_size, 1,
-                        1));
-
-                    Assert.Throws<VeldridException>(() => commands.CopyTexture(
-                        multisampledTexture,
-                        0, 0, 0,
-                        0,
-                        0,
-                        stagingTexture,
-                        0, 0, 0,
-                        0,
-                        0,
-                        texture_size, texture_size, 1,
-                        1));
+                    assertCopyTextureThrows(commands, stagingTexture, multisampledTexture);
+                    assertCopyTextureThrows(commands, multisampledTexture, stagingTexture);
                 }
                 finally
                 {
@@ -135,6 +114,21 @@ namespace osu.Framework.Tests.Graphics
 
                 ThreadSafety.IsDrawThread = wasDrawThread;
             }
+        }
+
+        private static void assertCopyTextureThrows(CommandList commands, Texture source, Texture destination)
+        {
+            Assert.Throws<VeldridException>(() => commands.CopyTexture(
+                source,
+                0, 0, 0,
+                0,
+                0,
+                destination,
+                0, 0, 0,
+                0,
+                0,
+                texture_size, texture_size, 1,
+                1));
         }
     }
 }

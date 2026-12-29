@@ -63,26 +63,27 @@ void main()
                 using var shader = factory.CreateShader(new ShaderDescription(ShaderStages.Compute, computeShaderBytes, "main"));
                 using var pipeline = factory.CreateComputePipeline(new ComputePipelineDescription(shader, new[] { layout }, 1, 1, 1));
 
-                var buffers = new DeviceBuffer[buffer_count];
-                var resourceSets = new ResourceSet[buffer_count - 1];
+                var buffers = new DeviceBuffer?[buffer_count];
+                var resourceSets = new ResourceSet?[buffer_count - 1];
                 using var staging = factory.CreateBuffer(new BufferDescription(buffer_size, BufferUsage.Staging));
 
                 try
                 {
                     for (int i = 0; i < buffer_count; i++)
                     {
-                        buffers[i] = factory.CreateBuffer(new BufferDescription(buffer_size, BufferUsage.StructuredBufferReadWrite, sizeof(uint)));
-                        buffers[i].Name = $"Compute dependency buffer {i}";
+                        DeviceBuffer buffer = factory.CreateBuffer(new BufferDescription(buffer_size, BufferUsage.StructuredBufferReadWrite, sizeof(uint)));
+                        buffers[i] = buffer;
+                        buffer.Name = $"Compute dependency buffer {i}";
 
                         uint[] initialValues = new uint[size];
                         Array.Fill(initialValues, (uint)(i + 1));
-                        device.UpdateBuffer(buffers[i], 0, initialValues);
+                        device.UpdateBuffer(buffer, 0, initialValues);
                     }
 
                     device.WaitForIdle();
 
                     for (int i = 0; i < buffer_count - 1; i++)
-                        resourceSets[i] = factory.CreateResourceSet(new ResourceSetDescription(layout, buffers[i], buffers[i + 1]));
+                        resourceSets[i] = factory.CreateResourceSet(new ResourceSetDescription(layout, buffers[i]!, buffers[i + 1]!));
 
                     using var commands = factory.CreateCommandList();
                     commands.Begin();
@@ -90,7 +91,7 @@ void main()
 
                     for (int i = 0; i < buffer_count - 1; i++)
                     {
-                        commands.SetComputeResourceSet(0, resourceSets[i]);
+                        commands.SetComputeResourceSet(0, resourceSets[i]!);
                         commands.Dispatch(size, 1, 1);
                     }
 
@@ -99,7 +100,7 @@ void main()
 
                     using var readbackCommands = factory.CreateCommandList();
                     readbackCommands.Begin();
-                    readbackCommands.CopyBuffer(buffers[buffer_count - 1], 0, staging, 0, buffer_size);
+                    readbackCommands.CopyBuffer(buffers[buffer_count - 1]!, 0, staging, 0, buffer_size);
                     readbackCommands.End();
                     device.SubmitCommands(readbackCommands);
                     device.WaitForIdle();

@@ -108,14 +108,14 @@ namespace osu.Framework.Tests.Graphics
                     bool automatic = GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.Automatic);
                     bool r8 = GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.R8Glyph);
 
-                    bool d3d11 = renderer switch
+                    bool d3D11 = renderer switch
                     {
                         VeldridRenderer { SurfaceType: GraphicsSurfaceType.Direct3D11 } => true,
                         DeferredRenderer deferred => deferred.VeldridDevice.SurfaceType == GraphicsSurfaceType.Direct3D11,
                         _ => false,
                     };
 
-                    if (d3d11)
+                    if (d3D11)
                         Assert.That(automatic, Is.EqualTo(r8), $"{renderer.GetType().Name} should treat Automatic and R8Glyph the same.");
                 }
                 finally
