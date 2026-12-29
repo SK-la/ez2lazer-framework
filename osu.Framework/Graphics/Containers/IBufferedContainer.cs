@@ -19,7 +19,7 @@ namespace osu.Framework.Graphics.Containers
         TextureResampling Resampling
         {
             get => TextureResampling.Inherit;
-            set { }
+            set => _ = value;
         }
     }
 }
