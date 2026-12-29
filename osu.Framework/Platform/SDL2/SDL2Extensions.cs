@@ -5,6 +5,7 @@
 
 using System;
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using osu.Framework.Extensions.EnumExtensions;
 using osu.Framework.Graphics.Primitives;
@@ -15,8 +16,14 @@ using static SDL2.SDL;
 
 namespace osu.Framework.Platform.SDL2
 {
-    public static class SDL2Extensions
+    public static partial class SDL2Extensions
     {
+        [LibraryImport("SDL2", EntryPoint = "SDL_JoystickPath")]
+        [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static partial IntPtr SDL_JoystickPath(IntPtr joystick);
+
+        internal static string GetJoystickPath(IntPtr joystick) => Marshal.PtrToStringUTF8(SDL_JoystickPath(joystick));
+
         public static Key ToKey(this SDL_Keysym sdlKeysym)
         {
             // Apple devices don't have the notion of NumLock (they have a Clear key instead).

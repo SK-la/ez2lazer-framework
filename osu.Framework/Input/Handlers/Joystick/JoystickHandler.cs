@@ -28,6 +28,11 @@ namespace osu.Framework.Input.Handlers.Joystick
         /// </summary>
         public event Action<JoystickDeviceAxis>? DeviceAxisChanged;
 
+        /// <summary>
+        /// 按设备区分的手柄按键变化（不经全局按键合并，支持多同型号手台隔离）。
+        /// </summary>
+        public event Action<JoystickDeviceButton>? DeviceButtonChanged;
+
         public override string Description => "Joystick / Gamepad";
 
         public override bool IsActive => true;
@@ -48,6 +53,7 @@ namespace osu.Framework.Input.Handlers.Joystick
                     window.JoystickButtonUp += enqueueJoystickButtonUp;
                     window.JoystickAxisChanged += enqueueJoystickAxisChanged;
                     window.JoystickDeviceAxisChanged += enqueueJoystickDeviceAxisChanged;
+                    window.JoystickDeviceButtonChanged += enqueueJoystickDeviceButtonChanged;
                 }
                 else
                 {
@@ -55,6 +61,7 @@ namespace osu.Framework.Input.Handlers.Joystick
                     window.JoystickButtonUp -= enqueueJoystickButtonUp;
                     window.JoystickAxisChanged -= enqueueJoystickAxisChanged;
                     window.JoystickDeviceAxisChanged -= enqueueJoystickDeviceAxisChanged;
+                    window.JoystickDeviceButtonChanged -= enqueueJoystickDeviceButtonChanged;
                 }
             }, true);
 
@@ -123,6 +130,14 @@ namespace osu.Framework.Input.Handlers.Joystick
                 emitDirectionButtons: !continuousAxes.Contains(source)));
 
         private void enqueueJoystickDeviceAxisChanged(JoystickDeviceAxis axis) => DeviceAxisChanged?.Invoke(axis);
+
+        private void enqueueJoystickDeviceButtonChanged(JoystickDeviceButton button)
+        {
+            if (!button.Button.IsRepresentable())
+                return;
+
+            DeviceButtonChanged?.Invoke(button);
+        }
 
         internal static float RescaleByDeadzone(float axisValue, float deadzoneThreshold)
         {
