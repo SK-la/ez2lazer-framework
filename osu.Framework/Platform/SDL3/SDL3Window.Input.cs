@@ -203,7 +203,8 @@ namespace osu.Framework.Platform.SDL3
                 return;
 
             string name = SDL_GetJoystickNameForID(instanceId) ?? string.Empty;
-            Logger.Log($"Ignoring joystick buttons past {(int)JoystickButton.Button128} reported by \"{name}\" ({formatJoystickGuid(instanceId)}); first was index {rawIndex}. Further occurrences are not logged.");
+            Logger.Log(
+                $"Ignoring joystick buttons past {(int)JoystickButton.Button128} reported by \"{name}\" ({formatJoystickGuid(instanceId)}); first was index {rawIndex}. Further occurrences are not logged.");
         }
 
         private static string formatJoystickGuid(SDL_JoystickID instanceId)
@@ -470,7 +471,7 @@ namespace osu.Framework.Platform.SDL3
                     {
                         JoystickDeviceButtonChanged?.Invoke(new JoystickDeviceButton((uint)instanceID, controller.Guid, controller.DeviceKey, controller.Name, button, false));
 
-                        bool heldElsewhere = controllers.Values.Any(c => c.PressedButtons.Contains(button));
+                        bool heldElsewhere = JoystickDeviceButtonState.IsPressedByAnyOtherDevice(button, controllers.Values.Select(c => c.PressedButtons));
                         if (!heldElsewhere)
                             enqueueJoystickButtonInput(button, false);
                     }

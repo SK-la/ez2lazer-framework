@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Linq;
 using System.Threading;
 using osu.Framework.Bindables;
 using osu.Framework.Configuration;
@@ -411,7 +412,10 @@ namespace osu.Framework.Platform.SDL2
                     foreach (var button in controller.PressedButtons)
                     {
                         JoystickDeviceButtonChanged?.Invoke(new JoystickDeviceButton((uint)instanceID, controller.Guid, controller.DeviceKey, controller.Name, button, false));
-                        enqueueJoystickButtonInput(button, false);
+
+                        bool heldElsewhere = JoystickDeviceButtonState.IsPressedByAnyOtherDevice(button, controllers.Values.Select(c => c.PressedButtons));
+                        if (!heldElsewhere)
+                            enqueueJoystickButtonInput(button, false);
                     }
 
                     controller.PressedButtons.Clear();

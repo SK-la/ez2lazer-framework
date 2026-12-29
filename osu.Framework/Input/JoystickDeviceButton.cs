@@ -1,6 +1,8 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System.Collections.Generic;
+
 namespace osu.Framework.Input
 {
     /// <summary>
@@ -46,6 +48,20 @@ namespace osu.Framework.Input
             Name = name ?? string.Empty;
             Button = button;
             IsPressed = isPressed;
+        }
+    }
+
+    internal static class JoystickDeviceButtonState
+    {
+        internal static bool IsPressedByAnyOtherDevice(JoystickButton button, IEnumerable<HashSet<JoystickButton>> otherDeviceButtons)
+        {
+            foreach (var pressedButtons in otherDeviceButtons)
+            {
+                if (pressedButtons.Contains(button))
+                    return true;
+            }
+
+            return false;
         }
     }
 }

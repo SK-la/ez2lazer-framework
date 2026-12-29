@@ -4,10 +4,11 @@
 #nullable disable
 
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
+using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Shapes;
-using osu.Framework.Extensions;
 using osu.Framework.Input;
 using osu.Framework.Input.Events;
 using osu.Framework.Input.StateChanges;
@@ -106,6 +107,16 @@ namespace osu.Framework.Tests.Input
             // synthesised internally rather than reported by a device, so always allowed through.
             Assert.That(JoystickButton.FirstAxisNegative.IsRepresentable(), Is.True);
             Assert.That(JoystickButton.FirstHatRight.IsRepresentable(), Is.True);
+        }
+
+        [Test]
+        public void TestDisconnectDoesNotReleaseButtonHeldByAnotherDevice()
+        {
+            var remainingDeviceButtons = new HashSet<JoystickButton> { JoystickButton.Button1 };
+
+            Assert.That(JoystickDeviceButtonState.IsPressedByAnyOtherDevice(JoystickButton.Button1, new[] { remainingDeviceButtons }), Is.True);
+            Assert.That(JoystickDeviceButtonState.IsPressedByAnyOtherDevice(JoystickButton.Button2, new[] { remainingDeviceButtons }), Is.False);
+            Assert.That(JoystickDeviceButtonState.IsPressedByAnyOtherDevice(JoystickButton.Button1, Array.Empty<HashSet<JoystickButton>>()), Is.False);
         }
 
         private partial class InputReceptor : Box
