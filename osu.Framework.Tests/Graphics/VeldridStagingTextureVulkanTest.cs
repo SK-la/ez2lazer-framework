@@ -70,7 +70,7 @@ namespace osu.Framework.Tests.Graphics
 
                 Assert.That(renderer.Device.BackendType, Is.EqualTo(GraphicsBackend.Vulkan));
 
-                PixelFormat format = PixelFormat.R8G8B8A8UNorm;
+                const PixelFormat format = PixelFormat.R8G8B8A8UNorm;
                 TextureSampleCount sampleCount = renderer.Device.GetSampleCountLimit(format, depthFormat: false);
 
                 if (sampleCount == TextureSampleCount.Count1)

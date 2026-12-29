@@ -59,12 +59,12 @@ void main()
     copyDst.values[index] = copySrc.values[index];
 }";
 
-                byte[] compute_shader_bytes = SpirvCompilation.CompileGlslToSpirv(compute_shader_source, null, ShaderStages.Compute, new GlslCompileOptions(true)).SpirvBytes;
-                using var shader = factory.CreateShader(new ShaderDescription(ShaderStages.Compute, compute_shader_bytes, "main"));
+                byte[] computeShaderBytes = SpirvCompilation.CompileGlslToSpirv(compute_shader_source, null, ShaderStages.Compute, new GlslCompileOptions(true)).SpirvBytes;
+                using var shader = factory.CreateShader(new ShaderDescription(ShaderStages.Compute, computeShaderBytes, "main"));
                 using var pipeline = factory.CreateComputePipeline(new ComputePipelineDescription(shader, new[] { layout }, 1, 1, 1));
 
                 var buffers = new DeviceBuffer[buffer_count];
-                var resource_sets = new ResourceSet[buffer_count - 1];
+                var resourceSets = new ResourceSet[buffer_count - 1];
                 using var staging = factory.CreateBuffer(new BufferDescription(buffer_size, BufferUsage.Staging));
 
                 try
@@ -74,15 +74,15 @@ void main()
                         buffers[i] = factory.CreateBuffer(new BufferDescription(buffer_size, BufferUsage.StructuredBufferReadWrite, sizeof(uint)));
                         buffers[i].Name = $"Compute dependency buffer {i}";
 
-                        uint[] initial_values = new uint[size];
-                        Array.Fill(initial_values, (uint)(i + 1));
-                        device.UpdateBuffer(buffers[i], 0, initial_values);
+                        uint[] initialValues = new uint[size];
+                        Array.Fill(initialValues, (uint)(i + 1));
+                        device.UpdateBuffer(buffers[i], 0, initialValues);
                     }
 
                     device.WaitForIdle();
 
                     for (int i = 0; i < buffer_count - 1; i++)
-                        resource_sets[i] = factory.CreateResourceSet(new ResourceSetDescription(layout, buffers[i], buffers[i + 1]));
+                        resourceSets[i] = factory.CreateResourceSet(new ResourceSetDescription(layout, buffers[i], buffers[i + 1]));
 
                     using var commands = factory.CreateCommandList();
                     commands.Begin();
@@ -90,18 +90,18 @@ void main()
 
                     for (int i = 0; i < buffer_count - 1; i++)
                     {
-                        commands.SetComputeResourceSet(0, resource_sets[i]);
+                        commands.SetComputeResourceSet(0, resourceSets[i]);
                         commands.Dispatch(size, 1, 1);
                     }
 
                     commands.End();
                     device.SubmitCommands(commands);
 
-                    using var readback_commands = factory.CreateCommandList();
-                    readback_commands.Begin();
-                    readback_commands.CopyBuffer(buffers[buffer_count - 1], 0, staging, 0, buffer_size);
-                    readback_commands.End();
-                    device.SubmitCommands(readback_commands);
+                    using var readbackCommands = factory.CreateCommandList();
+                    readbackCommands.Begin();
+                    readbackCommands.CopyBuffer(buffers[buffer_count - 1], 0, staging, 0, buffer_size);
+                    readbackCommands.End();
+                    device.SubmitCommands(readbackCommands);
                     device.WaitForIdle();
 
                     MappedResource mapped = device.Map(staging, MapMode.Read);
@@ -118,7 +118,7 @@ void main()
                 }
                 finally
                 {
-                    foreach (ResourceSet? resourceSet in resource_sets)
+                    foreach (ResourceSet? resourceSet in resourceSets)
                         resourceSet?.Dispose();
 
                     foreach (DeviceBuffer? buffer in buffers)

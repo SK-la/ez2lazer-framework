@@ -117,6 +117,5 @@ namespace osu.Framework.Tests.Graphics
                 ThreadSafety.IsDrawThread = wasDrawThread;
             }
         }
-
     }
 }
