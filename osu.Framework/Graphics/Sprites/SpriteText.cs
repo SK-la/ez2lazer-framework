@@ -173,6 +173,17 @@ namespace osu.Framework.Graphics.Sprites
             return base.UpdateSubTree();
         }
 
+        protected override bool OnInvalidate(Invalidation invalidation, InvalidationSource source)
+        {
+            // Parent layout can drop the character cache after this text has already
+            // marked itself ready. Clear that flag in the same invalidation.
+            if (charactersCache.IsValid || !IsGlyphDrawReady)
+                return false;
+
+            IsGlyphDrawReady = false;
+            return true;
+        }
+
         protected override void LoadComplete()
         {
             base.LoadComplete();
@@ -563,6 +574,23 @@ namespace osu.Framework.Graphics.Sprites
             }
         }
 
+        internal bool HasValidCharacterLayout => charactersCache.IsValid;
+
+        /// <summary>
+        /// Glyphs for the draw snapshot. An invalidated layout keeps the last committed line
+        /// instead of running another layout that can miss the frame budget.
+        /// </summary>
+        internal List<TextBuilderGlyph> CharactersForDraw
+        {
+            get
+            {
+                if (!charactersCache.IsValid)
+                    return charactersBacking;
+
+                return characters;
+            }
+        }
+
         /// <summary>
         /// Compute character textures and positions.
         /// </summary>
@@ -734,6 +762,9 @@ namespace osu.Framework.Graphics.Sprites
             if (useGlyphTextureArray)
                 FontStore.ChargeLayout(Stopwatch.GetTimestamp() - layoutStart);
             updatePresentationWait();
+
+            // Size may be unchanged, but every buffered draw node still has to pick up this commit.
+            Invalidate(Invalidation.DrawNode);
         }
 
         private bool ensureGlyphsPrepared(bool useGlyphTextureArray)
