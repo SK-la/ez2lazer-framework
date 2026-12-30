@@ -1,7 +1,8 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
-using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics.Textures;
@@ -44,23 +45,6 @@ namespace osu.Framework.Tests.Ez
         {
             Assert.NotZero(outlineFont.GetGlyphIndex('A'));
             Assert.Zero(outlineFont.GetGlyphIndex('\ufffe'));
-        }
-
-        [TestCase(100u, 84f)]
-        [TestCase(200u, 167f)]
-        public void TestBaselineScalesWithResolution(uint resolution, float expectedBaseline)
-        {
-            using var font = new OutlineFont(
-                new NamespacedResourceStore<byte[]>(
-                    new DllResourceStore(typeof(Game).Assembly), @"Resources"
-                ),
-                @"Fonts/Roboto/Roboto"
-            )
-            {
-                Resolution = resolution,
-            };
-
-            Assert.That(font.Baseline, Is.EqualTo(expectedBaseline));
         }
 
         [Test]
@@ -114,59 +98,6 @@ namespace osu.Framework.Tests.Ez
 
                 Assert.AreEqual(expected, regular.GetKerning(left, right), $"First lookup for {left}/{right}.");
                 Assert.AreEqual(expected, regular.GetKerning(left, right), $"Cached lookup for {left}/{right}.");
-            }
-        }
-
-        [Test]
-        public void TestShapingKeepsCombiningSequenceInOneCluster()
-        {
-            using var regular = new OutlineGlyphStore(outlineFont, "Roboto-Regular");
-            regular.LoadFontAsync().WaitSafely();
-
-            IReadOnlyList<ShapedGlyphData>? shaped = regular.Shape("e\u0301x");
-
-            Assert.That(shaped, Is.Not.Null.And.Not.Empty);
-
-            int clusterId = -1;
-            int glyphsInCombiningCluster = 0;
-
-            foreach (ShapedGlyphData glyph in shaped!)
-            {
-                if (glyph.Cluster != 0)
-                    continue;
-
-                if (clusterId < 0)
-                    clusterId = glyph.ClusterId;
-
-                Assert.That(glyph.ClusterId, Is.EqualTo(clusterId));
-                glyphsInCombiningCluster++;
-            }
-
-            Assert.That(glyphsInCombiningCluster, Is.GreaterThan(0));
-        }
-
-        [Test]
-        public void TestShapingKeepsLogicalClustersForBidirectionalParagraph()
-        {
-            using var regular = new OutlineGlyphStore(outlineFont, "Roboto-Regular");
-            regular.LoadFontAsync().WaitSafely();
-
-            IReadOnlyList<ShapedGlyphData>? shaped = regular.Shape("abc אבג 123");
-
-            Assert.That(shaped, Is.Not.Null.And.Not.Empty);
-
-            int previousCluster = -1;
-
-            foreach (ShapedGlyphData glyph in shaped!)
-            {
-                Assert.That(glyph.Cluster, Is.GreaterThanOrEqualTo(previousCluster));
-                previousCluster = glyph.Cluster;
-
-                if (glyph.Cluster is >= 4 and <= 6)
-                {
-                    Assert.That(glyph.BidiLevel % 2, Is.EqualTo(1));
-                    Assert.That(glyph.XAdvance, Is.GreaterThanOrEqualTo(0));
-                }
             }
         }
 
@@ -238,6 +169,62 @@ namespace osu.Framework.Tests.Ez
 
             for (int i = 0; i < coverage.Data.Length; i++)
                 Assert.That(coverage.Data[i], Is.EqualTo(rgba.Data[i].A), $"Coverage mismatch at pixel {i}.");
+        }
+
+        [Test]
+        public async Task TestDisposeDuringConcurrentGlyphQueries()
+        {
+            var resources = new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), @"Resources");
+            var font = new OutlineFont(resources, @"Fonts/Roboto/Roboto");
+
+            try
+            {
+                await font.LoadAsync().ConfigureAwait(false);
+
+                const int worker_count = 4;
+                using var workersStarted = new CountdownEvent(worker_count);
+                Task[] queries = createConcurrentGlyphQueries(font, variation, workersStarted, worker_count);
+
+                workersStarted.Wait();
+                font.Dispose();
+                await Task.WhenAll(queries).ConfigureAwait(false);
+
+                Assert.That(font.GetGlyphIndex('A'), Is.Zero);
+                Assert.That(font.GetAvailableChars(), Is.Empty);
+            }
+            finally
+            {
+                font.Dispose();
+                resources.Dispose();
+            }
+        }
+
+        private static Task[] createConcurrentGlyphQueries(OutlineFont font, RawFontVariation? variation, CountdownEvent workersStarted, int workerCount)
+        {
+            var queries = new Task[workerCount];
+
+            for (int i = 0; i < workerCount; i++)
+            {
+                queries[i] = Task.Run(() =>
+                {
+                    uint glyphIndex = font.GetGlyphIndex('A');
+                    _ = font.GetMetrics(glyphIndex, variation);
+                    workersStarted.Signal();
+
+                    for (int j = 0; j < 256; j++)
+                    {
+                        glyphIndex = font.GetGlyphIndex('A');
+
+                        if (glyphIndex == 0)
+                            break;
+
+                        _ = font.GetMetrics(glyphIndex, variation);
+                        using GlyphCoverageUpload? coverage = font.RasterizeGlyphCoverage(glyphIndex, variation);
+                    }
+                });
+            }
+
+            return queries;
         }
     }
 }

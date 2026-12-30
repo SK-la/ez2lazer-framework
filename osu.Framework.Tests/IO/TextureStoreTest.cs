@@ -1,8 +1,14 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using NUnit.Framework;
+using osu.Framework.Graphics.Imaging;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Rendering.Dummy;
 using osu.Framework.Graphics.Textures;
@@ -112,6 +118,59 @@ namespace osu.Framework.Tests.IO
             }
 
             Assert.That(DisposeTrackingTextureStore.LastInstance!.ClearCacheCalled, Is.True);
+        }
+
+        [Test]
+        public async Task TestDisposePreventsInFlightTextureLookupFromRepublishing()
+        {
+            var source = new BlockingTextureUploadStore();
+            var textureStore = new TextureStore(new DummyRenderer(), source, useAtlas: false);
+            Task<Texture> lookup = Task.Factory.StartNew(
+                static state => ((TextureStore)state!).Get("blocked"),
+                textureStore,
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
+
+            try
+            {
+                await source.LookupStarted.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                textureStore.Dispose();
+
+                Assert.That(await lookup.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.Null);
+                Assert.That(textureStore.Get("blocked"), Is.Null);
+            }
+            finally
+            {
+                source.ReleaseLookup();
+                textureStore.Dispose();
+            }
+        }
+
+        private sealed class BlockingTextureUploadStore : IResourceStore<TextureUpload>
+        {
+            private readonly TaskCompletionSource<bool> lookupStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource<bool> lookupReleased = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public Task LookupStarted => lookupStarted.Task;
+
+            public TextureUpload Get(string name)
+            {
+                lookupStarted.TrySetResult(true);
+                lookupReleased.Task.GetAwaiter().GetResult();
+                return new TextureUpload(new RgbaImage(2, 2));
+            }
+
+            public Task<TextureUpload> GetAsync(string name, CancellationToken cancellationToken = default)
+                => Task.FromResult(Get(name));
+
+            public Stream GetStream(string name) => null!;
+
+            public IEnumerable<string> GetAvailableResources() => Array.Empty<string>();
+
+            public void ReleaseLookup() => lookupReleased.TrySetResult(true);
+
+            public void Dispose() => ReleaseLookup();
         }
 
         private class DisposeTrackingTextureStore : TextureStore

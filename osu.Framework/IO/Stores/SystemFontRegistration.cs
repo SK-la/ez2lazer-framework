@@ -16,6 +16,7 @@ namespace osu.Framework.IO.Stores
     {
         private readonly Lock systemFontRegistrationLock = new Lock();
         private readonly HashSet<SystemFontRegistration> systemFontRegistrations = new HashSet<SystemFontRegistration>();
+        private int activeSystemFontRegistrationCount;
         private bool systemFontRegistrationsDisposed;
         private SystemFontFallbackStore? systemFontFallbackStore;
 
@@ -30,6 +31,7 @@ namespace osu.Framework.IO.Stores
             {
                 ObjectDisposedException.ThrowIf(systemFontRegistrationsDisposed, this);
                 var registration = new SystemFontRegistration(this, Renderer, size, fallbackFont);
+                Interlocked.Increment(ref activeSystemFontRegistrationCount);
                 systemFontRegistrations.Add(registration);
                 return registration;
             }
@@ -52,8 +54,17 @@ namespace osu.Framework.IO.Stores
             }
         }
 
-        private string resolveSystemFontGlyphLookupName(string fontName)
+        private string? resolveSystemFontGlyphLookupName(string? fontName)
         {
+            if (fontName == null)
+                return null;
+
+            // Create publishes the count before the registration is added, and returns only after both.
+            // SystemFont-* lookups still take the lock so a just-created alias cannot be skipped.
+            if (Volatile.Read(ref activeSystemFontRegistrationCount) == 0
+                && !fontName.StartsWith("SystemFont-", StringComparison.Ordinal))
+                return fontName;
+
             lock (systemFontRegistrationLock)
             {
                 foreach (SystemFontRegistration registration in systemFontRegistrations)
@@ -71,7 +82,10 @@ namespace osu.Framework.IO.Stores
         internal void UnregisterSystemFontRegistration(SystemFontRegistration registration)
         {
             lock (systemFontRegistrationLock)
-                systemFontRegistrations.Remove(registration);
+            {
+                if (systemFontRegistrations.Remove(registration))
+                    Interlocked.Decrement(ref activeSystemFontRegistrationCount);
+            }
         }
 
         internal void InvalidateSystemFontLookups(string fontName)
@@ -123,6 +137,7 @@ namespace osu.Framework.IO.Stores
                 systemFontRegistrationsDisposed = true;
                 registrations = [.. systemFontRegistrations];
                 systemFontRegistrations.Clear();
+                Volatile.Write(ref activeSystemFontRegistrationCount, 0);
             }
 
             foreach (SystemFontRegistration registration in registrations)

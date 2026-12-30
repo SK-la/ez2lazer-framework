@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 using osu.Framework.Configuration;
 using osu.Framework.Development;
@@ -86,6 +87,53 @@ namespace osu.Framework.Tests.Graphics
             }
             finally
             {
+                upload?.Dispose();
+                pool?.Dispose();
+
+                disposeOffline(renderer);
+
+                ThreadSafety.IsDrawThread = wasDrawThread;
+            }
+        }
+
+        [TestCase(typeof(VeldridRenderer), TestName = "{m}(Veldrid immediate)")]
+        [TestCase(typeof(DeferredRenderer), TestName = "{m}(Deferred)")]
+        public void GlyphArrayPool_rejects_glyph_when_layer_capacity_reached(Type rendererType)
+        {
+            bool wasDrawThread = ThreadSafety.IsDrawThread;
+            ThreadSafety.IsDrawThread = true;
+
+            IRenderer renderer = (IRenderer)Activator.CreateInstance(rendererType)!;
+            GlyphTexturePool? pool = null;
+            TextureUpload? upload = null;
+            var heldGlyphs = new List<GlyphAtlasRegion>();
+
+            try
+            {
+                if (!tryInitialiseOffline(renderer))
+                    return;
+
+                if (!GlyphTextureArrayPolicy.ShouldUseSharedPool(renderer, GlyphRenderingMode.R8Glyph))
+                {
+                    Assert.Ignore($"R8 glyph arrays are not enabled for {renderer.GetType().Name} on this machine.");
+                    return;
+                }
+
+                const int layer_count = 2;
+                pool = GlyphTexturePool.CreateForTesting(renderer, 128, layer_count);
+                upload = new TextureUpload(new RgbaImage(8, 8, new Rgba32(255, 255, 255, 200)));
+
+                while (pool.TryAdd(upload, out GlyphAtlasRegion? glyph))
+                    heldGlyphs.Add(glyph!);
+
+                Assert.That(heldGlyphs, Is.Not.Empty);
+                Assert.That(pool.PageCount, Is.EqualTo(layer_count));
+                Assert.That(pool.GlyphCount, Is.EqualTo(heldGlyphs.Count));
+                Assert.That(pool.TryAdd(upload, out _), Is.False);
+            }
+            finally
+            {
+                heldGlyphs.Clear();
                 upload?.Dispose();
                 pool?.Dispose();
 
