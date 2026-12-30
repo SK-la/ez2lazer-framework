@@ -32,10 +32,12 @@ namespace osu.Framework.Graphics.Veldrid
         public VeldridGlyphStagingRing(GraphicsPipeline pipeline)
         {
             this.pipeline = pipeline;
-            int slotCount = FrameworkEnvironment.VertexBufferCount ?? default_frames_in_flight;
-            slots = new List<SlotTexture>[slotCount];
+            int requestedSlots = FrameworkEnvironment.VertexBufferCount ?? default_frames_in_flight;
             submitFenceSignalsGpuCompletion = SubmitFenceSignalsGpuCompletion(pipeline.Device.BackendType);
-            frameDelay = StagingReuseFrameDelay(slotCount);
+            frameDelay = StagingReuseFrameDelay(requestedSlots);
+            // A slot is inspected again only after slots.Length frames. Keep that cadence at least as long as the retire delay.
+            int slotCount = StagingRingSlotCount(requestedSlots, submitFenceSignalsGpuCompletion);
+            slots = new List<SlotTexture>[slotCount];
 
             for (int i = 0; i < slotCount; i++)
                 slots[i] = new List<SlotTexture>();
@@ -134,6 +136,9 @@ namespace osu.Framework.Graphics.Veldrid
 
         internal static int StagingReuseFrameDelay(int slotCount)
             => Math.Max(slotCount, IRenderer.MAX_GPU_QUEUED_FRAMES);
+
+        internal static int StagingRingSlotCount(int requestedSlotCount, bool submitFenceSignalsGpuCompletion)
+            => submitFenceSignalsGpuCompletion ? requestedSlotCount : StagingReuseFrameDelay(requestedSlotCount);
 
         internal static int FindReusableIndex(ReadOnlySpan<StagingTextureState> textures, ulong completed, int width, int height, int format)
         {

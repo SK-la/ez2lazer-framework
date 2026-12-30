@@ -68,6 +68,8 @@ namespace osu.Framework.Tests.Graphics
             int delay = VeldridGlyphStagingRing.StagingReuseFrameDelay(3);
 
             Assert.That(delay, Is.GreaterThanOrEqualTo(4));
+            Assert.That(VeldridGlyphStagingRing.StagingRingSlotCount(3, submitFenceSignalsGpuCompletion: false), Is.EqualTo(delay));
+            Assert.That(VeldridGlyphStagingRing.StagingRingSlotCount(3, submitFenceSignalsGpuCompletion: true), Is.EqualTo(3));
 
             // D3D11 signals the submit fence as soon as the command list has executed.
             const ulong last_completed = 12;
