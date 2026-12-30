@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 using osu.Framework.Configuration;
 using osu.Framework.Development;
@@ -104,9 +105,8 @@ namespace osu.Framework.Tests.Graphics
 
             IRenderer renderer = (IRenderer)Activator.CreateInstance(rendererType)!;
             GlyphTexturePool? pool = null;
-            TextureUpload? first = null;
-            TextureUpload? second = null;
-            TextureUpload? third = null;
+            TextureUpload? upload = null;
+            var heldGlyphs = new List<GlyphAtlasRegion>();
 
             try
             {
@@ -121,20 +121,20 @@ namespace osu.Framework.Tests.Graphics
 
                 const int layer_count = 2;
                 pool = GlyphTexturePool.CreateForTesting(renderer, 128, layer_count);
-                first = new TextureUpload(new RgbaImage(8, 8, new Rgba32(255, 255, 255, 200)));
-                second = new TextureUpload(new RgbaImage(8, 8, new Rgba32(255, 255, 255, 180)));
-                third = new TextureUpload(new RgbaImage(8, 8, new Rgba32(255, 255, 255, 160)));
+                upload = new TextureUpload(new RgbaImage(8, 8, new Rgba32(255, 255, 255, 200)));
 
-                Assert.That(pool.TryAdd(first, out _), Is.True);
-                Assert.That(pool.TryAdd(second, out _), Is.True);
-                Assert.That(pool.TryAdd(third, out _), Is.False);
-                Assert.That(pool.GlyphCount, Is.EqualTo(layer_count));
+                while (pool.TryAdd(upload, out GlyphAtlasRegion? glyph))
+                    heldGlyphs.Add(glyph!);
+
+                Assert.That(heldGlyphs, Is.Not.Empty);
+                Assert.That(pool.PageCount, Is.EqualTo(layer_count));
+                Assert.That(pool.GlyphCount, Is.EqualTo(heldGlyphs.Count));
+                Assert.That(pool.TryAdd(upload, out _), Is.False);
             }
             finally
             {
-                third?.Dispose();
-                second?.Dispose();
-                first?.Dispose();
+                heldGlyphs.Clear();
+                upload?.Dispose();
                 pool?.Dispose();
 
                 disposeOffline(renderer);
