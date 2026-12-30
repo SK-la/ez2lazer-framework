@@ -54,9 +54,15 @@ namespace osu.Framework.IO.Stores
             }
         }
 
-        private string resolveSystemFontGlyphLookupName(string fontName)
+        private string? resolveSystemFontGlyphLookupName(string? fontName)
         {
-            if (Volatile.Read(ref activeSystemFontRegistrationCount) == 0)
+            if (fontName == null)
+                return null;
+
+            // Create publishes the count before the registration is added, and returns only after both.
+            // SystemFont-* lookups still take the lock so a just-created alias cannot be skipped.
+            if (Volatile.Read(ref activeSystemFontRegistrationCount) == 0
+                && !fontName.StartsWith("SystemFont-", StringComparison.Ordinal))
                 return fontName;
 
             lock (systemFontRegistrationLock)
