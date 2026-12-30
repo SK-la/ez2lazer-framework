@@ -25,7 +25,7 @@
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.159.0" />
     <PackageReference Include="Svg.Skia" Version="6.0.0" />
     <PackageReference Include="HarfBuzzSharp" Version="15.0.0.100" />
-    <PackageReference Include="Meziantou.Framework.Unicode" Version="2.0.19" />
+    <PackageReference Include="Meziantou.Framework.Unicode" Version="2.0.22" />
     <PackageReference Include="Sdcb.SimdCodecs.Pnm" Version="2.1.0" />
     <PackageReference Include="Sdcb.SimdCodecs.Qoi" Version="2.1.0" />
     <PackageReference Include="StbImageSharp" Version="2.30.16" />
@@ -68,7 +68,7 @@
 
     <!-- Any version ahead of this will cause runtime issues on iOS
          See https://github.com/xoofx/markdig/issues/564 -->
-    <PackageReference Include="Markdig" Version="1.6.0" />
+    <PackageReference Include="Markdig" Version="1.8.0" />
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.1" />
   </ItemGroup>
   <!-- PlutoSVG FreeType OT-SVG hooks (plutosvgft). Packed into ez2lazer.Framework for NuGet consumers.
