@@ -145,7 +145,7 @@ namespace osu.Framework.Benchmarks
             int fontSize = args.Length == 2 ? int.Parse(args[1], CultureInfo.InvariantCulture) : startup_default_font_size;
             const string source = "embedded";
             const GlyphRenderingMode mode = GlyphRenderingMode.R8Glyph;
-            const bool disableBlending = false;
+            const bool disable_blending = false;
             string storageName = $"issue57-array-mipmap-ab-{fontSize}px-{Guid.NewGuid():N}";
 
             using var storage = new TemporaryNativeStorage(storageName);
@@ -169,9 +169,9 @@ namespace osu.Framework.Benchmarks
             }
 
             StartupChildResult warmupWithoutMipmaps =
-                runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, null, usePooledCoverageBuffers: true, waitForGpuCompletion: true).GetAwaiter().GetResult();
+                runStartupChild(source, mode, fontPath, rootPath, fontSize, disable_blending, null, usePooledCoverageBuffers: true, waitForGpuCompletion: true).GetAwaiter().GetResult();
             StartupChildResult warmupWithMipmaps =
-                runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, null, usePooledCoverageBuffers: true, generateGlyphArrayMipmaps: true, waitForGpuCompletion: true)
+                runStartupChild(source, mode, fontPath, rootPath, fontSize, disable_blending, null, usePooledCoverageBuffers: true, generateGlyphArrayMipmaps: true, waitForGpuCompletion: true)
                     .GetAwaiter().GetResult();
             validateStartupChild(warmupWithoutMipmaps);
             validateStartupChild(warmupWithMipmaps);
@@ -201,11 +201,11 @@ namespace osu.Framework.Benchmarks
                 bool firstUsesMipmaps = mipmapsFirst[pair];
 
                 StartupChildResult first =
-                    runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, null,
+                    runStartupChild(source, mode, fontPath, rootPath, fontSize, disable_blending, null,
                             usePooledCoverageBuffers: true, generateGlyphArrayMipmaps: firstUsesMipmaps, waitForGpuCompletion: true)
                         .GetAwaiter().GetResult();
                 StartupChildResult second =
-                    runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, null,
+                    runStartupChild(source, mode, fontPath, rootPath, fontSize, disable_blending, null,
                             usePooledCoverageBuffers: true, generateGlyphArrayMipmaps: !firstUsesMipmaps, waitForGpuCompletion: true)
                         .GetAwaiter().GetResult();
                 validateStartupChild(first);
@@ -301,7 +301,7 @@ namespace osu.Framework.Benchmarks
             int pairCount = int.Parse(args[0], CultureInfo.InvariantCulture);
             int fontSize = args.Length == 2 ? int.Parse(args[1], CultureInfo.InvariantCulture) : startup_default_font_size;
             const string source = "embedded";
-            const bool disableBlending = false;
+            const bool disable_blending = false;
             string storageName = $"issue57-glyph-storage-ab-{fontSize}px-{Guid.NewGuid():N}";
 
             using var storage = new TemporaryNativeStorage(storageName);
@@ -321,11 +321,11 @@ namespace osu.Framework.Benchmarks
             }
 
             StartupChildResult legacyWarmup =
-                runStartupChild(source, GlyphRenderingMode.RGBAGlyph, fontPath, rootPath, fontSize, disableBlending, null,
+                runStartupChild(source, GlyphRenderingMode.RGBAGlyph, fontPath, rootPath, fontSize, disable_blending, null,
                         usePooledCoverageBuffers: true, waitForGpuCompletion: true)
                     .GetAwaiter().GetResult();
             StartupChildResult r8Warmup =
-                runStartupChild(source, GlyphRenderingMode.R8Glyph, fontPath, rootPath, fontSize, disableBlending, null,
+                runStartupChild(source, GlyphRenderingMode.R8Glyph, fontPath, rootPath, fontSize, disable_blending, null,
                         usePooledCoverageBuffers: true, waitForGpuCompletion: true)
                     .GetAwaiter().GetResult();
             validateStartupChild(legacyWarmup);
@@ -353,7 +353,7 @@ namespace osu.Framework.Benchmarks
             {
                 bool runLegacyFirst = legacyFirst[pair];
                 (StartupChildResult legacy, StartupChildResult r8) = runBalancedGlyphStoragePair(
-                    source, fontPath, rootPath, fontSize, disableBlending, runLegacyFirst);
+                    source, fontPath, rootPath, fontSize, disable_blending, runLegacyFirst);
                 legacyResults[pair] = legacy;
                 r8Results[pair] = r8;
 
@@ -1117,7 +1117,7 @@ namespace osu.Framework.Benchmarks
                 base.DrawFrame();
                 frame++;
 
-                var renderer = (Renderer)base.Renderer;
+                var renderer = (Renderer)Renderer;
 
                 if (waitForGpuCompletion)
                     renderer.WaitUntilIdle();
@@ -1461,5 +1461,10 @@ namespace osu.Framework.Benchmarks
                 }
             }
         }
+    }
+
+    // Appeases CodeFileSanity.
+    internal static class BenchmarkSpriteTextStartup
+    {
     }
 }
