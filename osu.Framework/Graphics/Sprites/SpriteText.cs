@@ -175,10 +175,20 @@ namespace osu.Framework.Graphics.Sprites
 
         protected override bool OnInvalidate(Invalidation invalidation, InvalidationSource source)
         {
+            bool result = base.OnInvalidate(invalidation, source);
+
             // Parent layout can drop the character cache after this text has already
-            // marked itself ready. Clear that flag in the same invalidation.
+            // marked itself ready. Local invalidate() also drops that cache before
+            // raising RequiredParentSizeToFit. Unrelated flags must leave readiness alone.
             if (charactersCache.IsValid || !IsGlyphDrawReady)
-                return false;
+                return result;
+
+            bool parentLayoutInvalidation = source == InvalidationSource.Parent
+                                            && (invalidation & (Invalidation.DrawSize | Invalidation.Presence)) != 0;
+            bool localLayoutInvalidation = source == InvalidationSource.Self;
+
+            if (!parentLayoutInvalidation && !localLayoutInvalidation)
+                return result;
 
             IsGlyphDrawReady = false;
             return true;

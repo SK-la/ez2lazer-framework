@@ -46,11 +46,11 @@ namespace osu.Framework.Tests.Graphics
 
         private static void runOffscreen(IsolationGame game, string hostName)
         {
-            string storagePath = Path.Combine(Path.GetTempPath(), $"of-r8-isolation-{Guid.NewGuid():N}");
-            Directory.CreateDirectory(storagePath);
-
             if (!tryInitialiseOffscreenRenderer())
                 return;
+
+            string storagePath = Path.Combine(Path.GetTempPath(), $"of-r8-isolation-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(storagePath);
 
             try
             {

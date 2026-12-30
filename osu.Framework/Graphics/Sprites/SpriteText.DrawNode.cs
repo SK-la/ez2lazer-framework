@@ -151,8 +151,6 @@ namespace osu.Framework.Graphics.Sprites
                 if (parts == null || parts.Count == 0 || !ContainsGlyphAtlasRegion)
                     return false;
 
-                glyphArrayShader ??= Source.GlyphArrayTextureShader;
-
                 if (renderer is not IGlyphTextureArrayRenderer arrayRenderer || !arrayRenderer.SupportsGlyphTextureArrays || glyphArrayShader == null)
                     return false;
 
@@ -160,7 +158,6 @@ namespace osu.Framework.Graphics.Sprites
                 BindUniformResources(glyphArrayShader, renderer);
                 drawGlyphArrayParts(renderer, arrayRenderer.GlyphArrayBatch);
                 glyphArrayShader.Unbind();
-                useGlyphTextureArray = true;
                 return true;
             }
 
