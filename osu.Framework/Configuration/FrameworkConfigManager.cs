@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using osu.Framework.Configuration.Tracking;
 using osu.Framework.Extensions;
+using osu.Framework.Graphics.Textures;
 using osu.Framework.Graphics.Video;
 using osu.Framework.Input;
 using osu.Framework.Platform;
@@ -47,6 +48,7 @@ namespace osu.Framework.Configuration
             SetDefault(FrameworkSetting.WindowMode, WindowMode.Windowed);
             SetDefault(FrameworkSetting.Renderer, RendererType.Automatic);
             SetDefault(FrameworkSetting.GlyphRenderingMode, GlyphRenderingMode.Automatic);
+            SetDefault(FrameworkSetting.TextureResampling, TextureResamplingMode.Linear);
             SetDefault(FrameworkSetting.ShowUnicode, false);
             SetDefault(FrameworkSetting.Locale, string.Empty);
 
@@ -143,5 +145,10 @@ namespace osu.Framework.Configuration
         /// <see cref="GlyphRenderingMode"/> bound to framework font stores for <see cref="Graphics.Sprites.SpriteText"/>.
         /// </summary>
         GlyphRenderingMode,
+
+        /// <summary>
+        /// Reconstruction kernel used when magnifying non-atlas textures, video, and non-1:1 framebuffer blits.
+        /// </summary>
+        TextureResampling,
     }
 }

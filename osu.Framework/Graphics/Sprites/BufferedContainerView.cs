@@ -9,6 +9,8 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Shaders;
+using osu.Framework.Graphics.Textures;
+using osuTK;
 
 namespace osu.Framework.Graphics.Sprites
 {
@@ -34,8 +36,15 @@ namespace osu.Framework.Graphics.Sprites
         [BackgroundDependencyLoader]
         private void load(ShaderManager shaders)
         {
-            TextureShader = shaders?.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE);
+            defaultTextureShader = shaders?.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE);
+            bicubicTextureShader = shaders?.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE_BICUBIC);
+            lanczosTextureShader = shaders?.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE_LANCZOS2);
+            TextureShader = defaultTextureShader;
         }
+
+        private IShader defaultTextureShader;
+        private IShader bicubicTextureShader;
+        private IShader lanczosTextureShader;
 
         protected override DrawNode CreateDrawNode() => new BufferSpriteDrawNode(this);
 
@@ -130,6 +139,25 @@ namespace osu.Framework.Graphics.Sprites
                 sourceEffectColour = Source.container.EffectColour;
                 sourceEffectBlending = Source.container.DrawEffectBlending;
                 sourceEffectPlacement = Source.container.EffectPlacement;
+
+                if (shared?.IsInitialised == true && shared.MainBuffer.Texture.Available)
+                {
+                    Vector2 destinationSize = screenSpaceDrawQuad.AABBFloat.Size;
+                    TextureResamplingMode mode = TextureResamplingPolicy.SelectFrameBufferMode(
+                        Source.container.Resampling,
+                        Source.container.GlobalResamplingMode,
+                        shared.MainBuffer.Texture,
+                        Source.container.FrameBufferScale,
+                        destinationSize,
+                        shared.MainBuffer.Size);
+
+                    if (mode != TextureResamplingMode.Linear)
+                    {
+                        SetTextureShader(mode == TextureResamplingMode.Lanczos2
+                            ? Source.lanczosTextureShader ?? Source.TextureShader
+                            : Source.bicubicTextureShader ?? Source.TextureShader);
+                    }
+                }
             }
 
             protected override void Draw(IRenderer renderer)

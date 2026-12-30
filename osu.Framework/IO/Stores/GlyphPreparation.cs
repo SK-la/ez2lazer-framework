@@ -38,7 +38,8 @@ namespace osu.Framework.IO.Stores
             bool UseArray,
             OutlineGlyphStore GlyphStore = null,
             uint GlyphIndex = 0,
-            int LoadGeneration = 0);
+            int LoadGeneration = 0,
+            int RasterResolution = 0);
 
         private sealed class CodepointFailureState
         {
@@ -60,21 +61,27 @@ namespace osu.Framework.IO.Stores
         private static int started;
 
         public static void Enqueue(FontStore store, string fontName, int codepoint, bool useArray, Group group)
+            => Enqueue(store, fontName, codepoint, useArray, group, 0);
+
+        public static void Enqueue(FontStore store, string fontName, int codepoint, bool useArray, Group group, int rasterResolution)
         {
             ensureStarted();
 
             if (HasCodepointFailure(store, fontName, codepoint, useArray))
                 return;
 
-            var key = new WorkKey(store, fontName ?? string.Empty, codepoint, useArray, LoadGeneration: store.LoadGeneration);
+            var key = new WorkKey(store, fontName ?? string.Empty, codepoint, useArray, LoadGeneration: store.LoadGeneration, RasterResolution: rasterResolution);
             enqueue(key, group);
         }
 
         public static void Enqueue(FontStore store, OutlineGlyphStore glyphStore, uint glyphIndex, int codepoint, bool useArray, Group group)
+            => Enqueue(store, glyphStore, glyphIndex, codepoint, useArray, group, 0);
+
+        public static void Enqueue(FontStore store, OutlineGlyphStore glyphStore, uint glyphIndex, int codepoint, bool useArray, Group group, int rasterResolution)
         {
             ensureStarted();
 
-            var key = new WorkKey(store, glyphStore.FontName, 0, useArray, glyphStore, glyphIndex, store.LoadGeneration);
+            var key = new WorkKey(store, glyphStore.FontName, 0, useArray, glyphStore, glyphIndex, store.LoadGeneration, rasterResolution);
             enqueue(key, group);
         }
 
@@ -153,16 +160,20 @@ namespace osu.Framework.IO.Stores
                 try
                 {
                     if (key.GlyphStore != null)
-                        key.Store.PrepareShapedGlyph(key.GlyphStore, key.GlyphIndex, key.Codepoint, key.UseArray);
+                        key.Store.PrepareShapedGlyph(key.GlyphStore, key.GlyphIndex, key.Codepoint, key.UseArray, key.RasterResolution);
                     else
-                        key.Store.GetForSpriteText(key.FontName, key.Codepoint, key.UseArray);
+                        key.Store.GetForSpriteText(key.FontName, key.Codepoint, key.UseArray, key.RasterResolution);
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
-                    if (key.GlyphStore != null)
-                        key.Store.MarkShapedGlyphPreparationFailed(key.GlyphStore, key.GlyphIndex, key.UseArray, key.LoadGeneration);
-                    else
-                        markCodepointFailure(key);
+                    // LOD misses must not poison the base glyph cache or force an RGBA fallback.
+                    if (key.RasterResolution <= 0)
+                    {
+                        if (key.GlyphStore != null)
+                            key.Store.MarkShapedGlyphPreparationFailed(key.GlyphStore, key.GlyphIndex, key.UseArray, key.LoadGeneration);
+                        else
+                            markCodepointFailure(key);
+                    }
 
                     string glyphDescription = key.GlyphStore == null ? $"U+{key.Codepoint:X}" : $"glyph {key.GlyphIndex}";
                     Logger.Log($"Glyph preparation failed for {glyphDescription}: {exception.Message}", LoggingTarget.Runtime);

@@ -1,4 +1,4 @@
-#include "sh_Weather.h"
+#include "sh_Atmosphere.h"
 
 highp float caustic(highp vec2 p, highp float t)
 {
@@ -9,11 +9,11 @@ highp float caustic(highp vec2 p, highp float t)
 
 void main(void)
 {
-    highp vec2 uv = weatherUv();
+    highp vec2 uv = atmosphereUv();
     highp vec2 p = uv * max(w_Size, vec2(1.0)) / 48.0 * w_Water.x;
     highp float t = w_Time * 0.6;
     highp float light = caustic(p, t) * 0.65 + caustic(p * 1.37 + 8.0, -t * 0.7) * 0.35;
-    lowp vec4 colour = weatherSample(uv);
+    lowp vec4 colour = atmosphereSample(uv);
     lowp vec3 tinted = colour.rgb * vec3(0.62, 0.94, 1.06);
     colour.rgb = mix(colour.rgb, tinted, w_Water.z * w_Intensity);
     colour.rgb += vec3(0.36, 0.72, 0.8) * light * w_Water.y * w_Intensity;

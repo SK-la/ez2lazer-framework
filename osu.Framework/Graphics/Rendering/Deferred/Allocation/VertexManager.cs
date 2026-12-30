@@ -81,6 +81,15 @@ namespace osu.Framework.Graphics.Rendering.Deferred.Allocation
             mappedBuffers.Clear();
         }
 
+        public void DisposeAfterGpuIdle()
+        {
+            Commit();
+            vertexBufferPool.DisposeAfterGpuIdle();
+
+            foreach (VeldridIndexBuffer? indexBuffer in indexBuffers)
+                indexBuffer?.Dispose();
+        }
+
         /// <summary>
         /// Draws vertices from the vertex buffer.
         /// </summary>

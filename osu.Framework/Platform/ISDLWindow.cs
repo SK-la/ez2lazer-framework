@@ -21,6 +21,11 @@ namespace osu.Framework.Platform
         /// </summary>
         event Action<JoystickDeviceAxis> JoystickDeviceAxisChanged;
 
+        /// <summary>
+        /// 按设备区分的手柄按键变化（不经全局按钮合并）。用于多同型号手柄/手台按键隔离。
+        /// </summary>
+        event Action<JoystickDeviceButton> JoystickDeviceButtonChanged;
+
         event Action<Touch> TouchDown;
         event Action<Touch> TouchUp;
         event Action<Vector2> MouseMove;

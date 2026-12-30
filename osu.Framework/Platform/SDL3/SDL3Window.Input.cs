@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Linq;
 using System.Threading;
 using osu.Framework.Bindables;
 using osu.Framework.Configuration;
@@ -148,12 +149,44 @@ namespace osu.Framework.Platform.SDL3
         {
             float clamped = Math.Clamp((float)axisValue / short.MaxValue, -1f, 1f);
             uint id = (uint)instanceId;
-            string guid = formatJoystickGuid(instanceId);
+            resolveDeviceMetadata(instanceId, out string guid, out string deviceKey, out string name);
+            JoystickDeviceAxisChanged?.Invoke(new JoystickDeviceAxis(id, guid, deviceKey, name, axisIndex, clamped));
+        }
+
+        private void enqueueJoystickDeviceButtonInput(SDL_JoystickID instanceId, JoystickButton button, bool isPressed)
+        {
+            uint id = (uint)instanceId;
+            resolveDeviceMetadata(instanceId, out string guid, out string deviceKey, out string name);
+
+            if (controllers.TryGetValue(instanceId, out var state))
+            {
+                if (isPressed)
+                    state.PressedButtons.Add(button);
+                else
+                    state.PressedButtons.Remove(button);
+            }
+
+            JoystickDeviceButtonChanged?.Invoke(new JoystickDeviceButton(id, guid, deviceKey, name, button, isPressed));
+        }
+
+        private void resolveDeviceMetadata(SDL_JoystickID instanceId, out string guid, out string deviceKey, out string name)
+        {
+            if (controllers.TryGetValue(instanceId, out var state))
+            {
+                guid = state.Guid;
+                deviceKey = state.DeviceKey;
+                name = state.Name;
+                return;
+            }
+
+            uint id = (uint)instanceId;
+            guid = formatJoystickGuid(instanceId);
             if (string.IsNullOrEmpty(guid))
                 guid = $"id:{id}";
 
-            string name = SDL_GetJoystickNameForID(instanceId) ?? string.Empty;
-            JoystickDeviceAxisChanged?.Invoke(new JoystickDeviceAxis(id, guid, name, axisIndex, clamped));
+            string? path = SDL_GetJoystickPathForID(instanceId);
+            deviceKey = JoystickDeviceIdentity.BuildDeviceKey(guid, null, path, id);
+            name = SDL_GetJoystickNameForID(instanceId) ?? string.Empty;
         }
 
         private static int unrepresentableJoystickButtonLogged;
@@ -170,7 +203,8 @@ namespace osu.Framework.Platform.SDL3
                 return;
 
             string name = SDL_GetJoystickNameForID(instanceId) ?? string.Empty;
-            Logger.Log($"Ignoring joystick buttons past {(int)JoystickButton.Button128} reported by \"{name}\" ({formatJoystickGuid(instanceId)}); first was index {rawIndex}. Further occurrences are not logged.");
+            Logger.Log(
+                $"Ignoring joystick buttons past {(int)JoystickButton.Button128} reported by \"{name}\" ({formatJoystickGuid(instanceId)}); first was index {rawIndex}. Further occurrences are not logged.");
         }
 
         private static string formatJoystickGuid(SDL_JoystickID instanceId)
@@ -382,10 +416,12 @@ namespace osu.Framework.Platform.SDL3
             switch (evtCbutton.type)
             {
                 case SDL_EventType.SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+                    enqueueJoystickDeviceButtonInput(evtCbutton.which, button, true);
                     enqueueJoystickButtonInput(button, true);
                     break;
 
                 case SDL_EventType.SDL_EVENT_GAMEPAD_BUTTON_UP:
+                    enqueueJoystickDeviceButtonInput(evtCbutton.which, button, false);
                     enqueueJoystickButtonInput(button, false);
                     break;
             }
@@ -409,13 +445,40 @@ namespace osu.Framework.Platform.SDL3
             if (SDL_IsGamepad(instanceID))
                 controller = SDL3Extensions.LogErrorIfFailed(SDL_OpenGamepad(instanceID));
 
-            controllers[instanceID] = new SDL3ControllerBindings(joystick, controller);
+            uint id = (uint)instanceID;
+            string guid = formatJoystickGuid(instanceID);
+            if (string.IsNullOrEmpty(guid))
+                guid = $"id:{id}";
+
+            string? serial = joystick != null ? SDL_GetJoystickSerial(joystick) : null;
+            string? path = SDL_GetJoystickPathForID(instanceID);
+            if (string.IsNullOrEmpty(path) && joystick != null)
+                path = SDL_GetJoystickPath(joystick);
+
+            string deviceKey = JoystickDeviceIdentity.BuildDeviceKey(guid, serial, path, id);
+            string name = SDL_GetJoystickNameForID(instanceID) ?? string.Empty;
+
+            controllers[instanceID] = new SDL3ControllerBindings(joystick, controller, guid, deviceKey, name);
         }
 
         private void removeJoystick(SDL_JoystickID instanceID)
         {
             if (controllers.Remove(instanceID, out var controller))
             {
+                if (controller.PressedButtons.Count > 0)
+                {
+                    foreach (var button in controller.PressedButtons)
+                    {
+                        JoystickDeviceButtonChanged?.Invoke(new JoystickDeviceButton((uint)instanceID, controller.Guid, controller.DeviceKey, controller.Name, button, false));
+
+                        bool heldElsewhere = JoystickDeviceButtonState.IsPressedByAnyOtherDevice(button, controllers.Values.Select(c => c.PressedButtons));
+                        if (!heldElsewhere)
+                            enqueueJoystickButtonInput(button, false);
+                    }
+
+                    controller.PressedButtons.Clear();
+                }
+
                 if (controller.GamepadHandle != null)
                     SDL_CloseGamepad(controller.GamepadHandle);
 
@@ -471,10 +534,12 @@ namespace osu.Framework.Platform.SDL3
             switch (evtJbutton.type)
             {
                 case SDL_EventType.SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+                    enqueueJoystickDeviceButtonInput(evtJbutton.which, button, true);
                     enqueueJoystickButtonInput(button, true);
                     break;
 
                 case SDL_EventType.SDL_EVENT_JOYSTICK_BUTTON_UP:
+                    enqueueJoystickDeviceButtonInput(evtJbutton.which, button, false);
                     enqueueJoystickButtonInput(button, false);
                     break;
             }
@@ -664,43 +729,6 @@ namespace osu.Framework.Platform.SDL3
             }
         }
 
-        private void mouseButtonFromPen(bool pressed, byte penButton, out MouseButton button, out SDL_MouseButtonFlags buttonFlag)
-        {
-            switch (penButton)
-            {
-                case 0:
-                    button = MouseButton.Left;
-                    buttonFlag = SDL_MouseButtonFlags.SDL_BUTTON_LMASK;
-                    break;
-
-                case 1:
-                    button = MouseButton.Right;
-                    buttonFlag = SDL_MouseButtonFlags.SDL_BUTTON_RMASK;
-                    break;
-
-                case 2:
-                    button = MouseButton.Middle;
-                    buttonFlag = SDL_MouseButtonFlags.SDL_BUTTON_MMASK;
-                    break;
-
-                case 3:
-                    button = MouseButton.Button1;
-                    buttonFlag = SDL_MouseButtonFlags.SDL_BUTTON_X1MASK;
-                    break;
-
-                case 4:
-                    button = MouseButton.Button2;
-                    buttonFlag = SDL_MouseButtonFlags.SDL_BUTTON_X2MASK;
-                    break;
-
-                default:
-                    Logger.Log($"unknown pen button index: {penButton}, ignoring...");
-                    button = MouseButton.Button3;
-                    buttonFlag = 0;
-                    break;
-            }
-        }
-
         #endregion
 
         /// <summary>
@@ -800,6 +828,11 @@ namespace osu.Framework.Platform.SDL3
         /// Invoked when a joystick axis changes, including device identity (not merged across devices).
         /// </summary>
         public event Action<JoystickDeviceAxis>? JoystickDeviceAxisChanged;
+
+        /// <summary>
+        /// Invoked when a joystick button changes, including device identity (not merged across devices).
+        /// </summary>
+        public event Action<JoystickDeviceButton>? JoystickDeviceButtonChanged;
 
         /// <summary>
         /// Invoked when the user presses a button on a joystick.

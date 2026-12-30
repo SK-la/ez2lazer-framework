@@ -610,6 +610,7 @@ namespace osu.Framework.Benchmarks
                     $"Post-visible update P95/max RGBA {rgba.Max(sample => sample.PostUpdateP95):F1}/{rgba.Max(sample => sample.PostUpdateMax):F1}; draw {rgba.Max(sample => sample.PostDrawP95):F1}/{rgba.Max(sample => sample.PostDrawMax):F1}; GPU {rgba.Max(sample => sample.PostGpuP95):F1}/{rgba.Max(sample => sample.PostGpuMax):F1}."));
                 Console.WriteLine(FormattableString.Invariant(
                     $"Post-visible update P95/max R8 {r8.Max(sample => sample.PostUpdateP95):F1}/{r8.Max(sample => sample.PostUpdateMax):F1}; draw {r8.Max(sample => sample.PostDrawP95):F1}/{r8.Max(sample => sample.PostDrawMax):F1}; GPU {r8.Max(sample => sample.PostGpuP95):F1}/{r8.Max(sample => sample.PostGpuMax):F1}."));
+                Console.WriteLine($"Glyph fallbacks RGBA [{string.Join(", ", rgba.Select(sample => sample.Fallbacks))}] R8 [{string.Join(", ", r8.Select(sample => sample.Fallbacks))}].");
 
                 static string join(Sample[] runs, Func<Sample, double> select)
                     => string.Join(", ", runs.Select(sample => select(sample).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)));

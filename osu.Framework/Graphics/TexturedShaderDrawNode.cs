@@ -14,6 +14,11 @@ namespace osu.Framework.Graphics
 
         protected new ITexturedShaderDrawable Source => (ITexturedShaderDrawable)base.Source;
 
+        /// <summary>
+        /// The shader currently selected for this draw node.
+        /// </summary>
+        protected IShader TextureShader => textureShader;
+
         protected TexturedShaderDrawNode(ITexturedShaderDrawable source)
             : base(source)
         {
@@ -25,6 +30,11 @@ namespace osu.Framework.Graphics
 
             textureShader = Source.TextureShader;
         }
+
+        /// <summary>
+        /// Replaces the shader chosen from <see cref="ITexturedShaderDrawable.TextureShader"/>.
+        /// </summary>
+        protected void SetTextureShader(IShader shader) => textureShader = shader;
 
         /// <summary>
         /// Binds the <see cref="IShader"/> used for rendering the texture.

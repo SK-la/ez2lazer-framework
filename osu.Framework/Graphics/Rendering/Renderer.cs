@@ -458,6 +458,12 @@ namespace osu.Framework.Graphics.Rendering
                 disposalAction.Invoke(target);
         }
 
+        internal void DisposeGlobalUniformBuffer()
+        {
+            globalUniformBuffer?.Dispose();
+            globalUniformBuffer = null;
+        }
+
         protected void DrainDisposalsAfterGpuIdle() => disposalQueue.Drain();
 
         /// <summary>

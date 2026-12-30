@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using NUnit.Framework;
 using osu.Framework.Configuration;
+using osu.Framework.Graphics.Textures;
 using osu.Framework.Testing;
 
 namespace osu.Framework.Tests.Configuration
@@ -25,6 +26,33 @@ namespace osu.Framework.Tests.Configuration
                     Assert.AreEqual(string.Empty, bindable.Default);
                     Assert.IsTrue(bindable.IsDefault);
                 }
+            }
+        }
+
+        [Test]
+        public void TestTextureResamplingDefaultsToLinear()
+        {
+            using (var storage = new TemporaryNativeStorage(Guid.NewGuid().ToString()))
+            using (var configManager = new FrameworkConfigManager(storage))
+            {
+                var bindable = configManager.GetBindable<TextureResamplingMode>(FrameworkSetting.TextureResampling);
+
+                Assert.That(bindable.Value, Is.EqualTo(TextureResamplingMode.Linear));
+                Assert.That(bindable.Default, Is.EqualTo(TextureResamplingMode.Linear));
+                Assert.That(bindable.IsDefault, Is.True);
+            }
+        }
+
+        [Test]
+        public void TestTextureResamplingSaveLoad()
+        {
+            using (var storage = new TemporaryNativeStorage(Guid.NewGuid().ToString()))
+            {
+                using (var configManager = new FrameworkConfigManager(storage))
+                    configManager.GetBindable<TextureResamplingMode>(FrameworkSetting.TextureResampling).Value = TextureResamplingMode.Bicubic;
+
+                using (var configManager = new FrameworkConfigManager(storage))
+                    Assert.That(configManager.GetBindable<TextureResamplingMode>(FrameworkSetting.TextureResampling).Value, Is.EqualTo(TextureResamplingMode.Bicubic));
             }
         }
 

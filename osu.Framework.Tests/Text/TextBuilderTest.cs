@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -132,6 +133,24 @@ namespace osu.Framework.Tests.Text
             Assert.That(builder.Characters[1].DrawRectangle.Top, Is.EqualTo(glyphA.YOffset));
             Assert.That(builder.Characters[1].DrawRectangle.Width, Is.EqualTo(glyphA.Width));
             Assert.That(builder.Characters[1].DrawRectangle.Height, Is.EqualTo(glyphA.Height));
+        }
+
+        [Test]
+        public void TestResetInvalidatesFixedWidthCache()
+        {
+            var store = new MutableTestStore(
+                new TestGlyph('m', width: 10, xAdvance: 10),
+                new TestGlyph('a', width: 4, xAdvance: 4));
+            var builder = new TextBuilder(store, fixed_width_font);
+
+            builder.AddText("a");
+            Assert.That(builder.Characters[0].XAdvance, Is.EqualTo(10));
+
+            store.SetGlyph(new TestGlyph('m', width: 20, xAdvance: 20));
+            builder.Reset();
+            builder.AddText("a");
+
+            Assert.That(builder.Characters[0].XAdvance, Is.EqualTo(20));
         }
 
         /// <summary>
@@ -682,6 +701,96 @@ namespace osu.Framework.Tests.Text
             Assert.That(builder.Characters, Is.Empty);
         }
 
+        [TestCase(" ")]
+        [TestCase("\t")]
+        public async Task TestShapedTruncationRemovesTrailingWhitespaceBeforeEllipsis(string whitespace)
+        {
+            using var outlineFont = new OutlineFont(
+                new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), "Resources"),
+                "Fonts/Roboto/Roboto")
+            {
+                Resolution = 100,
+            };
+            await outlineFont.LoadAsync().ConfigureAwait(false);
+
+            using var outlineStore = new OutlineGlyphStore(outlineFont, "Roboto-Regular", "Roboto-Regular");
+            await outlineStore.LoadFontAsync().ConfigureAwait(false);
+
+            using var shapingStore = new FontStore(new DummyRenderer(), useAtlas: false);
+            shapingStore.AddTextureSource(outlineStore);
+
+            var measuringBuilder = new TruncatingTextBuilder(shapingStore, normal_font, float.MaxValue, "\u2026");
+            Assert.That(measuringBuilder.TryShapeText($"abc{whitespace}x", out ShapedText source), Is.True);
+            Assert.That(measuringBuilder.TryShapeText("abc\u2026", out ShapedText trimmedEllipsis), Is.True);
+            Assert.That(source.Glyphs.Any(glyph => glyph.Source != null), Is.True);
+
+            float sourceWidth = measuringBuilder.MeasureShapedTextWidth(source);
+            float trimmedWidth = measuringBuilder.MeasureShapedTextWidth(trimmedEllipsis);
+            Assert.That(trimmedWidth, Is.LessThan(sourceWidth));
+
+            // The source must overflow, while "abc…" still fits after trailing whitespace is removed.
+            float maxWidth = (trimmedWidth + sourceWidth) / 2;
+
+            var builder = new TruncatingTextBuilder(shapingStore, normal_font, maxWidth, "\u2026");
+
+            ShapedText result = builder.PrepareShapedTextForLayout(source);
+
+            Assert.That(result.IsTruncated, Is.True);
+            Assert.That(result.Text, Is.EqualTo("abc\u2026"));
+
+            Assert.That(measuringBuilder.TryShapeText($"abc{whitespace}", out ShapedText noEllipsisCandidate), Is.True);
+            float noEllipsisWidth = measuringBuilder.MeasureShapedTextWidth(noEllipsisCandidate);
+
+            foreach (string? ellipsis in new[] { null, string.Empty })
+            {
+                var noEllipsisBuilder = new TruncatingTextBuilder(shapingStore, normal_font, noEllipsisWidth, ellipsis);
+                Assert.That(noEllipsisBuilder.TryShapeText($"abc{whitespace}x", out source), Is.True);
+
+                ShapedText noEllipsisResult = noEllipsisBuilder.PrepareShapedTextForLayout(source);
+
+                Assert.That(noEllipsisResult.IsTruncated, Is.True);
+                Assert.That(noEllipsisResult.Text, Is.EqualTo($"abc{whitespace}"));
+            }
+        }
+
+        [TestCase("\n")]
+        [TestCase("\r")]
+        [TestCase("\r\n")]
+        public async Task TestShapedTruncationPreservesLineBreakBeforeEllipsis(string lineBreak)
+        {
+            using var outlineFont = new OutlineFont(
+                new NamespacedResourceStore<byte[]>(new DllResourceStore(typeof(Game).Assembly), "Resources"),
+                "Fonts/Roboto/Roboto")
+            {
+                Resolution = 100,
+            };
+            await outlineFont.LoadAsync().ConfigureAwait(false);
+
+            using var outlineStore = new OutlineGlyphStore(outlineFont, "Roboto-Regular", "Roboto-Regular");
+            await outlineStore.LoadFontAsync().ConfigureAwait(false);
+
+            using var shapingStore = new FontStore(new DummyRenderer(), useAtlas: false);
+            shapingStore.AddTextureSource(outlineStore);
+
+            var measuringBuilder = new TruncatingTextBuilder(shapingStore, normal_font, float.MaxValue, "\u2026");
+            Assert.That(measuringBuilder.TryShapeText($"{lineBreak}\u2026", out ShapedText withLineBreakEllipsis), Is.True);
+            Assert.That(measuringBuilder.TryShapeText($"{lineBreak}x\u2026", out ShapedText overflowingCandidate), Is.True);
+            Assert.That(measuringBuilder.TryShapeText($"{lineBreak}xxxxxxxx\u2026", out ShapedText overflowingText), Is.True);
+            Assert.That(withLineBreakEllipsis.Glyphs.Any(glyph => glyph.Source != null), Is.True);
+
+            float maxWidth = measuringBuilder.MeasureShapedTextWidth(withLineBreakEllipsis);
+            Assert.That(measuringBuilder.MeasureShapedTextWidth(overflowingCandidate), Is.GreaterThan(maxWidth));
+            Assert.That(measuringBuilder.MeasureShapedTextWidth(overflowingText), Is.GreaterThan(maxWidth));
+
+            var builder = new TruncatingTextBuilder(shapingStore, normal_font, maxWidth, "\u2026");
+            Assert.That(builder.TryShapeText($"{lineBreak}xxxxxxxx", out ShapedText source), Is.True);
+
+            ShapedText result = builder.PrepareShapedTextForLayout(source);
+
+            Assert.That(result.IsTruncated, Is.True);
+            Assert.That(result.Text, Is.EqualTo($"{lineBreak}\u2026"));
+        }
+
         [TearDown]
         public void TearDown()
         {
@@ -694,6 +803,24 @@ namespace osu.Framework.Tests.Text
         /// </summary>
         /// <param name="glyph">The glyph to return the trimmed baseline for.</param>
         private float getTrimmedBaseline(ITexturedCharacterGlyph glyph) => glyph.Baseline - glyph.YOffset;
+
+        private class MutableTestStore : ITexturedGlyphLookupStore
+        {
+            private readonly Dictionary<char, ITexturedCharacterGlyph> glyphs = new Dictionary<char, ITexturedCharacterGlyph>();
+
+            public MutableTestStore(params TestGlyph[] glyphs)
+            {
+                foreach (var glyph in glyphs)
+                    this.glyphs[glyph.Character] = glyph;
+            }
+
+            public void SetGlyph(TestGlyph glyph) => glyphs[glyph.Character] = glyph;
+
+            public ITexturedCharacterGlyph? Get(string? fontName, char character)
+                => glyphs.TryGetValue(character, out var glyph) ? glyph : null;
+
+            public Task<ITexturedCharacterGlyph?> GetAsync(string fontName, char character) => throw new NotImplementedException();
+        }
 
         private class TestStore : ITexturedGlyphLookupStore
         {
@@ -751,7 +878,15 @@ namespace osu.Framework.Tests.Text
 
             private readonly float glyphKerning;
 
-            public TestGlyph(char character, float xOffset = 0, float yOffset = 0, float xAdvance = 0, float width = 0, float baseline = 0, float height = 0, float kerning = 0, string? fontName = null)
+            public TestGlyph(char character,
+                             float xOffset = 0,
+                             float yOffset = 0,
+                             float xAdvance = 0,
+                             float width = 0,
+                             float baseline = 0,
+                             float height = 0,
+                             float kerning = 0,
+                             string? fontName = null)
             {
                 glyphKerning = kerning;
                 Character = character;

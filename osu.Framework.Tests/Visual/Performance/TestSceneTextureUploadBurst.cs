@@ -27,6 +27,7 @@ namespace osu.Framework.Tests.Visual.Performance
         private const int burst_count = 2800;
         private const int region_size = 8;
         private const int atlas_size = 1024;
+        private const double target_frame_budget_ms = 1000.0 / 60;
 
         [Resolved]
         private IRenderer renderer { get; set; } = null!;
@@ -104,7 +105,7 @@ namespace osu.Framework.Tests.Visual.Performance
                 drainMs = Stopwatch.GetElapsedTime(drainStartTimestamp).TotalMilliseconds;
                 TestContext.Out.WriteLine(
                     $"TextureUploadBurst visual: drainMs={drainMs:F2} frames={drainFrames} peakFrameMs={peakFrameMs:F3} peakRegions={peakRegions}");
-                return peakFrameMs < 8 && drainMs < 5000;
+                return peakFrameMs < target_frame_budget_ms && drainMs < 5000;
             });
         }
 

@@ -59,11 +59,22 @@ namespace osu.Framework.Graphics.Rendering.Deferred
             CompleteInitialisation();
         }
 
+        internal void InitialiseOffline(uint width, uint height, bool depth, GraphicsBackend backend, bool debug = false)
+        {
+            initialiseDevice(new VeldridDevice(width, height, depth, backend, debug));
+            CompleteInitialisation();
+        }
+
         internal void DisposeOffline()
         {
             VeldridDevice.WaitForGpu();
             WaitUntilIdle();
+            DisposeGlobalUniformBuffer();
             glyphArrayBatch?.Dispose();
+            DrainDisposalsAfterGpuIdle();
+            Context.UniformBufferManager.DisposeAfterGpuIdle();
+            Context.VertexManager.DisposeAfterGpuIdle();
+            DrainDisposalsAfterGpuIdle();
             Graphics.DisposeAfterGpuIdle();
             texturePool.DisposeAfterGpuIdle();
             glyphStagingRing.Dispose();

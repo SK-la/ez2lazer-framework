@@ -4,6 +4,8 @@
 #nullable disable
 
 using System;
+using System.Collections.Generic;
+using osu.Framework.Input;
 using SDL;
 using static SDL.SDL3;
 
@@ -17,6 +19,10 @@ namespace osu.Framework.Platform.SDL3
     {
         public readonly SDL_Joystick* JoystickHandle;
         public readonly SDL_Gamepad* GamepadHandle;
+        public readonly string Guid;
+        public readonly string DeviceKey;
+        public readonly string Name;
+        public readonly HashSet<JoystickButton> PressedButtons = new HashSet<JoystickButton>();
 
         /// <summary>
         /// Bindings returned from <see cref="SDL_GetGamepadBindings(SDL_Gamepad*)"/>.
@@ -24,10 +30,13 @@ namespace osu.Framework.Platform.SDL3
         /// </summary>
         public SDL_GamepadBinding[] Bindings;
 
-        public SDL3ControllerBindings(SDL_Joystick* joystickHandle, SDL_Gamepad* gamepadHandle)
+        public SDL3ControllerBindings(SDL_Joystick* joystickHandle, SDL_Gamepad* gamepadHandle, string guid, string deviceKey, string name)
         {
             JoystickHandle = joystickHandle;
             GamepadHandle = gamepadHandle;
+            Guid = guid ?? string.Empty;
+            DeviceKey = string.IsNullOrEmpty(deviceKey) ? Guid : deviceKey;
+            Name = name ?? string.Empty;
 
             PopulateBindings();
         }

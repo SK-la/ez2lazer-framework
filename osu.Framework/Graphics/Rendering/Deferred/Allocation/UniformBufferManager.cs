@@ -110,6 +110,12 @@ namespace osu.Framework.Graphics.Rendering.Deferred.Allocation
             mappedBuffers.Clear();
         }
 
+        public void DisposeAfterGpuIdle()
+        {
+            Commit();
+            uniformBufferPool.DisposeAfterGpuIdle();
+        }
+
         /// <summary>
         /// Prepares this <see cref="UniformBufferManager"/> for a new frame.
         /// </summary>

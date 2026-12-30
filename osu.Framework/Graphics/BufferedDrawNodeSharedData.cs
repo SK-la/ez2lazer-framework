@@ -85,6 +85,8 @@ namespace osu.Framework.Graphics
         /// </summary>
         public IFrameBuffer MainBuffer => mainBuffer ??= renderer.CreateFrameBuffer(textureFormat, mainBufferFormats, filterMode);
 
+        internal Texture MainBufferTexture => mainBuffer?.Texture;
+
         public void Initialise(IRenderer renderer)
         {
             this.renderer = renderer;

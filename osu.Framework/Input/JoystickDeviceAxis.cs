@@ -14,9 +14,14 @@ namespace osu.Framework.Input
         public readonly uint InstanceId;
 
         /// <summary>
-        /// 设备 GUID 字符串（跨会话相对稳定；两台同型号仍可不同）。
+        /// 设备型号 GUID 字符串（同型号设备通常相同）。
         /// </summary>
         public readonly string Guid;
+
+        /// <summary>
+        /// 稳定设备唯一键（由 GUID + Serial/Path 派生，用于区分同型号多台设备）。
+        /// </summary>
+        public readonly string DeviceKey;
 
         /// <summary>
         /// 人类可读设备名。
@@ -34,9 +39,15 @@ namespace osu.Framework.Input
         public readonly float Value;
 
         public JoystickDeviceAxis(uint instanceId, string? guid, string? name, int axisIndex, float value)
+            : this(instanceId, guid, guid, name, axisIndex, value)
+        {
+        }
+
+        public JoystickDeviceAxis(uint instanceId, string? guid, string? deviceKey, string? name, int axisIndex, float value)
         {
             InstanceId = instanceId;
             Guid = guid ?? string.Empty;
+            DeviceKey = string.IsNullOrEmpty(deviceKey) ? Guid : deviceKey;
             Name = name ?? string.Empty;
             AxisIndex = axisIndex;
             Value = value;

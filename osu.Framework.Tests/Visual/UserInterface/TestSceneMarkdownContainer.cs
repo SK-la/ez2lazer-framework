@@ -175,21 +175,39 @@ The greedy mode using the character - (e.g {{- or -}}), removes any whitespace, 
         }
 
         [Test]
-        public void TestMarkdownFromInternet()
+        public void TestMarkdownFromWebRequest()
         {
             WebRequest req = null;
+            Task requestTask = null;
+            Exception requestFailure = null;
 
-            AddStep("MarkdownFromInternet", () =>
+            AddStep("MarkdownFromWebRequest", () =>
             {
-                req = new WebRequest("https://raw.githubusercontent.com/ppy/osu-wiki/master/wiki/Skinning/skin.ini/en.md");
+                bool useLocalHttpBin = Environment.GetEnvironmentVariable("OSU_TESTS_LOCAL_HTTPBIN") == "1";
+                req = new WebRequest(useLocalHttpBin
+                    ? "http://127.0.0.1:8080/anything"
+                    : "https://raw.githubusercontent.com/ppy/osu-wiki/master/wiki/Skinning/skin.ini/en.md")
+                {
+                    AllowInsecureRequests = useLocalHttpBin,
+                };
                 req.Finished += () => Schedule(() => markdownContainer.Text = req.GetResponseString());
 
-                Task.Run(() => req.PerformAsync());
+                requestTask = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await req.PerformAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception exception)
+                    {
+                        requestFailure = exception;
+                    }
+                });
             });
 
-            AddUntilStep("wait for request completed", () => req.Completed);
+            AddUntilStep("wait for request completed", () => requestTask.IsCompleted && (requestFailure != null || !string.IsNullOrEmpty(markdownContainer.Text)));
 
-            AddAssert("ensure content", () => !string.IsNullOrEmpty(markdownContainer.Text));
+            AddAssert("ensure content", () => req.Completed && requestFailure == null && !string.IsNullOrEmpty(markdownContainer.Text));
         }
 
         [Test]

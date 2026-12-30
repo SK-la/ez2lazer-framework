@@ -187,12 +187,19 @@ namespace osu.Framework.Graphics.Veldrid
             CompleteInitialisation();
         }
 
+        internal void InitialiseOffline(uint width, uint height, bool depth, GraphicsBackend backend, bool debug = false)
+        {
+            initialiseDevice(new VeldridDevice(width, height, depth, backend, debug));
+            CompleteInitialisation();
+        }
+
         internal void WaitForGpu() => veldridDevice.WaitForGpu();
 
         internal void DisposeOffline()
         {
             WaitForGpu();
             WaitUntilIdle();
+            DisposeGlobalUniformBuffer();
             linearIndexBuffer?.Dispose();
             quadIndexBuffer?.Dispose();
             glyphArrayBatch?.Dispose();
@@ -414,7 +421,10 @@ namespace osu.Framework.Graphics.Veldrid
             => uniformBufferResetList.Add(buffer);
 
         public void GenerateMipmaps(VeldridTexture texture)
-            => graphicsPipeline.GenerateMipmaps(texture);
+        {
+            ensureTextureUploadPipelineBegan();
+            textureUploadPipeline.GenerateMipmaps(texture);
+        }
 
         public void GenerateMipmaps(global::Veldrid.Texture texture)
         {

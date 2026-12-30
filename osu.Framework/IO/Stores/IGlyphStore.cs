@@ -10,6 +10,8 @@ namespace osu.Framework.IO.Stores
     internal interface IGlyphCoverageSource
     {
         GlyphCoverageUpload? GetCoverage(int codepoint);
+
+        GlyphCoverageUpload? GetCoverage(int codepoint, float rasterResolution) => GetCoverage(codepoint);
     }
 
     /// <summary>
@@ -66,5 +68,9 @@ namespace osu.Framework.IO.Stores
         TextureUpload? GetGlyphTexture(uint glyphIndex);
 
         GlyphCoverageUpload? GetGlyphCoverage(uint glyphIndex);
+
+        GlyphCoverageUpload? GetGlyphCoverage(uint glyphIndex, float rasterResolution) => GetGlyphCoverage(glyphIndex);
+
+        TextureUpload? GetGlyphTexture(uint glyphIndex, float rasterResolution) => GetGlyphTexture(glyphIndex);
     }
 }

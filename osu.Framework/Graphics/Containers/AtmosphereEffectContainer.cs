@@ -10,14 +10,14 @@ using osuTK.Graphics;
 namespace osu.Framework.Graphics.Containers
 {
     /// <summary>
-    /// Applies animated weather to its children. Place around a background, a playfield, or the whole scene.
+    /// Applies animated atmosphere to its children. Place around a background, a playfield, or the whole scene.
     /// Inactive effects draw children directly without allocating or rendering a framebuffer.
     /// </summary>
     /// <remarks>
     /// The caller supplies <see cref="IsGameplay"/>; the framework does not infer game-specific screen types.
-    /// Input and child lifetimes are unchanged when weather is switched. Set properties on the update thread.
+    /// Input and child lifetimes are unchanged when atmosphere is switched. Set properties on the update thread.
     /// </remarks>
-    public partial class WeatherEffectContainer : Container, IBufferedDrawable
+    public partial class AtmosphereEffectContainer : Container, IBufferedDrawable
     {
         private readonly BufferedDrawNodeSharedData sharedData = new BufferedDrawNodeSharedData(clipToRootNode: false);
         private IShader textureShader = null!;
@@ -28,10 +28,11 @@ namespace osu.Framework.Graphics.Containers
         private IShader risingParticlesShader = null!;
         private IShader firefliesShader = null!;
         private IShader rainOnWaterShader = null!;
+        private IShader blackHoleShader = null!;
 
-        private WeatherEffect effect;
+        private AtmosphereEffect effect;
 
-        public WeatherEffect Effect
+        public AtmosphereEffect Effect
         {
             get => effect;
             set
@@ -43,13 +44,13 @@ namespace osu.Framework.Graphics.Containers
                     return;
 
                 effect = value;
-                invalidateWeather();
+                invalidateAtmosphere();
             }
         }
 
-        private WeatherEffectScope scope;
+        private AtmosphereEffectScope scope;
 
-        public WeatherEffectScope Scope
+        public AtmosphereEffectScope Scope
         {
             get => scope;
             set
@@ -61,7 +62,7 @@ namespace osu.Framework.Graphics.Containers
                     return;
 
                 scope = value;
-                invalidateWeather();
+                invalidateAtmosphere();
             }
         }
 
@@ -79,14 +80,14 @@ namespace osu.Framework.Graphics.Containers
                     return;
 
                 isGameplay = value;
-                invalidateWeather();
+                invalidateAtmosphere();
             }
         }
 
         private float intensity = 1;
 
         /// <summary>
-        /// Overall strength. Zero bypasses weather completely.
+        /// Overall strength. Zero bypasses atmosphere completely.
         /// </summary>
         public float Intensity
         {
@@ -98,7 +99,7 @@ namespace osu.Framework.Graphics.Containers
                     return;
 
                 intensity = value;
-                invalidateWeather();
+                invalidateAtmosphere();
             }
         }
 
@@ -214,6 +215,7 @@ namespace osu.Framework.Graphics.Containers
                 ValidateFinite(value.SwayAmplitude);
                 validateParticleSizes(value.MinSize, value.MaxSize);
                 ValidateFinite(value.BreathingAmplitude);
+                ValidateUnitInterval(value.ExtinguishRandomness);
                 ValidateColour(value.BaseColour);
                 ValidateFinite(value.ColourVariation);
                 risingParticles = value;
@@ -260,8 +262,46 @@ namespace osu.Framework.Graphics.Containers
             }
         }
 
-        public bool IsEffectActive => Effect != WeatherEffect.None && Intensity > 0
-                                                                   && (Scope == WeatherEffectScope.Global || (Scope == WeatherEffectScope.Gameplay) == IsGameplay);
+        private BlackHoleSettings blackHole = BlackHoleSettings.Default;
+
+        /// <summary>
+        /// Settings for a centred black hole with an animated accretion disc and lensing distortion.
+        /// </summary>
+        public BlackHoleSettings BlackHole
+        {
+            get => blackHole;
+            set
+            {
+                ValidateFinite(value.Radius);
+                ValidateFinite(value.DiskWidth);
+                ValidateFinite(value.DiskBrightness);
+                ValidateFinite(value.LensingStrength);
+                ValidateFinite(value.ResolutionScale);
+                ValidateUnitInterval(value.CentreX);
+                ValidateUnitInterval(value.CentreY);
+
+                if (value.Radius < 0)
+                    throw new ArgumentOutOfRangeException(nameof(value), value.Radius, "Radius must be non-negative.");
+
+                if (value.DiskWidth < 0)
+                    throw new ArgumentOutOfRangeException(nameof(value), value.DiskWidth, "DiskWidth must be non-negative.");
+
+                if (value.DiskBrightness < 0)
+                    throw new ArgumentOutOfRangeException(nameof(value), value.DiskBrightness, "DiskBrightness must be non-negative.");
+
+                if (value.LensingStrength < 0)
+                    throw new ArgumentOutOfRangeException(nameof(value), value.LensingStrength, "LensingStrength must be non-negative.");
+
+                if (value.ResolutionScale < 0.5f || value.ResolutionScale > 1f)
+                    throw new ArgumentOutOfRangeException(nameof(value), value.ResolutionScale, "ResolutionScale must be between 0.5 and 1.");
+
+                blackHole = value;
+                Invalidate(Invalidation.DrawNode);
+            }
+        }
+
+        public bool IsEffectActive => Effect != AtmosphereEffect.None && Intensity > 0
+                                                                   && (Scope == AtmosphereEffectScope.Global || (Scope == AtmosphereEffectScope.Gameplay) == IsGameplay);
 
         private double elapsedSeconds;
         internal double AnimationTime => PreviewTime ?? elapsedSeconds;
@@ -269,7 +309,7 @@ namespace osu.Framework.Graphics.Containers
         IShader ITexturedShaderDrawable.TextureShader => textureShader;
         Color4 IBufferedDrawable.BackgroundColour => Color4.Transparent;
         DrawColourInfo? IBufferedDrawable.FrameBufferDrawColour => base.DrawColourInfo;
-        Vector2 IBufferedDrawable.FrameBufferScale => Vector2.One;
+        Vector2 IBufferedDrawable.FrameBufferScale => Effect == AtmosphereEffect.BlackHole && BlackHole.Radius > 0 ? new Vector2(BlackHole.ResolutionScale) : Vector2.One;
 
         // When buffered, apply the container colour once at composition, rather than once per child and again at composition.
         public override DrawColourInfo DrawColourInfo => IsEffectActive ? new DrawColourInfo(Color4.White, base.DrawColourInfo.Blending) : base.DrawColourInfo;
@@ -285,6 +325,7 @@ namespace osu.Framework.Graphics.Containers
             risingParticlesShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.RISING_PARTICLES);
             firefliesShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.FIREFLIES);
             rainOnWaterShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.RAIN_ON_WATER);
+            blackHoleShader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.BLACK_HOLE);
         }
 
         protected override void Update()
@@ -297,11 +338,11 @@ namespace osu.Framework.Graphics.Containers
             if (!PreviewTime.HasValue)
                 elapsedSeconds += Math.Max(0, Time.Elapsed) / 1000 * AnimationSpeed;
 
-            // Children may animate even when the weather's own clock is paused.
+            // Children may animate even when the atmosphere's own clock is paused.
             Invalidate(Invalidation.DrawNode);
         }
 
-        private void invalidateWeather() => Invalidate(Invalidation.DrawNode | Invalidation.Colour);
+        private void invalidateAtmosphere() => Invalidate(Invalidation.DrawNode | Invalidation.Colour);
 
         internal static void ValidateFinite(float value)
         {
@@ -310,7 +351,7 @@ namespace osu.Framework.Graphics.Containers
         }
 
         /// <summary>
-        /// Spawn-threshold parameters use <c>step(hash, value)</c> in the weather shaders; outside [0, 1] the threshold is saturated.
+        /// Spawn-threshold parameters use <c>step(hash, value)</c> in the atmosphere shaders; outside [0, 1] the threshold is saturated.
         /// </summary>
         internal static void ValidateUnitInterval(float value)
         {
@@ -337,7 +378,7 @@ namespace osu.Framework.Graphics.Containers
             ValidateFinite(colour.A);
         }
 
-        protected override DrawNode CreateDrawNode() => new WeatherEffectDrawNode(this, sharedData);
+        protected override DrawNode CreateDrawNode() => new AtmosphereEffectDrawNode(this, sharedData);
 
         protected override void Dispose(bool isDisposing)
         {

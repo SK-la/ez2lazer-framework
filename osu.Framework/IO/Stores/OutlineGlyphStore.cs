@@ -231,15 +231,19 @@ namespace osu.Framework.IO.Stores
             return new CharacterGlyph(codepoint, metrics.XOffset, metrics.YOffset, metrics.XAdvance, metrics.Baseline, this, Font.HasColourGlyphs);
         }
 
-        internal GlyphCoverageUpload? GetCoverage(int codepoint)
+        internal GlyphCoverageUpload? GetCoverage(int codepoint) => GetCoverage(codepoint, 0);
+
+        internal GlyphCoverageUpload? GetCoverage(int codepoint, float rasterResolution)
         {
             if (Volatile.Read(ref isDisposed) != 0 || !Rune.IsValid(codepoint) || Font.HasColourGlyphs)
                 return null;
 
-            return Font.RasterizeGlyphCoverage(Font.GetGlyphIndex(codepoint), rawVariation, usePooledCoverageBuffers);
+            return Font.RasterizeGlyphCoverage(Font.GetGlyphIndex(codepoint), rawVariation, rasterResolution, usePooledCoverageBuffers);
         }
 
         GlyphCoverageUpload? IGlyphCoverageSource.GetCoverage(int codepoint) => GetCoverage(codepoint);
+
+        GlyphCoverageUpload? IGlyphCoverageSource.GetCoverage(int codepoint, float rasterResolution) => GetCoverage(codepoint, rasterResolution);
 
         internal IReadOnlyList<ShapedGlyphData>? Shape(string text)
         {
@@ -291,19 +295,25 @@ namespace osu.Framework.IO.Stores
         }
 
         TextureUpload? IGlyphIndexStore.GetGlyphTexture(uint glyphIndex)
+            => ((IGlyphIndexStore)this).GetGlyphTexture(glyphIndex, 0);
+
+        TextureUpload? IGlyphIndexStore.GetGlyphTexture(uint glyphIndex, float rasterResolution)
         {
             if (Volatile.Read(ref isDisposed) != 0)
                 return null;
 
-            return Font.RasterizeGlyph(glyphIndex, rawVariation);
+            return Font.RasterizeGlyph(glyphIndex, rawVariation, rasterResolution);
         }
 
         GlyphCoverageUpload? IGlyphIndexStore.GetGlyphCoverage(uint glyphIndex)
+            => ((IGlyphIndexStore)this).GetGlyphCoverage(glyphIndex, 0);
+
+        GlyphCoverageUpload? IGlyphIndexStore.GetGlyphCoverage(uint glyphIndex, float rasterResolution)
         {
             if (Volatile.Read(ref isDisposed) != 0 || Font.HasColourGlyphs)
                 return null;
 
-            return Font.RasterizeGlyphCoverage(glyphIndex, rawVariation, usePooledCoverageBuffers);
+            return Font.RasterizeGlyphCoverage(glyphIndex, rawVariation, rasterResolution, usePooledCoverageBuffers);
         }
 
         public int GetKerning(char left, char right) => GetKerning(left, (int)right);

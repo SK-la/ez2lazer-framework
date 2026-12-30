@@ -5,7 +5,7 @@ using osuTK.Graphics;
 
 namespace osu.Framework.Graphics.Containers
 {
-    public enum WeatherEffect
+    public enum AtmosphereEffect
     {
         None,
         DesertHeat,
@@ -15,9 +15,10 @@ namespace osu.Framework.Graphics.Containers
         RisingParticles,
         Fireflies,
         RainOnWater,
+        BlackHole,
     }
 
-    public enum WeatherEffectScope
+    public enum AtmosphereEffectScope
     {
         Global,
         Gameplay,
@@ -61,11 +62,26 @@ namespace osu.Framework.Graphics.Containers
     /// <summary>
     /// <see cref="Density"/> is a unit-interval cell occupancy threshold.
     /// <see cref="SwayAmplitude"/>, <see cref="MinSize"/> and <see cref="MaxSize"/> are in screen pixels.
-    /// <see cref="BreathingAmplitude"/> scales the breathing modulation. <see cref="ColourVariation"/> mixes <see cref="BaseColour"/> toward procedural variation.
+    /// <see cref="BreathingAmplitude"/> scales the breathing modulation. <see cref="ExtinguishRandomness"/> controls the random travel distance before a particle fades out and reappears. <see cref="ColourVariation"/> mixes <see cref="BaseColour"/> toward procedural variation.
     /// </summary>
-    public readonly record struct RisingParticlesSettings(float Density, float SwayAmplitude, float MinSize, float MaxSize, float BreathingAmplitude, Color4 BaseColour, float ColourVariation)
+    public readonly record struct RisingParticlesSettings(
+        float Density,
+        float SwayAmplitude,
+        float MinSize,
+        float MaxSize,
+        float BreathingAmplitude,
+        Color4 BaseColour,
+        float ColourVariation)
     {
-        public static RisingParticlesSettings Default => new RisingParticlesSettings(0.35f, 16, 1, 3.5f, 0.3f, new Color4(0.65f, 0.9f, 0.72f, 0.8f), 0.15f);
+        public float ExtinguishRandomness { get; init; } = 1;
+
+        public RisingParticlesSettings(float Density, float SwayAmplitude, float MinSize, float MaxSize, float BreathingAmplitude, Color4 BaseColour, float ColourVariation, float ExtinguishRandomness)
+            : this(Density, SwayAmplitude, MinSize, MaxSize, BreathingAmplitude, BaseColour, ColourVariation)
+        {
+            this.ExtinguishRandomness = ExtinguishRandomness;
+        }
+
+        public static RisingParticlesSettings Default => new RisingParticlesSettings(0.35f, 16, 1, 3.5f, 0.3f, new Color4(0.65f, 0.9f, 0.72f, 0.8f), 0.15f, 1);
     }
 
     /// <summary>
@@ -83,5 +99,19 @@ namespace osu.Framework.Graphics.Containers
     public readonly record struct RainOnWaterSettings(float Density, float RippleSize, float RefractionStrength)
     {
         public static RainOnWaterSettings Default => new RainOnWaterSettings(0.35f, 60, 0.35f);
+    }
+
+    /// <summary>
+    /// Black hole event-horizon radius and accretion-disc appearance in screen pixels, followed by gravitational lensing strength.
+    /// All values must be non-negative. A zero <see cref="Radius"/> disables the effect while keeping the selected effect stable for tuning.
+    /// A zero <see cref="DiskBrightness"/> hides the disc while retaining the event horizon and background lensing.
+    /// <see cref="CentreX"/> and <see cref="CentreY"/> locate the lens in normalized container coordinates.
+    /// <see cref="ResolutionScale"/> controls the buffered sampling resolution from 0.5 to 1.0.
+    /// </summary>
+    public readonly record struct BlackHoleSettings(float Radius, float DiskWidth, float DiskBrightness, float LensingStrength, float CentreX = 0.5f, float CentreY = 0.5f, bool AccretionDiskEnabled = true)
+    {
+        public float ResolutionScale { get; init; } = 0.75f;
+
+        public static BlackHoleSettings Default => new BlackHoleSettings(120, 24, 1.4f, 0.6f);
     }
 }

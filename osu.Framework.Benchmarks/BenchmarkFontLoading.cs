@@ -6,6 +6,9 @@ using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using BenchmarkDotNet.Attributes;
+using BenchmarkDotNet.Configs;
+using BenchmarkDotNet.Filters;
+using BenchmarkDotNet.Running;
 using NUnit.Framework;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics.Rendering.Dummy;
@@ -17,6 +20,7 @@ using osu.Framework.Text;
 
 namespace osu.Framework.Benchmarks
 {
+    [Config(typeof(BenchmarkFontLoadingConfig))]
     public class BenchmarkFontLoading : BenchmarkTest
     {
         private NamespacedResourceStore<byte[]> baseResources = null!;
@@ -117,6 +121,26 @@ namespace osu.Framework.Benchmarks
                     if (remainingCount-- == 0)
                         return;
                 }
+            }
+        }
+    }
+
+    public class BenchmarkFontLoadingConfig : ManualConfig
+    {
+        public BenchmarkFontLoadingConfig()
+        {
+            AddFilter(new NoCacheFetchCountFilter());
+        }
+
+        private class NoCacheFetchCountFilter : IFilter
+        {
+            public bool Predicate(BenchmarkCase benchmarkCase)
+            {
+                if (benchmarkCase.Descriptor.Type != typeof(BenchmarkFontLoading)
+                    || benchmarkCase.Descriptor.WorkloadMethod.Name != nameof(BenchmarkFontLoading.BenchmarkNoCache))
+                    return true;
+
+                return benchmarkCase.Parameters["FetchCount"] is int fetchCount && fetchCount <= 100;
             }
         }
     }

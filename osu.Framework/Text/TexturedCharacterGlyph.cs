@@ -16,8 +16,8 @@ namespace osu.Framework.Text
         public float Baseline => glyph.Baseline * Scale;
         public int Codepoint => glyph.Codepoint;
         public char Character => glyph.Character;
-        public float Width => Texture.Width * Scale;
-        public float Height => Texture.Height * Scale;
+        public float Width => (layoutWidth ?? Texture.Width) * Scale;
+        public float Height => (layoutHeight ?? Texture.Height) * Scale;
 
         /// <summary>
         /// An adjustment factor in scale. This is applied to all other returned metric properties.
@@ -30,6 +30,8 @@ namespace osu.Framework.Text
         public bool HasColour => glyph.HasColour;
 
         private readonly CharacterGlyph glyph;
+        private readonly float? layoutWidth;
+        private readonly float? layoutHeight;
 
         /// <summary>
         /// Create a new <see cref="TexturedCharacterGlyph"/> instance.
@@ -38,10 +40,17 @@ namespace osu.Framework.Text
         /// <param name="texture">The texture.</param>
         /// <param name="scale">A scale factor to apply to exposed glyph metrics.</param>
         public TexturedCharacterGlyph(CharacterGlyph glyph, Texture texture, float scale = 1)
+            : this(glyph, texture, scale, null, null)
+        {
+        }
+
+        internal TexturedCharacterGlyph(CharacterGlyph glyph, Texture texture, float scale, float? layoutWidth, float? layoutHeight)
         {
             this.glyph = glyph;
             Scale = scale;
             Texture = texture;
+            this.layoutWidth = layoutWidth;
+            this.layoutHeight = layoutHeight;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

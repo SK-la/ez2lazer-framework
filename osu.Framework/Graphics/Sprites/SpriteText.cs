@@ -64,6 +64,8 @@ namespace osu.Framework.Graphics.Sprites
         // Font-store policy plus default shader; does not imply every glyph in the line uses the array (see UsesGlyphTextureArrayLayout).
         internal bool ShouldUseGlyphTextureArray => UsesDefaultTextureShader && store?.UsesGlyphTextureArray == true;
 
+        private bool usesFontStoreGlyphTextureArray => ShouldUseGlyphTextureArray && !usesCustomGlyphLookupStore();
+
         // Entire laid-out line drew from GlyphAtlasRegion; draw node may batch into the R8 array shader path.
         internal bool UsesGlyphTextureArrayLayout { get; private set; }
 
@@ -87,6 +89,7 @@ namespace osu.Framework.Graphics.Sprites
             AddLayout(charactersCache);
             AddLayout(shadowOffsetCache);
             AddLayout(textBuilderCache);
+            AddLayout(customGlyphLookupStoreCache);
         }
 
         [BackgroundDependencyLoader]
@@ -113,6 +116,22 @@ namespace osu.Framework.Graphics.Sprites
 
         private int glyphsBuiltAtGeneration = -1;
         private int glyphLayoutGeneration;
+        private GlyphRasterLod.Tracker lodTracker;
+        private int committedRasterResolution;
+        private int pendingRasterResolution;
+        private int lookupRasterResolution;
+
+        internal bool DisableRasterLod { get; set; }
+
+        internal int CommittedRasterResolution => committedRasterResolution;
+
+        internal int PendingRasterResolution => pendingRasterResolution;
+
+        internal float RasterLodScale => lodTracker.Initialised ? lodTracker.CommittedScale : 1f;
+
+        internal int RasterLodCommitCount => lodTracker.CommitCount;
+
+        internal IReadOnlyList<TextBuilderGlyph> CharactersForLodTesting => characters;
 
         public override bool UpdateSubTree()
         {
@@ -126,10 +145,12 @@ namespace osu.Framework.Graphics.Sprites
                 invalidate(true, true);
             }
 
-            if (charactersCache.IsValid && glyphTextureArrayModeInitialised && glyphTextureArrayRequestedMode != ShouldUseGlyphTextureArray)
+            if (charactersCache.IsValid && glyphTextureArrayModeInitialised && glyphTextureArrayRequestedMode != usesFontStoreGlyphTextureArray)
                 invalidate(true, true);
 
-            if (IsGlyphDrawReady && glyphTextureArrayModeInitialised && glyphTextureArrayRequestedMode && ShouldUseGlyphTextureArray)
+            updateRasterLod();
+
+            if (IsGlyphDrawReady && glyphTextureArrayModeInitialised && glyphTextureArrayRequestedMode && usesFontStoreGlyphTextureArray)
                 FontStore.NoteGlyphDrawReady();
 
             if (!charactersCache.IsValid && store != null && !string.IsNullOrEmpty(displayedText))
@@ -150,6 +171,27 @@ namespace osu.Framework.Graphics.Sprites
                 ensureGlyphArrayShader();
 
             return base.UpdateSubTree();
+        }
+
+        protected override bool OnInvalidate(Invalidation invalidation, InvalidationSource source)
+        {
+            bool result = base.OnInvalidate(invalidation, source);
+
+            // Parent layout can drop the character cache after this text has already
+            // marked itself ready. Local invalidate() also drops that cache before
+            // raising RequiredParentSizeToFit. Unrelated flags must leave readiness alone.
+            if (charactersCache.IsValid || !IsGlyphDrawReady)
+                return result;
+
+            bool parentLayoutInvalidation = source == InvalidationSource.Parent
+                                            && (invalidation & (Invalidation.DrawSize | Invalidation.Presence)) != 0;
+            bool localLayoutInvalidation = source == InvalidationSource.Self;
+
+            if (!parentLayoutInvalidation && !localLayoutInvalidation)
+                return result;
+
+            IsGlyphDrawReady = false;
+            return true;
         }
 
         protected override void LoadComplete()
@@ -222,7 +264,7 @@ namespace osu.Framework.Graphics.Sprites
         private bool allowMultiline = true;
 
         /// <summary>
-        /// True if the text should be wrapped if it gets too wide. Note that \n does NOT cause a line break. If you need explicit line breaks, use <see cref="TextFlowContainer"/> instead.
+        /// True if the text should be wrapped if it gets too wide. Explicit line breaks are preserved when text shaping is available.
         /// </summary>
         /// <remarks>
         /// If enabled, <see cref="Truncate"/> will be disabled.
@@ -542,6 +584,23 @@ namespace osu.Framework.Graphics.Sprites
             }
         }
 
+        internal bool HasValidCharacterLayout => charactersCache.IsValid;
+
+        /// <summary>
+        /// Glyphs for the draw snapshot. An invalidated layout keeps the last committed line
+        /// instead of running another layout that can miss the frame budget.
+        /// </summary>
+        internal List<TextBuilderGlyph> CharactersForDraw
+        {
+            get
+            {
+                if (!charactersCache.IsValid)
+                    return charactersBacking;
+
+                return characters;
+            }
+        }
+
         /// <summary>
         /// Compute character textures and positions.
         /// </summary>
@@ -553,7 +612,9 @@ namespace osu.Framework.Graphics.Sprites
             if (store == null)
                 return;
 
-            bool useGlyphTextureArray = ShouldUseGlyphTextureArray;
+            // Custom bitmap stores ignore FontStore lookups. R8 preparation keyed by Font.FontName
+            // would otherwise defer the first layout and leave auto-size at 0.
+            bool useGlyphTextureArray = usesFontStoreGlyphTextureArray;
 
             if (useGlyphTextureArray)
                 ensureGlyphArrayShader();
@@ -564,6 +625,7 @@ namespace osu.Framework.Graphics.Sprites
             if (charactersCache.IsValid)
                 return;
 
+            lookupRasterResolution = committedRasterResolution;
             int layoutGeneration = store.LoadGeneration;
             glyphLayoutGeneration = layoutGeneration;
 
@@ -710,6 +772,9 @@ namespace osu.Framework.Graphics.Sprites
             if (useGlyphTextureArray)
                 FontStore.ChargeLayout(Stopwatch.GetTimestamp() - layoutStart);
             updatePresentationWait();
+
+            // Size may be unchanged, but every buffered draw node still has to pick up this commit.
+            Invalidate(Invalidation.DrawNode);
         }
 
         private bool ensureGlyphsPrepared(bool useGlyphTextureArray)
@@ -756,7 +821,6 @@ namespace osu.Framework.Graphics.Sprites
                 if (!areShapedGlyphCachesReady(preparedShapedText))
                     return false;
 
-                var shapedLookupStore = (IShapedTextGlyphLookupStore)store;
                 var shapedGroup = new GlyphPreparation.Group();
                 bool hasMissingGlyphs = false;
                 bool hasShapedFailures = false;
@@ -769,13 +833,13 @@ namespace osu.Framework.Graphics.Sprites
                         continue;
                     }
 
-                    if (shapedLookupStore.TryGetCachedShapedGlyph(glyph, useGlyphTextureArray))
+                    if (isShapedGlyphCached(glyph, useGlyphTextureArray, lookupRasterResolution))
                     {
                         hasShapedFailures |= glyph.Owner.HasShapedGlyphPreparationFailed(glyph.Source, glyph.GlyphIndex, useGlyphTextureArray);
                         continue;
                     }
 
-                    GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useGlyphTextureArray, shapedGroup);
+                    GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useGlyphTextureArray, shapedGroup, lookupRasterResolution);
                     hasMissingGlyphs = true;
                 }
 
@@ -816,11 +880,7 @@ namespace osu.Framework.Graphics.Sprites
             string[] fontNames = new string[3];
             int fontNameCount = copyFontNames(fontNames);
             var missing = new List<(string fontName, int codepoint)>();
-            collectMissingGlyphs(displayedText, useGlyphTextureArray, fontNames, fontNameCount, missing);
-            collectMissingGlyph(textBuilder.FallbackCharacter, useGlyphTextureArray, fontNames, fontNameCount, missing);
-
-            if (textBuilder is TruncatingTextBuilder truncatingTextBuilder)
-                collectMissingGlyphs(truncatingTextBuilder.EllipsisString, useGlyphTextureArray, fontNames, fontNameCount, missing);
+            collectLayoutGlyphs(textBuilder, useGlyphTextureArray, fontNames, fontNameCount, missing);
 
             if (missing.Count == 0)
                 return true;
@@ -829,7 +889,7 @@ namespace osu.Framework.Graphics.Sprites
             var group = new GlyphPreparation.Group();
 
             for (int i = 0; i < missing.Count; i++)
-                GlyphPreparation.Enqueue(store, missing[i].fontName, missing[i].codepoint, useGlyphTextureArray, group);
+                GlyphPreparation.Enqueue(store, missing[i].fontName, missing[i].codepoint, useGlyphTextureArray, group, lookupRasterResolution);
 
             glyphPreparationGroup = group;
             return group.IsComplete;
@@ -888,8 +948,6 @@ namespace osu.Framework.Graphics.Sprites
 
         private bool areShapedGlyphsPrepared(ShapedText shapedText, bool useGlyphTextureArray)
         {
-            IShapedTextGlyphLookupStore shapedStore = store;
-
             foreach (ShapedTextGlyph glyph in shapedText.Glyphs)
             {
                 if (glyph.Source == null)
@@ -900,7 +958,7 @@ namespace osu.Framework.Graphics.Sprites
                     continue;
                 }
 
-                if (!shapedStore.TryGetCachedShapedGlyph(glyph, useGlyphTextureArray))
+                if (!isShapedGlyphCached(glyph, useGlyphTextureArray, lookupRasterResolution))
                     return false;
             }
 
@@ -966,7 +1024,7 @@ namespace osu.Framework.Graphics.Sprites
                     if (shapedStore.TryGetCachedShapedGlyph(glyph, useGlyphTextureArray: false))
                         continue;
 
-                    GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useArray: false, group);
+                    GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useArray: false, group, 0);
                     hasMissingGlyphs = true;
                 }
 
@@ -1008,7 +1066,7 @@ namespace osu.Framework.Graphics.Sprites
                     || shapedStore.TryGetCachedShapedGlyph(glyph, useGlyphTextureArray: false))
                     continue;
 
-                GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useArray: false, group: group);
+                GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useArray: false, group: group, rasterResolution: 0);
                 hasMissingGlyphs = true;
             }
         }
@@ -1022,17 +1080,31 @@ namespace osu.Framework.Graphics.Sprites
             string[] fontNames = new string[3];
             int fontNameCount = copyFontNames(fontNames);
             var missing = new List<(string fontName, int codepoint)>();
-            collectMissingGlyphs(displayedText, useGlyphTextureArray, fontNames, fontNameCount, missing);
-            collectMissingGlyph(textBuilder.FallbackCharacter, useGlyphTextureArray, fontNames, fontNameCount, missing);
-
-            if (textBuilder is TruncatingTextBuilder truncatingTextBuilder)
-                collectMissingGlyphs(truncatingTextBuilder.EllipsisString, useGlyphTextureArray, fontNames, fontNameCount, missing);
+            collectLayoutGlyphs(textBuilder, useGlyphTextureArray, fontNames, fontNameCount, missing);
 
             foreach ((string fontName, int codepoint) in missing)
             {
-                GlyphPreparation.Enqueue(store, fontName, codepoint, useGlyphTextureArray, group);
+                GlyphPreparation.Enqueue(store, fontName, codepoint, useGlyphTextureArray, group, lookupRasterResolution);
                 hasMissingGlyphs = true;
             }
+        }
+
+        private void collectLayoutGlyphs(
+            TextBuilder textBuilder,
+            bool useGlyphTextureArray,
+            string[] fontNames,
+            int fontNameCount,
+            List<(string fontName, int codepoint)> missing)
+        {
+            collectMissingGlyphs(displayedText, useGlyphTextureArray, fontNames, fontNameCount, missing);
+            collectMissingGlyph(textBuilder.FallbackCharacter, useGlyphTextureArray, fontNames, fontNameCount, missing);
+
+            // Cache-only R8 layout looks up this glyph for FixedWidth advances even when the text itself does not contain it.
+            if (font.FixedWidth)
+                collectMissingGlyph(FixedWidthReferenceCharacter, useGlyphTextureArray, fontNames, fontNameCount, missing);
+
+            if (textBuilder is TruncatingTextBuilder truncatingTextBuilder)
+                collectMissingGlyphs(truncatingTextBuilder.EllipsisString, useGlyphTextureArray, fontNames, fontNameCount, missing);
         }
 
         private void collectMissingGlyphs(
@@ -1073,8 +1145,6 @@ namespace osu.Framework.Graphics.Sprites
 
             if (((IShapedTextGlyphLookupStore)store).TryShapeText(font.FontName, ellipsis, out ShapedText shapedEllipsis))
             {
-                IShapedTextGlyphLookupStore shapedStore = store;
-
                 foreach (ShapedTextGlyph glyph in shapedEllipsis.Glyphs)
                 {
                     if (glyph.Source == null)
@@ -1083,10 +1153,10 @@ namespace osu.Framework.Graphics.Sprites
                         continue;
                     }
 
-                    if (shapedStore.TryGetCachedShapedGlyph(glyph, useGlyphTextureArray))
+                    if (isShapedGlyphCached(glyph, useGlyphTextureArray, lookupRasterResolution))
                         continue;
 
-                    GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useGlyphTextureArray, group);
+                    GlyphPreparation.Enqueue(glyph.Owner, glyph.Source, glyph.GlyphIndex, glyph.Codepoint, useGlyphTextureArray, group, lookupRasterResolution);
                     hasMissingGlyphs = true;
                 }
             }
@@ -1099,7 +1169,7 @@ namespace osu.Framework.Graphics.Sprites
 
             foreach ((string fontName, int codepoint) in missing)
             {
-                GlyphPreparation.Enqueue(store, fontName, codepoint, useGlyphTextureArray, group);
+                GlyphPreparation.Enqueue(store, fontName, codepoint, useGlyphTextureArray, group, lookupRasterResolution);
                 hasMissingGlyphs = true;
             }
         }
@@ -1197,7 +1267,7 @@ namespace osu.Framework.Graphics.Sprites
 
         private CodepointCacheState getCodepointCacheState(string fontName, int codepoint, bool useGlyphTextureArray)
         {
-            bool hasCachedGlyph = store.TryGetCachedSpriteTextGlyph(fontName, codepoint, useGlyphTextureArray, out ITexturedCharacterGlyph glyph);
+            bool hasCachedGlyph = store.TryGetCachedSpriteTextGlyph(fontName, codepoint, useGlyphTextureArray, lookupRasterResolution, out ITexturedCharacterGlyph glyph, out _);
 
             if (!hasCachedGlyph)
                 return CodepointCacheState.Missing;
@@ -1213,6 +1283,68 @@ namespace osu.Framework.Graphics.Sprites
         private bool isCodepointGlyphPrepared(int codepoint, bool useGlyphTextureArray)
             => !tryGetMissingFontName(codepoint, useGlyphTextureArray, out _);
 
+        private bool isShapedGlyphCached(ShapedTextGlyph glyph, bool useGlyphTextureArray, int rasterResolution)
+        {
+            if (glyph.Source == null)
+                return isCodepointGlyphPrepared(glyph.Codepoint, useGlyphTextureArray);
+
+            if (rasterResolution > 0)
+                return glyph.Owner.GetCachedShapedGlyph(glyph, useGlyphTextureArray, rasterResolution) != null;
+
+            return ((IShapedTextGlyphLookupStore)store).TryGetCachedShapedGlyph(glyph, useGlyphTextureArray);
+        }
+
+        private float computeScreenScale()
+        {
+            if (LoadState < LoadState.Ready)
+                return 1f;
+
+            Vector2 scale = DrawInfo.Matrix.ExtractScale().Xy;
+            float screenScale = Math.Max(Math.Abs(scale.X), Math.Abs(scale.Y));
+            return float.IsFinite(screenScale) && screenScale > 0 ? screenScale : 1f;
+        }
+
+        private void updateRasterLod()
+        {
+            if (DisableRasterLod || store == null || !usesFontStoreGlyphTextureArray)
+                return;
+
+            if (lodTracker.Update(computeScreenScale()))
+            {
+                int nextResolution = GlyphRasterLod.IsBaseLod(lodTracker.CommittedScale)
+                    ? 0
+                    : store.NormalizeRasterResolution(GlyphRasterLod.GetRasterResolution(store.ScaleAdjust, lodTracker.CommittedScale));
+
+                // A scale that settles back onto the committed bucket must clear a higher tier that was only pending.
+                pendingRasterResolution = nextResolution;
+            }
+
+            if (pendingRasterResolution == committedRasterResolution)
+                return;
+
+            if (!charactersCache.IsValid || string.IsNullOrEmpty(displayedText))
+            {
+                committedRasterResolution = pendingRasterResolution;
+                return;
+            }
+
+            int previousLookup = lookupRasterResolution;
+            lookupRasterResolution = pendingRasterResolution;
+
+            try
+            {
+                if (!ensureGlyphsPrepared(ShouldUseGlyphTextureArray))
+                    return;
+
+                committedRasterResolution = pendingRasterResolution;
+                invalidate(true, true);
+            }
+            finally
+            {
+                lookupRasterResolution = previousLookup;
+            }
+        }
+
         private void enqueueShapedCodepointGlyph(
             int codepoint,
             bool useGlyphTextureArray,
@@ -1222,7 +1354,7 @@ namespace osu.Framework.Graphics.Sprites
             if (!tryGetMissingFontName(codepoint, useGlyphTextureArray, out string fontName))
                 return;
 
-            GlyphPreparation.Enqueue(store, fontName, codepoint, useGlyphTextureArray, group);
+            GlyphPreparation.Enqueue(store, fontName, codepoint, useGlyphTextureArray, group, lookupRasterResolution);
             hasMissingGlyphs = true;
         }
 
@@ -1235,7 +1367,7 @@ namespace osu.Framework.Graphics.Sprites
             if (!tryGetMissingFontName(textBuilder.FallbackCharacter, useGlyphTextureArray, out string fontName))
                 return;
 
-            GlyphPreparation.Enqueue(store, fontName, textBuilder.FallbackCharacter, useGlyphTextureArray, group);
+            GlyphPreparation.Enqueue(store, fontName, textBuilder.FallbackCharacter, useGlyphTextureArray, group, lookupRasterResolution);
             hasMissingGlyphs = true;
         }
 
@@ -1392,15 +1524,21 @@ namespace osu.Framework.Graphics.Sprites
         protected virtual char FallbackCharacter => '•';
 
         private readonly LayoutValue<TextBuilder> textBuilderCache = new LayoutValue<TextBuilder>(Invalidation.DrawSize, InvalidationSource.Parent);
+        private readonly LayoutValue customGlyphLookupStoreCache = new LayoutValue(Invalidation.DrawSize, InvalidationSource.Parent);
 
         private SpriteTextGlyphLookupStore glyphArrayLookupStore;
         private SpriteTextGlyphLookupStore rgbaFallbackLookupStore;
         private ITexturedGlyphLookupStore textBuilderLookupStore;
+        private bool customGlyphLookupStore;
 
         /// <summary>
         /// Invalidates the current <see cref="TextBuilder"/>, causing a new one to be created next time it's required via <see cref="CreateTextBuilder"/>.
         /// </summary>
-        protected void InvalidateTextBuilder() => textBuilderCache.Invalidate();
+        protected void InvalidateTextBuilder()
+        {
+            textBuilderCache.Invalidate();
+            customGlyphLookupStoreCache.Invalidate();
+        }
 
         /// <summary>
         /// Creates a <see cref="TextBuilder"/> to generate the character layout for this <see cref="SpriteText"/>.
@@ -1429,6 +1567,21 @@ namespace osu.Framework.Graphics.Sprites
 
             return new TextBuilder(store, Font, builderMaxWidth, UseFullGlyphHeight, new Vector2(Padding.Left, Padding.Top), Spacing, charactersBacking,
                 excludeCharacters, FallbackCharacter, FixedWidthReferenceCharacter);
+        }
+
+        private bool usesCustomGlyphLookupStore()
+        {
+            if (store == null)
+                return false;
+
+            if (customGlyphLookupStoreCache.IsValid)
+                return customGlyphLookupStore;
+
+            // Probe CreateTextBuilder with the FontStore itself. The cached builder may hold a
+            // SpriteTextGlyphLookupStore wrapper, and getTextBuilder would replace that cache.
+            customGlyphLookupStore = !ReferenceEquals(CreateTextBuilder(store).LookupStore, store);
+            customGlyphLookupStoreCache.Validate();
+            return customGlyphLookupStore;
         }
 
         private TextBuilder getTextBuilder(bool useGlyphTextureArray, bool useGlyphArrayFallback = false)
@@ -1492,7 +1645,7 @@ namespace osu.Framework.Graphics.Sprites
                 if (glyph.Source == null)
                     return getCachedGlyph(spriteText.font.FontName, glyph.Codepoint);
 
-                ITexturedCharacterGlyph? cachedGlyph = fontStore.GetCachedShapedGlyph(glyph, UseGlyphTextureArray);
+                ITexturedCharacterGlyph? cachedGlyph = fontStore.GetCachedShapedGlyph(glyph, UseGlyphTextureArray, spriteText.committedRasterResolution);
 
                 if (cachedGlyph != null)
                     return cachedGlyph;
@@ -1504,9 +1657,7 @@ namespace osu.Framework.Graphics.Sprites
             }
 
             public bool TryGetCachedShapedGlyph(ShapedTextGlyph glyph, bool useGlyphTextureArray)
-                => glyph.Source == null
-                    ? spriteText.isCodepointGlyphPrepared(glyph.Codepoint, UseGlyphTextureArray)
-                    : ((IShapedTextGlyphLookupStore)fontStore).TryGetCachedShapedGlyph(glyph, UseGlyphTextureArray);
+                => spriteText.isShapedGlyphCached(glyph, UseGlyphTextureArray, spriteText.committedRasterResolution);
 
             public ITexturedCharacterGlyph? Get(string? fontName, char character)
                 => getCachedGlyph(fontName, character);
@@ -1533,7 +1684,7 @@ namespace osu.Framework.Graphics.Sprites
                     return null;
                 }
 
-                if (!fontStore.TryGetCachedSpriteTextGlyph(fontName, codepoint, UseGlyphTextureArray, out ITexturedCharacterGlyph? glyph, out FontStore? sourceOwner))
+                if (!fontStore.TryGetCachedSpriteTextGlyph(fontName, codepoint, UseGlyphTextureArray, spriteText.committedRasterResolution, out ITexturedCharacterGlyph? glyph, out FontStore? sourceOwner))
                 {
                     if (!GlyphPreparation.HasCodepointFailure(fontStore, fontName, codepoint, UseGlyphTextureArray))
                         LayoutWasDeferred = true;

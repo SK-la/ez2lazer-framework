@@ -29,6 +29,32 @@ namespace osu.Framework.Graphics.Sprites
             private IShader? glyphArrayShader;
             private bool useGlyphTextureArray;
 
+            internal bool UsesGlyphTextureArray => useGlyphTextureArray;
+
+            internal bool ContainsGlyphAtlasRegion
+            {
+                get
+                {
+                    if (parts == null)
+                        return false;
+
+                    for (int i = 0; i < parts.Count; i++)
+                    {
+                        if (parts[i].Texture is GlyphAtlasRegion)
+                            return true;
+                    }
+
+                    return false;
+                }
+            }
+
+            internal bool HasSnapshot => parts != null;
+
+            /// <summary>
+            /// R8 atlas pages must not be sampled by the ordinary RGBA texture shader.
+            /// </summary>
+            internal static bool UsesLegacyTextureShader(Texture texture) => texture is not GlyphAtlasRegion;
+
             public SpriteTextDrawNode(SpriteText source)
                 : base(source)
             {
@@ -46,15 +72,11 @@ namespace osu.Framework.Graphics.Sprites
                     shadowOffset = Source.premultipliedShadowOffset;
                 }
 
-                if (Source.ShouldUseGlyphTextureArray && !Source.IsGlyphDrawReady && !Source.UsesGlyphTextureArrayLayoutForCurrentMode)
-                {
-                    parts ??= new List<ScreenSpaceCharacterPart>();
-                    updateScreenSpaceCharacterQuads();
-                    return;
-                }
-
+                // Copy the last committed glyphs. Do not lay the line out again here:
+                // a parent invalidation can arrive after Update, and a budget miss would
+                // otherwise snapshot R8 pages onto the legacy shader.
                 updateScreenSpaceCharacters();
-                useGlyphTextureArray = Source.UsesGlyphTextureArrayLayoutForCurrentMode && Source.UsesDefaultTextureShader;
+                useGlyphTextureArray = Source.UsesGlyphTextureArrayLayout && Source.ShouldUseGlyphTextureArray && Source.UsesDefaultTextureShader;
                 glyphArrayShader = Source.GlyphArrayTextureShader;
             }
 
@@ -64,7 +86,12 @@ namespace osu.Framework.Graphics.Sprites
 
                 base.Draw(renderer);
 
-                if (tryDrawGlyphArray(renderer))
+                bool drewArrayGlyphs = tryDrawGlyphArray(renderer);
+
+                if (drewArrayGlyphs && !containsLegacyGlyph())
+                    return;
+
+                if (!containsLegacyGlyph())
                     return;
 
                 BindTextureShader(renderer);
@@ -79,6 +106,9 @@ namespace osu.Framework.Graphics.Sprites
 
                 for (int i = 0; i < parts.Count; i++)
                 {
+                    if (!UsesLegacyTextureShader(parts[i].Texture))
+                        continue;
+
                     ColourInfo glyphColour = parts[i].HasColour
                         ? ColourInfo.SingleColour(new Color4(1f, 1f, 1f, ((Color4)DrawColourInfo.Colour.AverageColour).A))
                         : DrawColourInfo.Colour;
@@ -102,23 +132,26 @@ namespace osu.Framework.Graphics.Sprites
                 UnbindTextureShader(renderer);
             }
 
-            private bool tryDrawGlyphArray(IRenderer renderer)
+            private bool containsLegacyGlyph()
             {
-                if (!useGlyphTextureArray || renderer is not IGlyphTextureArrayRenderer arrayRenderer || !arrayRenderer.SupportsGlyphTextureArrays
-                    || glyphArrayShader == null || parts == null || parts.Count == 0)
+                if (parts == null)
                     return false;
 
-                bool anyArrayGlyph = false;
-
-                foreach (ScreenSpaceCharacterPart part in parts)
+                for (int i = 0; i < parts.Count; i++)
                 {
-                    if (part.Texture is not GlyphAtlasRegion { IsArrayGlyph: true })
-                        return false;
-
-                    anyArrayGlyph = true;
+                    if (UsesLegacyTextureShader(parts[i].Texture))
+                        return true;
                 }
 
-                if (!anyArrayGlyph)
+                return false;
+            }
+
+            private bool tryDrawGlyphArray(IRenderer renderer)
+            {
+                if (parts == null || parts.Count == 0 || !ContainsGlyphAtlasRegion)
+                    return false;
+
+                if (renderer is not IGlyphTextureArrayRenderer arrayRenderer || !arrayRenderer.SupportsGlyphTextureArrays || glyphArrayShader == null)
                     return false;
 
                 glyphArrayShader.Bind();
@@ -137,7 +170,9 @@ namespace osu.Framework.Graphics.Sprites
 
                 foreach (ScreenSpaceCharacterPart part in parts!)
                 {
-                    var glyph = (GlyphAtlasRegion)part.Texture;
+                    if (part.Texture is not GlyphAtlasRegion glyph)
+                        continue;
+
                     ColourInfo glyphColour = part.HasColour
                         ? ColourInfo.SingleColour(new Color4(1f, 1f, 1f, averageColour.A))
                         : DrawColourInfo.Colour;
@@ -164,7 +199,8 @@ namespace osu.Framework.Graphics.Sprites
             /// </summary>
             private void updateScreenSpaceCharacters()
             {
-                int partCount = Source.characters.Count;
+                var sourceCharacters = Source.CharactersForDraw;
+                int partCount = sourceCharacters.Count;
 
                 if (parts == null)
                     parts = new List<ScreenSpaceCharacterPart>(partCount);
@@ -174,7 +210,7 @@ namespace osu.Framework.Graphics.Sprites
                     parts.EnsureCapacity(partCount);
                 }
 
-                foreach (var character in Source.characters)
+                foreach (var character in sourceCharacters)
                 {
                     parts.Add(new ScreenSpaceCharacterPart
                     {
@@ -203,6 +239,73 @@ namespace osu.Framework.Graphics.Sprites
 
                     parts[i] = part;
                 }
+            }
+        }
+
+        private readonly GlyphDrawSnapshot[] glyphDrawSnapshots = new GlyphDrawSnapshot[IRenderer.MAX_DRAW_NODES];
+
+        internal override DrawNode GenerateDrawNodeSubtree(ulong frame, int treeIndex, bool forceNewDrawNode)
+        {
+            DrawNode node = base.GenerateDrawNodeSubtree(frame, treeIndex, forceNewDrawNode);
+
+            if (node is SpriteTextDrawNode drawNode)
+            {
+                glyphDrawSnapshots[treeIndex] = new GlyphDrawSnapshot(drawNode.HasSnapshot, drawNode.ContainsGlyphAtlasRegion, drawNode.UsesGlyphTextureArray);
+            }
+
+            return node;
+        }
+
+        internal int AppliedGlyphDrawNodeCount
+        {
+            get
+            {
+                int count = 0;
+
+                for (int i = 0; i < glyphDrawSnapshots.Length; i++)
+                {
+                    if (glyphDrawSnapshots[i].Applied)
+                        count++;
+                }
+
+                return count;
+            }
+        }
+
+        internal bool GlyphDrawNodesStayOnArrayPath
+        {
+            get
+            {
+                bool anyAtlas = false;
+
+                for (int i = 0; i < glyphDrawSnapshots.Length; i++)
+                {
+                    GlyphDrawSnapshot snapshot = glyphDrawSnapshots[i];
+
+                    if (!snapshot.Applied || !snapshot.HasAtlasRegion)
+                        continue;
+
+                    anyAtlas = true;
+
+                    if (!snapshot.UsesArrayPath)
+                        return false;
+                }
+
+                return anyAtlas;
+            }
+        }
+
+        private readonly struct GlyphDrawSnapshot
+        {
+            public readonly bool Applied;
+            public readonly bool HasAtlasRegion;
+            public readonly bool UsesArrayPath;
+
+            public GlyphDrawSnapshot(bool applied, bool hasAtlasRegion, bool usesArrayPath)
+            {
+                Applied = applied;
+                HasAtlasRegion = hasAtlasRegion;
+                UsesArrayPath = usesArrayPath;
             }
         }
 

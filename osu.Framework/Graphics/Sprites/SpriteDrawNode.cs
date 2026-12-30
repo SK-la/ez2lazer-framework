@@ -47,6 +47,18 @@ namespace osu.Framework.Graphics.Sprites
             if (Texture != null)
                 TextureCoords *= new Vector2(Texture.DisplayWidth, Texture.DisplayHeight);
 
+            if (Source.UsesDefaultTextureShader && Texture != null)
+            {
+                TextureResamplingMode mode = TextureResamplingPolicy.SelectMode(
+                    Source.Resampling,
+                    Source.GlobalResamplingMode,
+                    Texture,
+                    ScreenSpaceDrawQuad,
+                    TextureResamplingPolicy.SampledTexelSize(Texture, TextureCoords));
+
+                SetTextureShader(Source.GetResamplingShader(mode));
+            }
+
             hasOpaqueInterior = DrawColourInfo.Colour.MinAlpha == 1
                                 && DrawColourInfo.Blending == BlendingParameters.Mixture
                                 && DrawColourInfo.Colour.HasSingleColour;

@@ -26,15 +26,18 @@ namespace osu.Framework.IO.Stores
         }
 
         internal override ITexturedCharacterGlyph GetForSpriteText(string fontName, int codepoint, bool useGlyphTextureArray)
+            => GetForSpriteText(fontName, codepoint, useGlyphTextureArray, 0);
+
+        internal override ITexturedCharacterGlyph GetForSpriteText(string fontName, int codepoint, bool useGlyphTextureArray, int rasterResolution)
         {
             (string fallbackFontName, SKFontStyle fontStyle) = getFallbackStyle(fontName);
-            ITexturedCharacterGlyph? glyph = base.GetForSpriteText(fallbackFontName, codepoint, useGlyphTextureArray);
+            ITexturedCharacterGlyph? glyph = base.GetForSpriteText(fallbackFontName, codepoint, useGlyphTextureArray, rasterResolution);
 
             if (glyph != null)
                 return glyph;
 
             registerFallback(fallbackFontName, fontStyle, codepoint);
-            return base.GetForSpriteText(fallbackFontName, codepoint, useGlyphTextureArray);
+            return base.GetForSpriteText(fallbackFontName, codepoint, useGlyphTextureArray, rasterResolution);
         }
 
         internal override bool TryShapeText(string? fontName, string text, out ShapedText shapedText)

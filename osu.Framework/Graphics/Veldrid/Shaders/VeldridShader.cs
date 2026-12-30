@@ -98,7 +98,7 @@ namespace osu.Framework.Graphics.Veldrid.Shaders
         public VeldridUniformLayout? GetUniformBufferLayout(string name) => uniformLayouts.GetValueOrDefault(name);
 
         // D3D11 walks every preceding layout when a later slot is bound. A missing set must stay a failed fill, not a null slot.
-        internal bool FillResourceLayouts(ResourceLayout[] destination)
+        internal bool FillResourceLayouts(ResourceLayout?[] destination)
         {
             Array.Clear(destination);
 
@@ -123,7 +123,7 @@ namespace osu.Framework.Graphics.Veldrid.Shaders
             return true;
         }
 
-        private static bool tryWrite(ResourceLayout[] destination, VeldridUniformLayout layout)
+        private static bool tryWrite(ResourceLayout?[] destination, VeldridUniformLayout layout)
         {
             if ((uint)layout.Set >= (uint)destination.Length)
                 return false;
