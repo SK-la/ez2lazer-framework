@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Graphics.Veldrid.Pipelines;
 using Veldrid;
@@ -11,9 +12,8 @@ using Texture = Veldrid.Texture;
 namespace osu.Framework.Graphics.Veldrid
 {
     /// <summary>
-    /// Staging textures for glyph page copies. A texture is reused only after the execution that last
-    /// copied from it has signaled. When a frame slot reaches its small-texture limit, further glyphs
-    /// share a page-sized staging texture using their non-overlapping atlas coordinates.
+    /// Staging textures for glyph page copies. A texture is reused only after the GPU can no longer be reading it.
+    /// When a frame slot reaches its small-texture limit, further glyphs share a page-sized staging texture using their non-overlapping atlas coordinates.
     /// </summary>
     internal sealed class VeldridGlyphStagingRing : IDisposable
     {
@@ -24,13 +24,18 @@ namespace osu.Framework.Graphics.Veldrid
 
         private readonly GraphicsPipeline pipeline;
         private readonly List<SlotTexture>[] slots;
+        private readonly bool submitFenceSignalsGpuCompletion;
+        private readonly int frameDelay;
         private int currentSlot;
+        private ulong currentFrameIndex;
 
         public VeldridGlyphStagingRing(GraphicsPipeline pipeline)
         {
             this.pipeline = pipeline;
             int slotCount = FrameworkEnvironment.VertexBufferCount ?? default_frames_in_flight;
             slots = new List<SlotTexture>[slotCount];
+            submitFenceSignalsGpuCompletion = SubmitFenceSignalsGpuCompletion(pipeline.Device.BackendType);
+            frameDelay = StagingReuseFrameDelay(slotCount);
 
             for (int i = 0; i < slotCount; i++)
                 slots[i] = new List<SlotTexture>();
@@ -38,8 +43,9 @@ namespace osu.Framework.Graphics.Veldrid
 
         public void BeginFrame(ulong frameIndex)
         {
+            currentFrameIndex = frameIndex;
             currentSlot = (int)(frameIndex % (ulong)slots.Length);
-            trimCompleted(slots[currentSlot], pipeline.LastCompletedExecution);
+            trimCompleted(slots[currentSlot]);
         }
 
         public bool TryGet(Texture destination, int x, int y, int width, int height, PixelFormat format, out Texture texture, out int sourceX, out int sourceY)
@@ -61,9 +67,9 @@ namespace osu.Framework.Graphics.Veldrid
                     return true;
                 }
 
-                if (existing.ExecutionIndex <= pipeline.LastCompletedExecution)
+                if (canRetire(existing))
                 {
-                    slot[i] = existing with { ExecutionIndex = pipeline.CurrentExecution };
+                    slot[i] = existing with { ExecutionIndex = pipeline.CurrentExecution, FrameIndex = currentFrameIndex };
                     texture = existing.Texture;
                     sourceX = x;
                     sourceY = y;
@@ -79,9 +85,8 @@ namespace osu.Framework.Graphics.Veldrid
                 SlotTexture candidate = slot[i];
 
                 if (candidate.IsPageTexture
-                    || !IsReusable(
-                        new StagingTextureState(candidate.ExecutionIndex, (int)candidate.Texture.Width, (int)candidate.Texture.Height, (int)candidate.Texture.Format),
-                        pipeline.LastCompletedExecution, width, height, (int)format))
+                    || !canRetire(candidate)
+                    || !fits(candidate, width, height, format))
                     continue;
 
                 reusableSlotIndex = i;
@@ -91,7 +96,7 @@ namespace osu.Framework.Graphics.Veldrid
             if (reusableSlotIndex >= 0)
             {
                 SlotTexture existing = slot[reusableSlotIndex];
-                slot[reusableSlotIndex] = existing with { ExecutionIndex = pipeline.CurrentExecution };
+                slot[reusableSlotIndex] = existing with { ExecutionIndex = pipeline.CurrentExecution, FrameIndex = currentFrameIndex };
                 GlyphUploadDiagnostics.TotalStagingSlotRecycled++;
                 texture = existing.Texture;
                 sourceX = 0;
@@ -110,7 +115,7 @@ namespace osu.Framework.Graphics.Veldrid
             if (smallTextureCount < MAX_TEXTURES)
             {
                 texture = create(width, height, format);
-                slot.Add(new SlotTexture(texture, pipeline.CurrentExecution, null, IsPageTexture: false));
+                slot.Add(new SlotTexture(texture, pipeline.CurrentExecution, currentFrameIndex, null, IsPageTexture: false));
                 sourceX = 0;
                 sourceY = 0;
                 return true;
@@ -118,11 +123,17 @@ namespace osu.Framework.Graphics.Veldrid
 
             GlyphUploadDiagnostics.TotalPageStagingFallbacks++;
             texture = create((int)destination.Width, (int)destination.Height, format);
-            slot.Add(new SlotTexture(texture, pipeline.CurrentExecution, destination, IsPageTexture: true));
+            slot.Add(new SlotTexture(texture, pipeline.CurrentExecution, currentFrameIndex, destination, IsPageTexture: true));
             sourceX = x;
             sourceY = y;
             return true;
         }
+
+        internal static bool SubmitFenceSignalsGpuCompletion(GraphicsBackend backend)
+            => backend is GraphicsBackend.Vulkan or GraphicsBackend.Metal;
+
+        internal static int StagingReuseFrameDelay(int slotCount)
+            => Math.Max(slotCount, IRenderer.MAX_GPU_QUEUED_FRAMES);
 
         internal static int FindReusableIndex(ReadOnlySpan<StagingTextureState> textures, ulong completed, int width, int height, int format)
         {
@@ -141,7 +152,31 @@ namespace osu.Framework.Graphics.Veldrid
                && candidate.Height >= height
                && candidate.Format == format;
 
-        private static void trimCompleted(List<SlotTexture> slot, ulong completed)
+        internal static bool CanRetire(ulong executionIndex, ulong frameIndex, ulong lastCompletedExecution, ulong currentFrameIndex,
+                                       bool submitFenceSignalsGpuCompletion, int frameDelay)
+        {
+            // D3D11 and OpenGL set the submit fence as soon as the command list has been executed.
+            // That is not a GPU completion event, so retirement waits for the renderer's queued-frame window.
+            if (!submitFenceSignalsGpuCompletion)
+                return currentFrameIndex >= frameIndex + (ulong)frameDelay;
+
+            return executionIndex <= lastCompletedExecution;
+        }
+
+        internal static bool CanTrimSurplus(ulong executionIndex, ulong frameIndex, ulong lastCompletedExecution, ulong currentFrameIndex,
+                                            bool submitFenceSignalsGpuCompletion, int frameDelay)
+            => CanRetire(executionIndex, frameIndex, lastCompletedExecution, currentFrameIndex, submitFenceSignalsGpuCompletion, frameDelay);
+
+        private bool canRetire(SlotTexture candidate)
+            => CanRetire(candidate.ExecutionIndex, candidate.FrameIndex, pipeline.LastCompletedExecution, currentFrameIndex,
+                submitFenceSignalsGpuCompletion, frameDelay);
+
+        private static bool fits(SlotTexture candidate, int width, int height, PixelFormat format)
+            => candidate.Texture.Width >= width
+               && candidate.Texture.Height >= height
+               && candidate.Texture.Format == format;
+
+        private void trimCompleted(List<SlotTexture> slot)
         {
             int retainedSmallTextures = 0;
             int retainedPageTextures = 0;
@@ -150,7 +185,8 @@ namespace osu.Framework.Graphics.Veldrid
             {
                 SlotTexture candidate = slot[i];
 
-                if (candidate.ExecutionIndex > completed)
+                if (!CanTrimSurplus(candidate.ExecutionIndex, candidate.FrameIndex, pipeline.LastCompletedExecution, currentFrameIndex,
+                        submitFenceSignalsGpuCompletion, frameDelay))
                     continue;
 
                 if (candidate.IsPageTexture
@@ -181,6 +217,25 @@ namespace osu.Framework.Graphics.Veldrid
             return count;
         }
 
+        internal static int TrimFrameDelayedCount(ReadOnlySpan<ulong> frameIndexes, ulong currentFrameIndex, int frameDelay)
+        {
+            int count = frameIndexes.Length;
+            int retained = 0;
+
+            for (int i = count - 1; i >= 0; i--)
+            {
+                if (!CanTrimSurplus(0, frameIndexes[i], lastCompletedExecution: ulong.MaxValue, currentFrameIndex, submitFenceSignalsGpuCompletion: false, frameDelay))
+                    continue;
+
+                if (retained++ < RETAINED_TEXTURES)
+                    continue;
+
+                count--;
+            }
+
+            return count;
+        }
+
         private Texture create(int width, int height, PixelFormat format)
         {
             var description = TextureDescription.Texture2D((uint)Math.Max(width, 1), (uint)Math.Max(height, 1), 1, 1, format,
@@ -199,7 +254,7 @@ namespace osu.Framework.Graphics.Veldrid
             }
         }
 
-        internal readonly record struct SlotTexture(Texture Texture, ulong ExecutionIndex, Texture? Destination, bool IsPageTexture);
+        internal readonly record struct SlotTexture(Texture Texture, ulong ExecutionIndex, ulong FrameIndex, Texture? Destination, bool IsPageTexture);
 
         internal readonly record struct StagingTextureState(ulong ExecutionIndex, int Width, int Height, int Format);
     }

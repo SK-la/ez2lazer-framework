@@ -52,5 +52,49 @@ namespace osu.Framework.Tests.Graphics
             Assert.That(VeldridGlyphStagingRing.TrimCompletedCount(executions, completed: 3), Is.EqualTo(9));
             Assert.That(VeldridGlyphStagingRing.TrimCompletedCount(executions, completed: 9), Is.EqualTo(VeldridGlyphStagingRing.RETAINED_TEXTURES));
         }
+
+        [Test]
+        public void TestSubmitFenceGpuCompletionIsBackendSpecific()
+        {
+            Assert.That(VeldridGlyphStagingRing.SubmitFenceSignalsGpuCompletion(Veldrid.GraphicsBackend.Direct3D11), Is.False);
+            Assert.That(VeldridGlyphStagingRing.SubmitFenceSignalsGpuCompletion(Veldrid.GraphicsBackend.OpenGL), Is.False);
+            Assert.That(VeldridGlyphStagingRing.SubmitFenceSignalsGpuCompletion(Veldrid.GraphicsBackend.Vulkan), Is.True);
+            Assert.That(VeldridGlyphStagingRing.SubmitFenceSignalsGpuCompletion(Veldrid.GraphicsBackend.Metal), Is.True);
+        }
+
+        [Test]
+        public void TestImmediateSubmitFenceDoesNotRetireStagingBeforeFrameDelay()
+        {
+            int delay = VeldridGlyphStagingRing.StagingReuseFrameDelay(3);
+
+            Assert.That(delay, Is.GreaterThanOrEqualTo(4));
+
+            // D3D11 signals the submit fence as soon as the command list has executed.
+            const ulong last_completed = 12;
+            const ulong used_frame = 10;
+
+            Assert.That(VeldridGlyphStagingRing.CanRetire(12, used_frame, last_completed, used_frame, false, delay), Is.False);
+            Assert.That(VeldridGlyphStagingRing.CanRetire(12, used_frame, last_completed, used_frame + 1, false, delay), Is.False);
+            Assert.That(VeldridGlyphStagingRing.CanRetire(12, used_frame, last_completed, used_frame + (ulong)delay - 1, false, delay), Is.False);
+            Assert.That(VeldridGlyphStagingRing.CanRetire(12, used_frame, last_completed, used_frame + (ulong)delay, false, delay), Is.True);
+        }
+
+        [Test]
+        public void TestGpuFenceBackendStillRetiresWhenExecutionCompleted()
+        {
+            Assert.That(VeldridGlyphStagingRing.CanRetire(7, 3, 7, 4, true, 4), Is.True);
+            Assert.That(VeldridGlyphStagingRing.CanRetire(8, 3, 7, 20, true, 4), Is.False);
+        }
+
+        [Test]
+        public void TestImmediateSubmitFenceDoesNotTrimSurplusBeforeFrameDelay()
+        {
+            int delay = VeldridGlyphStagingRing.StagingReuseFrameDelay(3);
+            ulong[] frames = { 10, 10, 10, 10, 10, 10, 10, 10, 10, 10 };
+
+            Assert.That(VeldridGlyphStagingRing.TrimFrameDelayedCount(frames, currentFrameIndex: 10, delay), Is.EqualTo(frames.Length));
+            Assert.That(VeldridGlyphStagingRing.TrimFrameDelayedCount(frames, currentFrameIndex: 10 + (ulong)delay - 1, delay), Is.EqualTo(frames.Length));
+            Assert.That(VeldridGlyphStagingRing.TrimFrameDelayedCount(frames, currentFrameIndex: 10 + (ulong)delay, delay), Is.EqualTo(VeldridGlyphStagingRing.RETAINED_TEXTURES));
+        }
     }
 }
