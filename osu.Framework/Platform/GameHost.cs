@@ -881,6 +881,7 @@ namespace osu.Framework.Platform
                     yield return RendererType.Direct3D11;
                     yield return RendererType.Deferred_Direct3D11;
                     yield return RendererType.OpenGL;
+                    yield return RendererType.Vulkan;
                     yield return RendererType.Deferred_Vulkan;
 
                     break;
@@ -888,6 +889,7 @@ namespace osu.Framework.Platform
                 case RuntimeInfo.Platform.Linux:
                     yield return RendererType.OpenGL;
                     yield return RendererType.Deferred_OpenGL;
+                    yield return RendererType.Vulkan;
                     yield return RendererType.Deferred_Vulkan;
 
                     break;
