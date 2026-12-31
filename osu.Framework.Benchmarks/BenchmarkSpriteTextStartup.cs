@@ -26,6 +26,8 @@ using osu.Framework.Statistics;
 using osu.Framework.Testing;
 using osu.Framework.Text;
 
+// ReSharper disable NotAccessedPositionalProperty.Local
+
 namespace osu.Framework.Benchmarks
 {
     internal static partial class BenchmarkSpriteTextRunner
@@ -278,8 +280,8 @@ namespace osu.Framework.Benchmarks
                 withMipmaps);
             File.WriteAllText(resultsPath, JsonSerializer.Serialize(comparison, startup_results_json_options));
             Console.WriteLine($"Balanced pair order: generated-mip first in {mipmapsFirst.Count(first => first)} of {pairCount} pairs.");
-            Console.WriteLine($"Per-sample percentiles use nearest-rank; p95/p99 equal the maximum for fewer than 20 pairs, and p99 is exploratory at 30 pairs.");
-            Console.WriteLine($"Framework-tracked texture payload is an estimate, not VRAM usage. Renderer upload counts include base-level R8 regions/pixels only; generated mip work is excluded.");
+            Console.WriteLine("Per-sample percentiles use nearest-rank; p95/p99 equal the maximum for fewer than 20 pairs, and p99 is exploratory at 30 pairs.");
+            Console.WriteLine("Framework-tracked texture payload is an estimate, not VRAM usage. Renderer upload counts include base-level R8 regions/pixels only; generated mip work is excluded.");
             Console.WriteLine($"R8 array mip paired measurements saved to {resultsPath}.");
         }
 
@@ -597,7 +599,7 @@ namespace osu.Framework.Benchmarks
             }
 
             Console.WriteLine(
-                $"Each measured sample launches a new process. Timer starts immediately before Process.Start and stops when the child reports its first post-render frame after the selected face and visible SpriteText rows are loaded; this is not a cold-disk test.");
+                "Each measured sample launches a new process. Timer starts immediately before Process.Start and stops when the child reports its first post-render frame after the selected face and visible SpriteText rows are loaded; this is not a cold-disk test.");
 
             StartupChildResult warmup =
                 runStartupChild(source, mode, fontPath, rootPath, fontSize, disableBlending, representativeCapturePath, usePooledCoverageBuffers, generateGlyphArrayMipmaps).GetAwaiter().GetResult();
@@ -715,7 +717,8 @@ namespace osu.Framework.Benchmarks
             startInfo.Environment["EZ2LAZER_BENCHMARK_WAIT_FOR_GPU"] = waitForGpuCompletion ? "1" : "0";
             startInfo.Environment.Remove("EZ2LAZER_GLYPH_TEXTURE_ARRAY");
 
-            using var process = new Process { StartInfo = startInfo };
+            using var process = new Process();
+            process.StartInfo = startInfo;
             var outputLines = new ConcurrentQueue<string>();
             var errorLines = new ConcurrentQueue<string>();
             var readyLine = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -757,7 +760,7 @@ namespace osu.Framework.Benchmarks
                 throw new TimeoutException("The startup-visible benchmark child did not exit within 90 seconds.");
             }
 
-            process.WaitForExit();
+            await process.WaitForExitAsync().ConfigureAwait(false);
 
             if (process.ExitCode != 0)
             {
@@ -1420,7 +1423,7 @@ namespace osu.Framework.Benchmarks
         private sealed class StartupByteArrayResourceStore : IResourceStore<byte[]>
         {
             private readonly string path;
-            private readonly object gate = new object();
+            private readonly Lock gate = new Lock();
             private byte[]? data;
 
             public StartupByteArrayResourceStore(string path)

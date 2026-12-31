@@ -30,6 +30,7 @@ using osu.Framework.Text;
 using osu.Framework.Utils;
 using osuTK;
 using osuTK.Graphics;
+// ReSharper disable NotAccessedPositionalProperty.Local
 
 namespace osu.Framework.Benchmarks
 {

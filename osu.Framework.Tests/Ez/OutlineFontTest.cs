@@ -189,7 +189,7 @@ namespace osu.Framework.Tests.Ez
                 font.Dispose();
                 await Task.WhenAll(queries).ConfigureAwait(false);
 
-                Assert.That(font.GetGlyphIndex('A'), Is.Zero);
+                Assert.That(await font.GetGlyphIndexAsync('A').ConfigureAwait(false), Is.Zero);
                 Assert.That(font.GetAvailableChars(), Is.Empty);
             }
             finally
