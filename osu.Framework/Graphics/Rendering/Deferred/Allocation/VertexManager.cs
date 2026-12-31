@@ -143,7 +143,8 @@ namespace osu.Framework.Graphics.Rendering.Deferred.Allocation
                 // 2. The amount of vertices that can be drawn given the index buffer (generally a ushort, so capped to 65535 vertices).
                 // 3. The amount of primitives that can be drawn. Each draw call must form complete primitives.
                 int maxPrimitives = (buffer_size - currentDrawIndex) / primitiveByteSize;
-                int verticesToDraw = Math.Min(maxPrimitives * primitiveSize, Math.Min(vertexCount, indexBuffer.VertexCapacity));
+                int cappedCapacity = (indexBuffer.VertexCapacity / primitiveSize) * primitiveSize;
+                int verticesToDraw = Math.Min(maxPrimitives * primitiveSize, Math.Min(vertexCount, cappedCapacity));
 
                 if (verticesToDraw <= 0 || verticesToDraw % primitiveSize != 0)
                     throw new InvalidOperationException("Deferred vertex draws must consume complete primitives.");

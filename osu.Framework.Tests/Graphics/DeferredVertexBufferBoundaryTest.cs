@@ -191,6 +191,36 @@ namespace osu.Framework.Tests.Graphics
         }
 
         [Test]
+        public void LinearLineDrawsPastIndexCapacityStayOnCompletePrimitives()
+        {
+            runWithDeferredRenderer(renderer =>
+            {
+                renderer.BeginFrame(new Vector2(64));
+
+                using var shaders = new ShaderManager(renderer, new NamespacedResourceStore<byte[]>(
+                    new DllResourceStore(typeof(Game).Assembly), "Resources/Shaders"));
+                IShader shader = shaders.Load(VertexShaderDescriptor.TEXTURE_2, FragmentShaderDescriptor.TEXTURE);
+                bindPipelineShader(renderer, shader);
+
+                const int line_count = 32769;
+                var line = new Vertex2D[2];
+                int stride = Marshal.SizeOf<Vertex2D>();
+
+                for (int i = 0; i < line_count; i++)
+                    renderer.Context.VertexManager.Write<Vertex2D>(renderer.Context.AllocateRegion(line));
+
+                renderer.Context.VertexManager.Commit();
+                renderer.Context.VertexManager.Draw<Vertex2D>(line_count * 2, PrimitiveTopology.Lines, VeldridIndexLayout.Linear, 2);
+
+                Assert.That(renderer.Context.VertexManager.CurrentDrawBuffer, Is.EqualTo(renderer.Context.VertexManager.CurrentWriteBuffer));
+                Assert.That(renderer.Context.VertexManager.CurrentDrawIndex, Is.EqualTo(renderer.Context.VertexManager.CurrentWriteIndex));
+                Assert.That(renderer.Context.VertexManager.CurrentDrawIndex, Is.EqualTo(line_count * 2 * stride));
+
+                renderer.FinishFrame();
+            });
+        }
+
+        [Test]
         public void BatchesOfTheSameVertexTypeAssemblePrimitivesIndependently()
         {
             runWithDeferredRenderer(renderer =>
