@@ -12,10 +12,8 @@ namespace osu.Framework.Graphics.Rendering.Deferred
     internal class DeferredVertexBatch<TVertex> : IVertexBatch<TVertex>, IDeferredVertexBatch
         where TVertex : unmanaged, IEquatable<TVertex>, IVertex
     {
-        private static readonly TVertex[] current_primitive = new TVertex[4];
-
-        // ReSharper disable once StaticMemberInGenericType
-        private static int currentPrimitiveSize;
+        private readonly TVertex[] currentPrimitive = new TVertex[4];
+        private int currentPrimitiveSize;
 
         public Action<TVertex> AddAction { get; }
 
@@ -74,10 +72,13 @@ namespace osu.Framework.Graphics.Rendering.Deferred
 
         int IVertexBatch.Draw()
         {
-            int count = currentDrawCount;
+            // Vertices still sitting in currentPrimitive have not been written. Flushing them would advance the shared
+            // vertex cursor past geometry that does not exist yet.
+            int count = currentDrawCount - currentPrimitiveSize;
+            currentPrimitiveSize = 0;
             currentDrawCount = 0;
 
-            if (count == 0)
+            if (count <= 0)
                 return 0;
 
             renderer.DrawBatchVertices(topology, 0, count);
@@ -95,11 +96,11 @@ namespace osu.Framework.Graphics.Rendering.Deferred
         {
             renderer.SetActiveBatch(this);
 
-            current_primitive[currentPrimitiveSize] = vertex;
+            currentPrimitive[currentPrimitiveSize] = vertex;
 
             if (++currentPrimitiveSize == primitiveSize)
             {
-                renderer.Context.EnqueueEvent(AddPrimitiveToBatchEvent.Create(renderer, this, current_primitive.AsSpan()[..primitiveSize]));
+                renderer.Context.EnqueueEvent(AddPrimitiveToBatchEvent.Create(renderer, this, currentPrimitive.AsSpan()[..primitiveSize]));
                 currentPrimitiveSize = 0;
             }
 

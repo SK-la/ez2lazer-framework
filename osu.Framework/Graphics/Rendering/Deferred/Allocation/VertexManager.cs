@@ -21,6 +21,8 @@ namespace osu.Framework.Graphics.Rendering.Deferred.Allocation
     {
         private const int buffer_size = 2 * 1024 * 1024; // 2MB per VBO.
 
+        internal const int BUFFER_SIZE = buffer_size;
+
         private readonly DeferredContext context;
         private readonly DeviceBufferPool vertexBufferPool;
         private readonly List<IPooledDeviceBuffer> inUseBuffers = new List<IPooledDeviceBuffer>();
@@ -31,6 +33,11 @@ namespace osu.Framework.Graphics.Rendering.Deferred.Allocation
         private int currentWriteIndex;
         private int currentDrawBuffer;
         private int currentDrawIndex;
+
+        internal int CurrentWriteBuffer => currentWriteBuffer;
+        internal int CurrentWriteIndex => currentWriteIndex;
+        internal int CurrentDrawBuffer => currentDrawBuffer;
+        internal int CurrentDrawIndex => currentDrawIndex;
 
         public VertexManager(DeferredContext context)
         {
@@ -48,13 +55,7 @@ namespace osu.Framework.Graphics.Rendering.Deferred.Allocation
         {
             // Make sure vertices are aligned to their strides.
             int vertexStride = VeldridVertexUtils<T>.STRIDE;
-            currentWriteIndex = MathUtils.DivideRoundUp(currentWriteIndex, vertexStride) * vertexStride;
-
-            if (currentWriteIndex + primitive.Length >= buffer_size)
-            {
-                currentWriteBuffer++;
-                currentWriteIndex = 0;
-            }
+            BeginPrimitive(ref currentWriteBuffer, ref currentWriteIndex, vertexStride, primitive.Length);
 
             if (currentWriteBuffer == inUseBuffers.Count)
             {
@@ -105,6 +106,9 @@ namespace osu.Framework.Graphics.Rendering.Deferred.Allocation
             if (vertexCount == 0)
                 return;
 
+            if (primitiveSize <= 0 || vertexCount % primitiveSize != 0)
+                throw new ArgumentOutOfRangeException(nameof(vertexCount), vertexCount, "Deferred draws must contain complete primitives.");
+
             int vertexStride = VeldridVertexUtils<T>.STRIDE;
             int primitiveByteSize = primitiveSize * vertexStride;
 
@@ -128,22 +132,23 @@ namespace osu.Framework.Graphics.Rendering.Deferred.Allocation
 
             while (vertexCount > 0)
             {
-                // Make sure vertices are aligned to their strides.
-                currentDrawIndex = MathUtils.DivideRoundUp(currentDrawIndex, vertexStride) * vertexStride;
+                // Make sure vertices are aligned to their strides, then move on if this primitive would pass the end of the buffer.
+                BeginPrimitive(ref currentDrawBuffer, ref currentDrawIndex, vertexStride, primitiveByteSize);
 
-                // Jump to the next buffer index if the current draw call can't draw at least one primitive with the remaining data.
-                if (currentDrawIndex + primitiveByteSize >= buffer_size)
-                {
-                    currentDrawBuffer++;
-                    currentDrawIndex = 0;
-                }
+                if (currentDrawIndex % vertexStride != 0)
+                    throw new InvalidOperationException("Deferred vertex draws must start on a stride boundary.");
 
                 // Each draw call can only draw a certain number of vertices. This is the minimum of:
                 // 1. The amount of vertices requested.
                 // 2. The amount of vertices that can be drawn given the index buffer (generally a ushort, so capped to 65535 vertices).
                 // 3. The amount of primitives that can be drawn. Each draw call must form complete primitives.
                 int maxPrimitives = (buffer_size - currentDrawIndex) / primitiveByteSize;
-                int verticesToDraw = Math.Min(maxPrimitives * primitiveSize, Math.Min(vertexCount, indexBuffer.VertexCapacity));
+                int cappedCapacity = (indexBuffer.VertexCapacity / primitiveSize) * primitiveSize;
+                int verticesToDraw = Math.Min(maxPrimitives * primitiveSize, Math.Min(vertexCount, cappedCapacity));
+
+                if (verticesToDraw <= 0 || verticesToDraw % primitiveSize != 0)
+                    throw new InvalidOperationException("Deferred vertex draws must consume complete primitives.");
+
                 int vertexOffset = currentDrawIndex / vertexStride;
 
                 // Bind the vertex buffer.
@@ -165,6 +170,19 @@ namespace osu.Framework.Graphics.Rendering.Deferred.Allocation
             currentDrawIndex = 0;
 
             Debug.Assert(mappedBuffers.Count == 0);
+        }
+
+        // A primitive that ends exactly on buffer_size stays in the current buffer.
+        // Draw uses (buffer_size - index) / primitiveByteSize, so the switch must use > rather than >=.
+        internal static void BeginPrimitive(ref int buffer, ref int index, int stride, int primitiveByteSize)
+        {
+            index = MathUtils.DivideRoundUp(index, stride) * stride;
+
+            if (index + primitiveByteSize > buffer_size)
+            {
+                buffer++;
+                index = 0;
+            }
         }
     }
 }
